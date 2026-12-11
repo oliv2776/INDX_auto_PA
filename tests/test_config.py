@@ -52,3 +52,39 @@ def test_suite_extension_settings():
             assert isinstance(default, int)
         # the module reads it
         assert '_setting("%s"' % var in src, var
+
+
+def _read_raw(name):
+    cp = configparser.RawConfigParser(strict=False)
+    cp.read(os.path.join(ROOT, "config", name), encoding="utf-8")
+    return cp
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("name", ["indx_auto_pa.cfg", "indx_auto_pa_suite.cfg"])
+def test_no_value_cut_by_an_inline_comment(name):
+    """Klipper cuts a value at ' ;' or ' #': nothing we ship may contain one."""
+    cut, raw = _read(name), _read_raw(name)
+    for sec in raw.sections():
+        for opt in raw.options(sec):
+            assert cut.get(sec, opt).strip() == raw.get(sec, opt).strip(), (sec, opt)
+
+
+@pytest.mark.parametrize("name", ["indx_auto_pa.cfg", "indx_auto_pa_suite.cfg"])
+def test_macros_compile_and_render_like_klipper(name):
+    jinja2 = pytest.importorskip("jinja2")
+    import ast as _ast
+    env = jinja2.Environment("{%", "%}", "{", "}")
+    cp = _read(name)
+    for sec in cp.sections():
+        if not sec.startswith("gcode_macro "):
+            continue
+        tpl = env.from_string(cp.get(sec, "gcode"))
+        ctx = {o[len("variable_"):]: _ast.literal_eval(cp.get(sec, o))
+               for o in cp.options(sec) if o.startswith("variable_")}
+        said = []
+        ctx.update(rawparams="TEMP=215", params={}, action_respond_info=lambda m: said.append(m) or "")
+        out = tpl.render(ctx)
+        assert out.strip() or said, sec

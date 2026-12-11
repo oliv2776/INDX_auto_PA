@@ -48,12 +48,21 @@ else
     echo "Attention : $PY introuvable, vérifie que numpy est installé pour Klippy."
 fi
 
-for f in indx_auto_pa.cfg indx_auto_pa_suite.cfg; do
-    if [ -d "$CONFIG_DIR" ] && [ ! -e "$CONFIG_DIR/$f" ]; then
-        cp "$SRC_DIR/config/$f" "$CONFIG_DIR/$f"
-        echo "Copié : $CONFIG_DIR/$f"
+if [ -d "$CONFIG_DIR" ] && [ ! -e "$CONFIG_DIR/indx_auto_pa.cfg" ]; then
+    cp "$SRC_DIR/config/indx_auto_pa.cfg" "$CONFIG_DIR/indx_auto_pa.cfg"
+    echo "Copié : $CONFIG_DIR/indx_auto_pa.cfg"
+fi
+# indx_auto_pa_suite.cfg is not meant to be edited (its values are changed
+# from the INDX Suite settings): keep it up to date, with a backup.
+SUITE="$CONFIG_DIR/indx_auto_pa_suite.cfg"
+if [ -d "$CONFIG_DIR" ] && ! cmp -s "$SRC_DIR/config/indx_auto_pa_suite.cfg" "$SUITE"; then
+    if [ -e "$SUITE" ]; then
+        cp "$SUITE" "$SUITE.bak"
+        echo "Sauvegarde : $SUITE.bak"
     fi
-done
+    cp "$SRC_DIR/config/indx_auto_pa_suite.cfg" "$SUITE"
+    echo "Mis à jour : $SUITE"
+fi
 mkdir -p "$CONFIG_DIR/indx_auto_pa"
 
 # --- interface web (Moonraker) ---
