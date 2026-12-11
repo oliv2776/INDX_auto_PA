@@ -1,13 +1,16 @@
 # INDX auto PA
 
-Calibration automatique du **pressure advance** avec la cellule de charge du
-**Bondtech INDX**, pour **Kalico** (et Klipper).
+Deux calibrations faites par la cellule de charge du **Bondtech INDX**,
+pour **Kalico** (et Klipper) :
+
+* `INDX_AUTO_PA` : le **pressure advance** ;
+* `INDX_MAX_FLOW` : le **débit volumique max** de la hotend (voir
+  [Débit max](#débit-max-indx_max_flow)).
 
 C'est l'adaptation à l'INDX de l'outil de Stefan Hermann (CNC Kitchen),
-[PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner), qui mesure le PA
-sur la Prusa Core One L grâce à la cellule de charge de la tête Nextruder. La
-mesure dans Klippy reprend la méthode de
-[KAPAT](https://github.com/vzagranichnyy/KAPAT).
+[PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner), qui fait ces
+mesures sur les Prusa à cellule de charge (Core One, MK4…). La mesure dans
+Klippy reprend la méthode de [KAPAT](https://github.com/vzagranichnyy/KAPAT).
 
 > **Statut : expérimental, jamais lancé sur une vraie machine.** Le module a
 > seulement été testé hors machine, sur un simulateur (voir *Tests*). Lance
@@ -151,14 +154,71 @@ Exemples :
 
 Autres commandes :
 * `INDX_AUTO_PA_APPLY` : réapplique le dernier résultat (ou `K=0.045`) ;
-* `INDX_AUTO_PA_RESULT` : affiche le dernier résultat ;
-* `printer.indx_auto_pa.last` dans les macros : `k_opt`, `estimates`,
-  `filament`…
+* `INDX_AUTO_PA_RESULT` : affiche les derniers résultats (PA et débit max) ;
+* dans les macros : `printer.indx_auto_pa.last` (`k_opt`, `estimates`,
+  `filament`…) et `printer.indx_auto_pa.last_flow` (`max_flow`,
+  `limit_flow`, `markers`…).
+
+## Débit max (INDX_MAX_FLOW)
+
+La buse extrude dans l'air, sans mouvement XY, par **paliers de débit
+croissants** : de 5 à 35 mm³/s par pas de 1,5, deux secondes par palier. Le
+test dure environ 45 s et consomme environ 350 mm de filament. Pour chaque
+palier, le module mesure la force de poussée une fois stabilisée, ainsi que la
+température de buse et la puissance de chauffe.
+
+```
+INDX_MAX_FLOW TEMP=230 FILAMENT=PETG
+```
+
+(`MAX_FLOW` fait la même chose depuis Mainsail. Si ton `indx_auto_pa.cfg`
+date d'avant ce test, recopie la macro `MAX_FLOW` depuis
+`config/indx_auto_pa.cfg` : `install.sh` n'écrase pas ta copie.)
+
+Le module cherche quatre signes de limite :
+
+| signe | ce qui se passe |
+|---|---|
+| force au-dessus de la courbe | la force décroche vers le haut de la courbe des bas débits (F = a·Qᵇ + c) : le cœur du filament ne fond plus |
+| force instable | l'écart-type de la force dépasse 3 fois celui des bas débits, souvent avant le décrochage |
+| chauffe | la buse passe 3 °C sous la consigne, ou la chauffe est à fond : la cartouche ne suit plus |
+| effondrement | la force chute après son maximum : l'extrudeur saute des pas |
+
+La **limite** est le premier des trois premiers signes ; l'effondrement ne
+sert que si aucun autre n'est apparu. Le **débit max conseillé** est la
+limite moins 15 %, comme le fait PrusaPATuner. Mets-le en débit volumique
+max dans le profil filament du slicer.
+
+À savoir :
+* **Les derniers paliers peuvent faire sauter l'extrudeur.** C'est voulu :
+  c'est le signe le plus tardif. Le test s'arrête de lui-même si la buse
+  passe 15 °C sous la consigne.
+* **`max_extrude_only_velocity`** de `[extruder]` doit autoriser le palier
+  le plus haut : 35 mm³/s font 14,6 mm/s de filament en 1,75. Sinon la
+  commande refuse de démarrer et indique le MAX possible.
+* **« Aucune limite atteinte »** : la hotend suit encore au dernier palier.
+  Relance avec un MAX plus haut, par exemple `MAX=50 STEP=2`.
+* **Ventilateur** : coupé par défaut. `FAN=60` fait le test avec la CPAP à
+  60 %, plus proche de l'impression (le souffle refroidit la buse).
+* La détection de bouchon de l'INDX (`indx_clog`) ne compte pas les
+  extrusions sans mouvement XY : elle ne se déclenche pas pendant ce test.
+* Le chiffre est la limite de **fusion** dans l'air. En impression, la
+  qualité (refroidissement des couches, contre-pression) peut demander moins.
+  Les seuils viennent de PrusaPATuner, que son auteur présente comme une
+  première version à régler sur des données réelles.
+* À refaire pour chaque outil, filament et température : la limite monte
+  avec la température.
+
+Paramètres : `MIN=` `MAX=` `STEP=` (mm³/s), `DWELL=` (s par palier),
+`SETTLE=` (part du palier ignorée, 0,5), `WARMUP=` (s), `DERATE=` (marge,
+0,15), `FAN=` (%), `MAXFILAMENT=` (mm). Les valeurs par défaut se règlent
+dans `[indx_auto_pa]` (options `flow_…`).
 
 ## Lire le résultat
 
 Les fichiers sont dans `~/printer_data/config/indx_auto_pa/`, donc visibles
-dans l'onglet *Machine* de Mainsail. Les 10 derniers sont gardés.
+dans l'onglet *Machine* de Mainsail. Les 10 derniers résultats sont
+gardés, PA et débit max confondus.
 
 * `…html` : le rapport. Il contient le cycle moyen à K bas, au K trouvé et
   à K haut, les courbes des cinq estimateurs et le tableau par K ;
@@ -173,10 +233,15 @@ dans l'onglet *Machine* de Mainsail. Les 10 derniers sont gardés.
   tête, ou du filament qui touche le plateau ;
 * **signal faible** (moins de ~100 g entre lent et rapide) : augmente `VFR`.
 
-Pour réanalyser une capture sur un PC, par exemple avec un autre délai capteur :
+Les fichiers du test de débit commencent par `flow_`. Le CSV contient
+force, écart-type, courbe de base, température et puissance par palier.
+
+Pour réanalyser une capture sur un PC, par exemple avec un autre délai
+capteur ou une autre marge :
 
 ```bash
 python3 scripts/replay.py PLA_215C_20261211-162242.json --sensor-delay 0.002
+python3 scripts/replay.py flow_PETG_230C_20261211-164415.json --derate 0.10
 ```
 
 ## Limites connues, et ce qu'il faudra vérifier sur la machine
@@ -196,6 +261,10 @@ python3 scripts/replay.py PLA_215C_20261211-162242.json --sensor-delay 0.002
 * La mesure dans l'air ne voit pas la contre-pression de la couche
   précédente. Comme pour PrusaPATuner, c'est une bonne valeur de départ, à
   confirmer sur une impression.
+* Débit max : les seuils (4 σ, 10 %, 3× l'écart-type, 3 °C) n'ont jamais
+  vu de vraie courbe d'INDX. Le cran de l'engrenage d'extrusion ajoute
+  peut-être une ondulation qui grandit avec la vitesse et ferait réagir le
+  signe « force instable » trop tôt : regarde le rapport.
 * Mode multi-outils : la mesure vaut pour l'outil sur la tête (T0, T1…). Il
   faut la refaire pour chaque outil et chaque filament.
 
@@ -214,7 +283,12 @@ python3 -m pytest tests
 * `tests/test_module.py` fait tourner `INDX_AUTO_PA` en entier sur un faux
   Klippy (`tests/fake_klippy.py`). Il vérifie que le PA est remis comme
   avant, que K ne passe jamais par 0 pendant le balayage, que le ventilateur
-  et l'accélération sont restaurés, et que les fichiers sont écrits.
+  et l'accélération sont restaurés, et que les fichiers sont écrits ;
+* `tests/test_flow.py` simule une hotend qui décroche (limite de fusion
+  à 15, 22 ou 26 mm³/s, puis effondrement) et vérifie que la limite est
+  trouvée entre -1,5 et +4,5 mm³/s, ainsi que le signe de chauffe, le cas
+  « aucune limite », l'ajustement de la courbe et `INDX_MAX_FLOW` en entier
+  sur le faux Klippy.
 
 ## Licence et crédits
 
@@ -223,7 +297,7 @@ AGPL-3.0, comme les projets dont ce module dérive (voir `LICENSE` et
 
 * [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) de Stefan
   Hermann / CNC Kitchen : la méthode, les estimateurs et les métriques
-  bd_pressure ;
+  bd_pressure, et le module Max Flow ;
 * [KAPAT](https://github.com/vzagranichnyy/KAPAT) : la mesure dans Klippy
   (collecteur de la cellule de charge, callbacks lookahead, wobble XY) ;
 * [autopa](https://github.com/G0BL1N/autopa), la calibration PA par

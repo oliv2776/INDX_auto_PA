@@ -35,6 +35,7 @@ import threading
 import time
 
 from . import analysis as an
+from . import flow as fl
 from . import report as rp
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
@@ -89,6 +90,16 @@ class IndxAutoPA:
             raise config.error("indx_auto_pa: estimator doit valoir median, "
                                + ", ".join(an.ESTIMATORS))
         self.keep_results = config.getint("keep_results", 10, minval=1, maxval=200)
+        # INDX_MAX_FLOW
+        self.flow_min = config.getfloat("flow_min", 5.0, above=0.0)
+        self.flow_max = config.getfloat("flow_max", 35.0, above=0.0)
+        self.flow_step = config.getfloat("flow_step", 1.5, above=0.0)
+        self.flow_dwell = config.getfloat("flow_dwell", 2.0, minval=0.5, maxval=20.0)
+        self.flow_settle = config.getfloat("flow_settle", 0.5, minval=0.1, maxval=0.9)
+        self.flow_warmup = config.getfloat("flow_warmup", 3.0, minval=0.0, maxval=30.0)
+        self.flow_derate = config.getfloat("flow_derate", 0.15, minval=0.0, maxval=0.5)
+        self.flow_temp_drop = config.getfloat("flow_temp_drop", 3.0, above=0.0)
+        self.flow_abort_drop = config.getfloat("flow_abort_drop", 15.0, above=0.0)
 
         config_file = self.printer.get_start_args().get("config_file", "")
         config_dir = os.path.dirname(config_file) or os.path.expanduser(
@@ -109,6 +120,9 @@ class IndxAutoPA:
                                     desc=self.cmd_INDX_AUTO_PA_APPLY_help)
         self.gcode.register_command("INDX_AUTO_PA_RESULT", self.cmd_INDX_AUTO_PA_RESULT,
                                     desc=self.cmd_INDX_AUTO_PA_RESULT_help)
+        self.gcode.register_command("INDX_MAX_FLOW", self.cmd_INDX_MAX_FLOW,
+                                    desc=self.cmd_INDX_MAX_FLOW_help)
+        self._last_flow = {}
 
     # -- load cell -----------------------------------------------------------
     def _handle_ready(self):
@@ -192,6 +206,52 @@ class IndxAutoPA:
             act = None
         return indx, act
 
+    def _preflight(self, gcmd, cmd):
+        if self._status("print_stats").get("state") == "printing":
+            raise gcmd.error("%s : impossible pendant une impression "
+                             "(lance-le depuis la console)" % cmd)
+        indx, active = self._indx_tool()
+        if indx and (active is None or active < 0):
+            raise gcmd.error("%s : aucun outil sur la tête. Prends un "
+                             "outil (ou INDX_SEAT_TOOL_BY_HAND en mode un outil) "
+                             "puis relance." % cmd)
+        return active
+
+    def _prepare(self, gcmd, target_temp, cmd):
+        """Home if needed, park above the bed centre (Z first when going
+        up), heat. Returns (nozzle temperature, axis_minimum, axis_maximum)."""
+        toolhead = self.printer.lookup_object("toolhead")
+        extruder = toolhead.get_extruder()
+        homed = self._status("toolhead").get("homed_axes", "")
+        if not all(a in homed for a in "xyz"):
+            self._set_busy("homing")
+            gcmd.respond_info("%s : prise d'origine (G28)" % cmd)
+            self.gcode.run_script_from_command("G28")
+        kin = self._status("toolhead")
+        amin = kin.get("axis_minimum")
+        amax = kin.get("axis_maximum")
+        px = self.park_x if self.park_x is not None else 0.5 * (amin[0] + amax[0])
+        py = self.park_y if self.park_y is not None else 0.5 * (amin[1] + amax[1])
+        pz = min(self.park_z, amax[2] - 5.0)
+        self._set_busy("moving")
+        self.gcode.run_script_from_command("G90")
+        cur = toolhead.get_position()
+        if cur[2] < pz:
+            self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
+        self.gcode.run_script_from_command("G1 X%.3f Y%.3f F6000" % (px, py))
+        self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
+        if target_temp is not None:
+            self._set_busy("heating")
+            gcmd.respond_info("%s : chauffe à %.0f C" % (cmd, target_temp))
+            self.gcode.run_script_from_command("M109 S%.1f" % target_temp)
+        st = extruder.get_status(self.reactor.monotonic())
+        if not st.get("can_extrude", False):
+            self._activity = {"state": "idle"}
+            raise gcmd.error("%s : buse trop froide (%.0f C) : passe "
+                             "TEMP=<température du filament>" % (cmd, st.get("temperature", 0.0)))
+        temp = float(st.get("target", 0.0)) or float(st.get("temperature", 0.0))
+        return temp, amin, amax
+
     def _set_busy(self, state, eta_s=0.0):
         self._activity = {"state": state, "eta_s": float(eta_s),
                           "started": self.reactor.monotonic()}
@@ -208,14 +268,7 @@ class IndxAutoPA:
         lc = self._get_load_cell(gcmd)
         toolhead = self.printer.lookup_object("toolhead")
 
-        if self._status("print_stats").get("state") == "printing":
-            raise gcmd.error("INDX_AUTO_PA : impossible pendant une impression "
-                             "(lance-le depuis la console)")
-        indx, active = self._indx_tool()
-        if indx and (active is None or active < 0):
-            raise gcmd.error("INDX_AUTO_PA : aucun outil sur la tête. Prends un "
-                             "outil (ou INDX_SEAT_TOOL_BY_HAND en mode un outil) "
-                             "puis relance.")
+        active = self._preflight(gcmd, "INDX_AUTO_PA")
 
         filament = gcmd.get("FILAMENT", "").strip()
         target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
@@ -284,34 +337,7 @@ class IndxAutoPA:
                 "max_extrude_cross_section (il faut au moins %.3f mm), mets "
                 "wobble: auto" % (wobble, max_leg_e / max_ratio))
 
-        # -- prepare: home, park, heat ------------------------------------
-        homed = self._status("toolhead").get("homed_axes", "")
-        if not all(a in homed for a in "xyz"):
-            self._set_busy("homing")
-            gcmd.respond_info("INDX_AUTO_PA : prise d'origine (G28)")
-            self.gcode.run_script_from_command("G28")
-        kin = self._status("toolhead")
-        amin = kin.get("axis_minimum")
-        amax = kin.get("axis_maximum")
-        px = self.park_x if self.park_x is not None else 0.5 * (amin[0] + amax[0])
-        py = self.park_y if self.park_y is not None else 0.5 * (amin[1] + amax[1])
-        pz = min(self.park_z, amax[2] - 5.0)
-        self._set_busy("moving")
-        self.gcode.run_script_from_command("G90")
-        cur = toolhead.get_position()
-        if cur[2] < pz:
-            self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
-        self.gcode.run_script_from_command("G1 X%.3f Y%.3f F6000" % (px, py))
-        self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
-        if target_temp is not None:
-            self._set_busy("heating")
-            gcmd.respond_info("INDX_AUTO_PA : chauffe à %.0f C" % target_temp)
-            self.gcode.run_script_from_command("M109 S%.1f" % target_temp)
-        st = extruder.get_status(self.reactor.monotonic())
-        if not st.get("can_extrude", False):
-            raise gcmd.error("INDX_AUTO_PA : buse trop froide (%.0f C) : passe "
-                             "TEMP=<température du filament>" % st.get("temperature", 0.0))
-        temp = float(st.get("target", 0.0)) or float(st.get("temperature", 0.0))
+        temp, amin, amax = self._prepare(gcmd, target_temp, "INDX_AUTO_PA")
 
         axis_idx = {"X": 0, "Y": 1}[self.wobble_axis]
         base = toolhead.get_position()[axis_idx]
@@ -544,10 +570,12 @@ class IndxAutoPA:
     cmd_INDX_AUTO_PA_RESULT_help = "Affiche le résultat du dernier INDX_AUTO_PA"
 
     def cmd_INDX_AUTO_PA_RESULT(self, gcmd):
-        if not self._last:
+        if not self._last and not self._last_flow:
             gcmd.respond_info("INDX_AUTO_PA : pas encore de mesure depuis le démarrage")
             return
-        gcmd.respond_info(json.dumps(self._last, indent=1, ensure_ascii=False))
+        gcmd.respond_info(json.dumps({"pressure_advance": self._last,
+                                      "max_flow": self._last_flow},
+                                     indent=1, ensure_ascii=False, default=_json_default))
 
     def get_status(self, eventtime):
         sensor = getattr(self._load_cell, "sensor", None)
@@ -556,7 +584,266 @@ class IndxAutoPA:
             "sensor": getattr(sensor, "sensor_type", None),
             "activity": dict(self._activity),
             "last": self._last,
+            "last_flow": self._last_flow,
         }
+
+    # -- INDX_MAX_FLOW -------------------------------------------------------
+    cmd_INDX_MAX_FLOW_help = (
+        "Mesure le débit volumique max de la hotend avec la cellule de charge "
+        "(paliers de débit dans l'air). TEMP= FILAMENT= MIN= MAX= STEP= DWELL= FAN=")
+
+    def cmd_INDX_MAX_FLOW(self, gcmd):
+        import numpy as np
+
+        lc = self._get_load_cell(gcmd)
+        toolhead = self.printer.lookup_object("toolhead")
+        active = self._preflight(gcmd, "INDX_MAX_FLOW")
+
+        filament = gcmd.get("FILAMENT", "").strip()
+        target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        qmin = gcmd.get_float("MIN", self.flow_min, above=0.0)
+        qmax = gcmd.get_float("MAX", self.flow_max, above=0.0)
+        qstep = gcmd.get_float("STEP", self.flow_step, above=0.0)
+        dwell = gcmd.get_float("DWELL", self.flow_dwell, minval=0.5, maxval=20.0)
+        settle = gcmd.get_float("SETTLE", self.flow_settle, minval=0.1, maxval=0.9)
+        warmup = gcmd.get_float("WARMUP", self.flow_warmup, minval=0.0, maxval=30.0)
+        derate = gcmd.get_float("DERATE", self.flow_derate, minval=0.0, maxval=0.5)
+        maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
+        fan_pct = gcmd.get_float("FAN", 0.0, minval=0.0, maxval=100.0)
+        if qmax <= qmin:
+            raise gcmd.error("INDX_MAX_FLOW : MAX doit être > MIN")
+        n = int(round((qmax - qmin) / qstep)) + 1
+        flows = [round(qmin + i * qstep, 3) for i in range(n)]
+        flows = [q for q in flows if q <= qmax + 1e-9]
+        if len(flows) < 6:
+            raise gcmd.error("INDX_MAX_FLOW : il faut au moins 6 paliers "
+                             "(réduis STEP ou élargis MIN/MAX)")
+
+        extruder = toolhead.get_extruder()
+        area = getattr(extruder, "filament_area", math.pi * 0.875 ** 2)
+        feeds = [q / area for q in flows]
+        max_e_v = getattr(extruder, "max_e_velocity", None)
+        if max_e_v is not None and feeds[-1] > max_e_v:
+            raise gcmd.error(
+                "INDX_MAX_FLOW : %.1f mm³/s demande %.1f mm/s de filament, plus que "
+                "max_extrude_only_velocity (%.1f) : monte-le dans [extruder] ou "
+                "baisse MAX (au plus %.1f)" % (flows[-1], feeds[-1], max_e_v,
+                                               max_e_v * area))
+        total_mm = sum(f * dwell for f in feeds) + feeds[0] * warmup
+        if total_mm > maxmm:
+            raise gcmd.error(
+                "INDX_MAX_FLOW : le test extruderait %.0f mm de filament "
+                "(> MAXFILAMENT %.0f). Réduis MAX, DWELL ou augmente STEP."
+                % (total_mm, maxmm))
+        duration = len(flows) * dwell + warmup
+
+        temp, _amin, _amax = self._prepare(gcmd, target_temp, "INDX_MAX_FLOW")
+        gcmd.respond_info(
+            "INDX_MAX_FLOW : %d paliers de %.1f à %.1f mm³/s, %.1f s chacun, "
+            "environ %.0f s et %.0f mm de filament.\n"
+            "Le filament sort dans l'air : les derniers paliers peuvent faire "
+            "sauter l'extrudeur : c'est voulu, la mesure va jusqu'au dernier palier."
+            % (len(flows), flows[0], flows[-1], dwell, duration, total_mm))
+
+        fan_speed = None
+        if self.printer.lookup_object("fan", None) is not None:
+            fan_speed = float(self._status("fan").get("speed", 0.0))
+            self.gcode.run_script_from_command("M106 S%.0f" % (fan_pct * 2.55))
+
+        heater = extruder.get_heater() if hasattr(extruder, "get_heater") else None
+        mcu = self.printer.lookup_object("mcu", None)
+        hist = []
+
+        def _heater_cb(eventtime):
+            try:
+                st = heater.get_status(eventtime)
+                hist.append((mcu.estimated_print_time(eventtime), st["temperature"],
+                             st["target"], st.get("power", float("nan"))))
+            except Exception:
+                logging.exception("indx_auto_pa: heater sample")
+                return self.reactor.NEVER
+            return eventtime + 0.1
+
+        max_chunk = max(1.0, 0.95 * getattr(extruder, "max_e_dist", 50.0))
+
+        def _extrude(feed, dur):
+            mm = feed * dur
+            parts = max(1, int(math.ceil(mm / max_chunk)))
+            for _ in range(parts):
+                self.gcode.run_script_from_command(
+                    "G1 E%.5f F%.3f" % (mm / parts, feed * 60.0))
+
+        levels = []
+        aborted = None
+        timer = None
+        self._set_busy("flow", duration)
+        collector = lc.get_collector()
+        samples = []
+        errs = 0
+        try:
+            self.gcode.run_script_from_command("M83")
+            toolhead.wait_moves()
+            if heater is not None and mcu is not None:
+                timer = self.reactor.register_timer(_heater_cb, self.reactor.NOW)
+            t0 = toolhead.get_last_move_time()
+            collector.start_collecting(min_time=t0)
+            if warmup > 0:
+                _extrude(feeds[0], warmup)
+            # no-flow hold: the tare window
+            toolhead.dwell(1.5)
+            tare_end = toolhead.get_last_move_time()
+            for q, feed in zip(flows, feeds):
+                # the queue runs ~2 s ahead: this check is close to live
+                st = extruder.get_status(self.reactor.monotonic())
+                if st.get("target") and st["temperature"] < st["target"] - self.flow_abort_drop:
+                    aborted = ("buse à %.0f °C pour %.0f °C demandés : arrêt avant "
+                               "%.1f mm³/s" % (st["temperature"], st["target"], q))
+                    break
+                lv = fl.FlowLevel(flow=q, feed=feed, t_start=0.0, t_end=0.0)
+                toolhead.register_lookahead_callback(
+                    lambda pt, lv=lv: setattr(lv, "t_start", pt - t0))
+                _extrude(feed, dwell)
+                levels.append(lv)
+            t_end = toolhead.get_last_move_time()
+            for i, lv in enumerate(levels):
+                lv.t_end = levels[i + 1].t_start if i + 1 < len(levels) else t_end - t0
+            samples, errs = collector.collect_until(t_end)
+        finally:
+            try:
+                if collector.is_started:
+                    collector.stop_collecting()
+            except Exception:
+                logging.exception("indx_auto_pa: collector release failed")
+            if timer is not None:
+                self.reactor.unregister_timer(timer)
+            try:
+                if fan_speed is not None:
+                    self.gcode.run_script_from_command("M106 S%.0f" % (fan_speed * 255.0))
+            except Exception:
+                logging.exception("indx_auto_pa: failed to restore the fan")
+            self._activity = {"state": "idle"}
+
+        t_rel, force = self._samples_to_arrays(samples, t0)
+        if len(t_rel) < 100:
+            raise gcmd.error("INDX_MAX_FLOW : presque aucun échantillon de la "
+                             "cellule de charge (%d, erreurs=%s)" % (len(t_rel), errs))
+        h = np.asarray(hist, dtype=float).reshape(-1, 4)
+        if len(h):
+            h[:, 0] -= t0       # heater times relative to the sweep origin
+        meta = {
+            "kind": "max_flow", "filament": filament, "temp": temp, "tool": active,
+            "flows": [lv.flow for lv in levels], "step": qstep, "dwell": dwell,
+            "settle": settle, "warmup": warmup, "derate": derate, "fan_pct": fan_pct,
+            "sensor_delay": self.sensor_delay, "filament_mm": total_mm,
+            "filament_area": area, "aborted": aborted, "errors": str(errs),
+            "tare_window": [tare_end - t0 - 1.2, tare_end - t0 - 0.2],
+            "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        gcmd.respond_info("INDX_MAX_FLOW : mesure terminée, analyse en cours...")
+        self._set_busy("analysis")
+        out = {}
+
+        def _work():
+            try:
+                res = fl.analyse_flow(
+                    t_rel, force, levels, tuple(meta["tare_window"]), settle_frac=settle,
+                    heater_t=h[:, 0] if len(h) else None,
+                    heater_temp=h[:, 1] if len(h) else None,
+                    heater_target=h[:, 2] if len(h) else None,
+                    heater_power=h[:, 3] if len(h) else None,
+                    sensor_delay=self.sensor_delay, derate=derate,
+                    temp_drop=self.flow_temp_drop)
+                if aborted:
+                    res.notes.insert(0, aborted)
+                out["res"] = res
+                out["html"] = rp.build_flow_html(res, meta, t_rel, force)
+            except Exception as e:
+                logging.exception("indx_auto_pa: flow analysis failed")
+                out["err"] = e
+
+        th = threading.Thread(target=_work, name="indx_max_flow")
+        th.daemon = True
+        th.start()
+        while th.is_alive():
+            self.reactor.pause(self.reactor.monotonic() + 0.2)
+        self._activity = {"state": "idle"}
+        if "err" in out:
+            raise gcmd.error("INDX_MAX_FLOW : l'analyse a échoué (%s)" % (out["err"],))
+        res = out["res"]
+        rid = None
+        try:
+            rid = self._save_flow(res, meta, t_rel, force, h, out["html"])
+        except Exception:
+            logging.exception("indx_auto_pa: failed to save the flow results")
+        self._report_flow(gcmd, res, meta, rid)
+
+    def _report_flow(self, gcmd, res, meta, rid):
+        lines = ["INDX_MAX_FLOW %s%s, %.0f C%s" % (
+            ("T%d " % meta["tool"]) if meta.get("tool") is not None and meta["tool"] >= 0 else "",
+            meta["filament"] or "(filament sans nom)", meta["temp"],
+            ", ventilateur %.0f %%" % meta["fan_pct"] if meta["fan_pct"] else "")]
+        for key, val in res.markers().items():
+            lines.append("  %-40s %s" % (fl.MARKER_LABELS[key] + " :",
+                                          ("%.1f mm³/s" % val) if val is not None else "-"))
+        if res.above_range:
+            lines.append("  => pas de limite jusqu'à %.1f mm³/s : relance avec "
+                         "MAX=%.0f" % (res.recommended_max_flow, res.recommended_max_flow * 1.5))
+        elif res.recommended_max_flow is not None:
+            lines.append("  => limite %.1f mm³/s (%s), débit max conseillé %.1f mm³/s "
+                         "(-%.0f %%)" % (res.limit_flow, res.limit_source,
+                                         res.recommended_max_flow, 100 * res.derate))
+            lines.append("  Mets %.1f mm³/s en débit volumique max dans le profil "
+                         "filament du slicer." % res.recommended_max_flow)
+        for note in res.notes:
+            lines.append("  note : %s" % note)
+        if rid:
+            lines.append("  Rapport : %s/%s.html" % (
+                os.path.basename(self.results_dir.rstrip("/")), rid))
+        gcmd.respond_info("\n".join(lines))
+        self._last_flow = {
+            "id": rid, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
+            "limit_source": res.limit_source, "above_range": res.above_range,
+            "markers": res.markers(), "filament": meta["filament"], "temp": meta["temp"],
+            "tool": meta["tool"], "notes": list(res.notes), "created": meta["created"],
+        }
+
+    def _save_flow(self, res, meta, t_rel, force, hist, html):
+        import numpy as np
+
+        os.makedirs(self.results_dir, exist_ok=True)
+        rid = "flow_%s_%dC_%s" % (_slug(meta["filament"]), round(meta["temp"] or 0),
+                                  time.strftime("%Y%m%d-%H%M%S"))
+        base = os.path.join(self.results_dir, rid)
+        summary = dict(meta)
+        summary.update({
+            "id": rid, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
+            "limit_source": res.limit_source, "above_range": res.above_range,
+            "markers": res.markers(), "force_sign": res.force_sign, "tare": res.tare,
+            "sample_rate_hz": res.sample_rate_hz, "notes": res.notes,
+            "fit": None if res.fit is None else {
+                "a": res.fit.a, "b": res.fit.b, "c": res.fit.c,
+                "n_points": res.fit.n_points, "r_squared": res.fit.r_squared},
+            "levels": [{"flow": lv.flow, "feed": lv.feed, "t_start": lv.t_start,
+                        "t_end": lv.t_end} for lv in res.levels],
+        })
+        _atomic_write(base + ".json", json.dumps(summary, indent=1, default=_json_default,
+                                                 ensure_ascii=False))
+        rows = ["flow_mm3s;feed_mms;n_samples;force_mean_g;force_std_g;force_median_g;"
+                "fit_g;temp_mean;temp_min;power_mean"]
+        for lv in res.levels:
+            fit_v = float(res.fit.eval(lv.flow)) if res.fit is not None else None
+            rows.append(";".join(_fmt(v) for v in (
+                lv.flow, lv.feed, lv.n_samples, lv.force_mean, lv.force_std,
+                lv.force_median, fit_v, lv.temp_mean, lv.temp_min, lv.power_mean)))
+        _atomic_write(base + ".csv", "\n".join(rows) + "\n")
+        _atomic_write(base + ".html", html)
+        tmp = base + ".tmp.npz"
+        np.savez_compressed(tmp, t=np.asarray(t_rel, dtype=np.float32),
+                            force=np.asarray(force, dtype=np.float32),
+                            heater=np.asarray(hist, dtype=np.float64))
+        os.replace(tmp, base + ".npz")
+        self._prune()
+        return rid
 
     # -- files ---------------------------------------------------------------
     def _save(self, res, meta, t_rel, force, plans, html):

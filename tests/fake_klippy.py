@@ -8,7 +8,7 @@ import math
 import re
 import time
 
-from sim import simulate_timeline
+from sim import simulate_flow, simulate_timeline
 
 
 class CmdError(Exception):
@@ -16,6 +16,19 @@ class CmdError(Exception):
 
 
 class FakeReactor:
+    NOW = 0.0
+    NEVER = 9999999999999999.0
+
+    def __init__(self):
+        self.timers = []
+
+    def register_timer(self, cb, waketime=0.0):
+        self.timers.append(cb)
+        return cb
+
+    def unregister_timer(self, timer):
+        self.timers.remove(timer)
+
     def monotonic(self):
         return time.monotonic()
 
@@ -47,6 +60,8 @@ class FakeExtruder:
         self.extruder_stepper = FakeExtruderStepper(th)
         self.temp = 25.0
         self.target = 0.0
+        self.max_e_velocity = 50.0
+        self.max_e_dist = 150.0
 
     def get_status(self, eventtime):
         return {"temperature": self.temp, "target": self.target,
@@ -56,6 +71,14 @@ class FakeExtruder:
 
     def get_name(self):
         return "extruder"
+
+    def get_heater(self):
+        ext = self
+
+        class _H:
+            def get_status(self, eventtime):
+                return {"temperature": ext.temp, "target": ext.target, "power": 0.4}
+        return _H()
 
 
 class FakeToolhead:
@@ -100,9 +123,19 @@ class FakeToolhead:
                 new[i] = v
         d_xy = math.hypot(new[0] - self.pos[0], new[1] - self.pos[1])
         d = d_xy if d_xy > 0 else abs(new[2] - self.pos[2])
+        if e and d_xy <= 0:
+            if e > self.extruder.max_e_dist:
+                raise CmdError("Extrude only move too long")
+            if not self.extruder.get_status(0)["can_extrude"]:
+                raise CmdError("Extrude below minimum temp")
+            dur = e / (f / 60.0)
+            self.legs.append((self.print_time, self.print_time + dur, f / 60.0))
+            self.e_only = True
+            self.print_time += dur
+            self.moving_until = self.print_time
+            self.last_e_time = self.print_time
+            return
         if e:
-            if d_xy <= 0:
-                raise CmdError("extrude only move in test")
             if e / d_xy > self.extruder.max_extrude_ratio:
                 raise CmdError("Move exceeds maximum extrusion")
             if not self.extruder.get_status(0)["can_extrude"]:
@@ -114,6 +147,14 @@ class FakeToolhead:
         self.print_time += dur
         self.moving_until = self.print_time
         self.pos = new
+
+
+class FakeMcu:
+    def __init__(self, th):
+        self.th = th
+
+    def estimated_print_time(self, eventtime):
+        return self.th.print_time
 
 
 class FakeCollector:
@@ -132,7 +173,11 @@ class FakeCollector:
 
     def collect_until(self, t_end):
         th = self.lc.th
-        ts, force = simulate_timeline(th.legs, th.pa_changes, t_end + 0.2, **self.lc.sim_kw)
+        kw = dict(self.lc.sim_kw)
+        if kw.pop("flow", False):
+            ts, force = simulate_flow(th.legs, t_end + 0.2, th.extruder.filament_area, **kw)
+        else:
+            ts, force = simulate_timeline(th.legs, th.pa_changes, t_end + 0.2, **kw)
         tare = 0
         rows = [[float(t), float(f), int(f * 100), tare] for t, f in zip(ts, force)
                 if self.min_time <= t <= t_end]
@@ -221,6 +266,7 @@ class FakePrinter:
             "save_variables": FakeStatusObj({"variables": {"active_tool": active_tool}}),
             "gcode_macro TOOL_POSITIONS": object(),
             "fan": self.fan,
+            "mcu": FakeMcu(self.toolhead),
         }
         self.config_dir = config_dir
         self.handlers = {}

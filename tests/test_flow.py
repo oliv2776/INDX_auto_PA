@@ -1,0 +1,117 @@
+import json
+import math
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "klipper_extras"))
+
+from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter  # noqa: E402
+from sim import simulate_flow  # noqa: E402
+import indx_auto_pa  # noqa: E402
+from indx_auto_pa import flow as fl  # noqa: E402
+
+AREA = math.pi * 0.875 ** 2
+
+
+def _sweep(qmin=5.0, qmax=35.0, step=1.5, dwell=2.0, warmup=3.0, **kw):
+    """Same timeline as INDX_MAX_FLOW: warm-up, 1.5 s hold, levels."""
+    flows = [round(qmin + i * step, 3) for i in range(int(round((qmax - qmin) / step)) + 1)]
+    t = 0.5
+    legs = [(t, t + warmup, flows[0] / AREA)]
+    t += warmup + 1.5
+    tare = (t - 1.2, t - 0.2)
+    levels = []
+    for q in flows:
+        legs.append((t, t + dwell, q / AREA))
+        levels.append(fl.FlowLevel(flow=q, feed=q / AREA, t_start=t, t_end=t + dwell))
+        t += dwell
+    ts, force = simulate_flow(legs, t + 0.3, AREA, **kw)
+    return ts, force, levels, tare
+
+
+@pytest.mark.parametrize("q_melt,seed", [(15.0, 1), (22.0, 2), (26.0, 3)])
+def test_limit_found_near_melt_limit(q_melt, seed):
+    ts, force, levels, tare = _sweep(q_melt=q_melt, q_skip=q_melt + 7, seed=seed)
+    res = fl.analyse_flow(ts, force, levels, tare, sensor_delay=0.003)
+    assert res.force_sign < 0
+    assert res.limit_flow is not None and not res.above_range
+    assert q_melt - 1.5 <= res.limit_flow <= q_melt + 4.5, (res.limit_flow, res.notes)
+    assert res.recommended_max_flow == pytest.approx(round(res.limit_flow * 0.85, 1))
+    assert res.collapse_flow is not None and res.collapse_flow > res.limit_flow
+
+
+def test_no_breakdown_reports_above_range():
+    ts, force, levels, tare = _sweep(qmax=20.0, q_melt=40.0, q_skip=50.0)
+    res = fl.analyse_flow(ts, force, levels, tare)
+    assert res.above_range
+    assert res.limit_flow is None
+    assert res.recommended_max_flow == pytest.approx(levels[-1].flow)
+
+
+def test_heater_marker():
+    ts, force, levels, tare = _sweep(q_melt=40.0, q_skip=50.0)
+    ht = np.arange(0.0, ts[-1], 0.1)
+    # the nozzle sags past 18 mm3/s
+    q_at = np.zeros_like(ht)
+    for lv in levels:
+        q_at[(ht >= lv.t_start) & (ht < lv.t_end)] = lv.flow
+    temp = 220.0 - np.maximum(q_at - 18.0, 0.0) * 1.5
+    power = np.clip(0.3 + q_at * 0.03, 0, 1)
+    res = fl.analyse_flow(ts, force, levels, tare, heater_t=ht, heater_temp=temp,
+                          heater_target=np.full_like(ht, 220.0), heater_power=power)
+    assert res.heater_flow is not None and 18.0 <= res.heater_flow <= 23.0
+    assert res.limit_flow == res.heater_flow
+
+
+def test_power_law_fit():
+    q = np.linspace(4, 20, 12)
+    f = 55.0 * q ** 0.62 + 30.0
+    a, b, c, rstd, r2 = fl.fit_power_law(q, f)
+    assert b == pytest.approx(0.62, abs=0.02)
+    assert r2 > 0.999
+
+
+def _setup(tmp_path, cfg=None, **sim):
+    kw = dict(flow=True, q_melt=22.0, q_skip=29.0, seed=4)
+    kw.update(sim)
+    printer = FakePrinter(str(tmp_path), kw, 0)
+    mod = indx_auto_pa.load_config(FakeConfig(printer, cfg))
+    printer.handlers["klippy:ready"]()
+    return printer, mod
+
+
+def test_module_end_to_end(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230, "FILAMENT": "PETG"}))
+    last = mod._last_flow
+    assert last["limit_flow"] is not None and 20.5 <= last["limit_flow"] <= 26.5, last
+    assert last["max_flow"] < last["limit_flow"]
+    # only extrude-only moves during the sweep, no XY wobble
+    th = printer.toolhead
+    assert all(r > 0 for _, _, r in th.legs)
+    assert printer.fan.status["speed"] == pytest.approx(0.5, abs=0.01)
+    files = os.listdir(os.path.join(str(tmp_path), "indx_auto_pa"))
+    assert {f.rsplit(".", 1)[1] for f in files} == {"json", "csv", "html", "npz"}
+    js = [f for f in files if f.endswith(".json")][0]
+    data = json.load(open(os.path.join(str(tmp_path), "indx_auto_pa", js)))
+    assert data["kind"] == "max_flow" and data["filament"] == "PETG"
+    out = "\n".join(printer.gcode.responses)
+    assert "débit max conseillé" in out
+
+
+def test_module_refuses_beyond_max_extrude_only_velocity(tmp_path):
+    printer, mod = _setup(tmp_path)
+    printer.toolhead.extruder.max_e_velocity = 10.0
+    with pytest.raises(CmdError):
+        mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230}))
+
+
+def test_module_refuses_too_much_filament(tmp_path):
+    printer, mod = _setup(tmp_path)
+    with pytest.raises(CmdError):
+        mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230, "MAX": 45, "DWELL": 6,
+                                                 "MAXFILAMENT": 300}))

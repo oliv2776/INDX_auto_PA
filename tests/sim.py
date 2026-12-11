@@ -100,3 +100,38 @@ def simulate_timeline(legs, pa_changes, t_total, k_true=0.035, smooth=0.04,
     ts = np.arange(0.0, t_total, 1.0 / rate)
     force = gain * np.interp(ts - delay, tt, p) + base + rng.normal(0, noise, len(ts))
     return ts, force
+
+
+def flow_force_steady(q, q_melt=22.0, q_skip=30.0):
+    """Steady back-pressure (g) at flow q (mm3/s): a shear-thinning power
+    law, an upward break past q_melt (melt limit), a collapse past q_skip
+    (the extruder skips)."""
+    f = 60.0 * np.power(np.maximum(q, 0.0), 0.6) + np.where(q > 0, 40.0, 0.0)
+    over = np.maximum(q - q_melt, 0.0)
+    f = f + 25.0 * over ** 2
+    f_skip = 60.0 * q_skip ** 0.6 + 40.0 + 25.0 * max(q_skip - q_melt, 0.0) ** 2
+    return np.where(q > q_skip, 0.55 * f_skip, f)
+
+
+def simulate_flow(legs, t_total, area, q_melt=22.0, q_skip=30.0, tau=0.15,
+                  rate=500.0, gain=-1.0, noise=6.0, delay=0.003, seed=1,
+                  base=1500.0):
+    """Load cell force for E-only legs (t0, t1, mm/s of filament)."""
+    dt = 0.001
+    tt = np.arange(0.0, t_total + 0.5, dt)
+    q = np.zeros(len(tt))
+    for t0, t1, rate_e in legs:
+        q[(tt >= t0) & (tt < t1)] = rate_e * area
+    target = flow_force_steady(q, q_melt, q_skip)
+    p = np.empty(len(tt))
+    p[0] = 0.0
+    a = dt / tau
+    for i in range(1, len(tt)):
+        p[i] = p[i - 1] + a * (target[i - 1] - p[i - 1])
+    rng = np.random.default_rng(seed)
+    ts = np.arange(0.0, t_total, 1.0 / rate)
+    qs = np.interp(ts - delay, tt, q)
+    sigma = noise * (1.0 + 1.5 * np.maximum(qs - q_melt, 0.0))
+    sigma = np.where(qs > q_skip, noise * 30.0, sigma)
+    force = gain * np.interp(ts - delay, tt, p) + base + rng.normal(0.0, 1.0, len(ts)) * sigma
+    return ts, force

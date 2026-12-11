@@ -10,7 +10,10 @@ It is derived from, and adapts to the Bondtech INDX and Kalico:
   square-wave in-air extrusion over a K range), the estimators (phase lag,
   U1 integral area, bd_pressure composite cost, signed rise/fall area,
   per-segment K estimate) and their default weights come from its
-  `analysis.py`, ported here without scipy.
+  `analysis.py`, ported here without scipy. The max flow test (stepped
+  free-air flow ramp; power-law baseline, variance onset and collapse
+  markers, 15 % derate) comes from its `flow_analysis.py` and
+  `flow_gen.py`, also ported without scipy.
 * **KAPAT** (Klipper Automatic Pressure Advance Tuner), AGPL-3.0,
   https://github.com/vzagranichnyy/KAPAT. The in-Klippy acquisition pattern
   (load cell collector, toolhead lookahead callbacks for exact transition
@@ -23,5 +26,6 @@ Changes in this project: Kalico plugin packaging; INDX Suite pressure
 advance gate handling; K floor during the sweep; automatic wobble sizing
 from max_extrude_cross_section; INDX tool and part fan handling; signed
 areas measured against the smoothing-aware ideal response; sensor filter
-delay compensation; HTML/CSV/JSON/NPZ result files; offline replay script;
+delay compensation; a heater marker (nozzle temperature drop or saturated
+heater power) for the max flow test; HTML/CSV/JSON/NPZ result files; offline replay script;
 simulator and tests.

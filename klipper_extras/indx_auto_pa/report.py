@@ -13,7 +13,7 @@ import numpy as np
 from . import analysis as an
 
 W, H = 620, 260
-ML, MR, MT, MB = 64, 16, 28, 44
+ML, MR, MT, MB = 64, 16, 46, 44
 COLORS = ["#2a6fdb", "#d1495b", "#2e933c", "#e09f3e", "#7b4fa0"]
 
 
@@ -44,7 +44,7 @@ def _fmt(v):
     return "%.3f" % v
 
 
-def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None):
+def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None, legend="top"):
     """series: list of (label, xs, ys, style) with style 'line', 'dots' or
     'both'. vlines: list of (x, label). Returns an <svg> string."""
     xs_all = [x for _, xs, ys, _ in series for x, y in zip(xs, ys)
@@ -88,13 +88,15 @@ def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None):
     if hline is not None and y0 <= hline <= y1:
         out.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="#555" '
                    'stroke-dasharray="4 3"/>' % (ML, W - MR, py(hline), py(hline)))
-    for x, label in vlines:
+    for i, (x, label) in enumerate(vlines):
         if x is None or not (x0 <= x <= x1):
             continue
+        # labels above the frame, staggered, clear of the legend and the data
+        ly = MT - 4 - 13 * (i % 2)
         out.append('<line x1="%.1f" x2="%.1f" y1="%d" y2="%d" stroke="#111" '
-                   'stroke-width="1.5"/>' % (px(x), px(x), MT, MT + ph))
-        out.append('<text x="%.1f" y="%d" font-weight="bold">%s</text>'
-                   % (px(x) + 4, MT + 12, html.escape(label)))
+                   'stroke-width="1.5"/>' % (px(x), px(x), ly + 3 if label else MT, MT + ph))
+        out.append('<text x="%.1f" y="%d" font-weight="bold" text-anchor="middle">%s</text>'
+                   % (px(x), ly - 1, html.escape(label)))
     legend_x = ML + 8
     for i, (label, xs, ys, style) in enumerate(series):
         color = COLORS[i % len(COLORS)]
@@ -106,7 +108,8 @@ def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None):
             for p in pts:
                 out.append('<circle cx="%.1f" cy="%.1f" r="2.6" fill="%s"/>' % (p[0], p[1], color))
         if label:
-            ly = MT + 14 + 14 * i
+            n_leg = sum(1 for s_ in series if s_[0])
+            ly = (MT + 14 + 14 * i) if legend == "top" else (MT + ph - 10 - 14 * (n_leg - 1 - i))
             out.append('<rect x="%d" y="%d" width="10" height="3" fill="%s"/>'
                        % (W - MR - 170, ly - 4, color))
             out.append('<text x="%d" y="%d">%s</text>'
@@ -234,4 +237,97 @@ def build_html(res, meta, t, force, plans):
             "<li>%s</li>" % html.escape(n) for n in res.notes))
     parts.append("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après PrusaPATuner "
                  "(CNC Kitchen), KAPAT et autopa. AGPL-3.0.</p></body></html>")
+    return "\n".join(parts)
+
+
+def build_flow_html(res, meta, t, force):
+    from . import flow as fl
+
+    t = np.asarray(t, dtype=float) - float(meta.get("sensor_delay", 0.0))
+    force = np.asarray(force, dtype=float)
+    title = "INDX max flow - %s %.0f C" % (meta.get("filament") or "filament", meta.get("temp") or 0)
+    parts = ["<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>",
+             "<title>%s</title>" % html.escape(title),
+             "<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
+             "color:#222}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #ddd}"
+             "th{background:#f3f3f3}table{border-collapse:collapse;font-size:13px}"
+             ".k{font-size:28px;font-weight:bold}.warn{color:#b00}</style></head><body>",
+             "<h1 style='font-size:20px'>%s</h1>" % html.escape(title),
+             "<p>%s%s</p>" % (html.escape(meta.get("created", "")),
+                              ", ventilateur %.0f %%" % meta["fan_pct"] if meta.get("fan_pct") else "")]
+    if res.above_range:
+        parts.append("<p class='warn'>Aucune limite atteinte jusqu'à %.1f mm³/s : le débit "
+                     "max est plus haut, relance avec un MAX plus élevé.</p>"
+                     % res.recommended_max_flow)
+    elif res.recommended_max_flow is not None:
+        parts.append("<p>Débit max conseillé : <span class='k'>%.1f mm³/s</span><br>"
+                     "limite %.1f mm³/s (%s) moins %.0f %% de marge</p>"
+                     % (res.recommended_max_flow, res.limit_flow,
+                        html.escape(res.limit_source), 100 * res.derate))
+    else:
+        parts.append("<p class='warn'>Pas de résultat : voir les notes.</p>")
+    parts.append("<table><tr><th>Signe</th><th>débit</th></tr>")
+    for key, val in res.markers().items():
+        parts.append("<tr><td style='text-align:left'>%s</td><td>%s</td></tr>"
+                     % (html.escape(fl.MARKER_LABELS[key]),
+                        "%.1f mm³/s" % val if val is not None else "-"))
+    parts.append("</table>")
+
+    lv = [x for x in res.levels if math.isfinite(x.force_mean)]
+    q = [x.flow for x in lv]
+    vl = []
+    if res.limit_flow is not None:
+        vl.append((res.limit_flow, "limite"))
+    if res.recommended_max_flow is not None and not res.above_range:
+        vl.append((res.recommended_max_flow, "conseillé"))
+    series = [("force moyenne", q, [x.force_mean for x in lv], "dots")]
+    if res.fit is not None and q:
+        qq = list(np.linspace(min(q), max(q), 60))
+        series.append(("courbe de base (bas débits)", qq,
+                       [float(res.fit.eval(v)) for v in qq], "line"))
+    parts.append(svg_chart("Force de poussée selon le débit", series,
+                           "débit (mm³/s)", "force (g)", vlines=vl, legend="bottom"))
+    parts.append("<p style='font-size:13px'>Tant que la hotend suit, la force reste sur "
+                 "la courbe. Quand elle ne fond plus assez vite, la force décroche vers "
+                 "le haut ; quand l'extrudeur saute, elle s'effondre.</p>")
+    parts.append(svg_chart("Instabilité de la force (écart-type par palier)",
+                           [("", q, [x.force_std for x in lv], "both")],
+                           "débit (mm³/s)", "g", vlines=vl))
+    temps = [x.temp_mean for x in lv]
+    if any(v is not None for v in temps):
+        ser = [("température moyenne", q, temps, "both"),
+               ("température mini", q, [x.temp_min for x in lv], "dots")]
+        parts.append(svg_chart("Température de buse pendant chaque palier", ser,
+                               "débit (mm³/s)", "°C", vlines=vl, hline=meta.get("temp")))
+        pw = [100.0 * x.power_mean if x.power_mean is not None else None for x in lv]
+        if any(v is not None and math.isfinite(v) for v in pw):
+            parts.append(svg_chart("Puissance de chauffe", [("", q, pw, "both")],
+                                   "débit (mm³/s)", "%", vlines=vl, hline=100.0))
+    if len(t):
+        stride = max(1, int(len(t) / 2000))
+        y = (force[::stride] - res.tare) * res.force_sign
+        parts.append(svg_chart("Capture complète (force recalée)",
+                               [("", list(t[::stride]), list(y), "line")],
+                               "temps (s)", "force (g)"))
+
+    parts.append("<h2 style='font-size:16px'>Par palier</h2><table><tr><th>débit</th>"
+                 "<th>filament mm/s</th><th>force g</th><th>écart-type g</th>"
+                 "<th>courbe g</th><th>°C</th><th>chauffe %</th></tr>")
+
+    def f(v, fmt):
+        return fmt % v if v is not None and math.isfinite(v) else "-"
+
+    for x in res.levels:
+        parts.append("<tr><td>%.1f</td><td>%.2f</td><td>%s</td><td>%s</td><td>%s</td>"
+                     "<td>%s</td><td>%s</td></tr>" % (
+                         x.flow, x.feed, f(x.force_mean, "%.0f"), f(x.force_std, "%.1f"),
+                         f(float(res.fit.eval(x.flow)) if res.fit is not None else None, "%.0f"),
+                         f(x.temp_mean, "%.1f"),
+                         f(100 * x.power_mean if x.power_mean is not None else None, "%.0f")))
+    parts.append("</table>")
+    if res.notes:
+        parts.append("<h2 style='font-size:16px'>Notes</h2><ul>%s</ul>" % "".join(
+            "<li>%s</li>" % html.escape(n) for n in res.notes))
+    parts.append("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
+                 "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>")
     return "\n".join(parts)
