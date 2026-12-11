@@ -1,0 +1,646 @@
+# INDX auto PA - automatic pressure advance calibration with the INDX load cell
+#
+# Copyright (C) 2026 INDX_auto_PA contributors
+#
+# Measures pressure advance by extruding in the air: a slow / fast / slow
+# square wave of extrusion speed, at a series of K values, read by the
+# Smart Head's load cell. The idea and the analysis come from CNC Kitchen's
+# PrusaPATuner (AGPL-3.0): https://github.com/CNCKitchen/PrusaPATuner
+# The in-Klippy acquisition (load cell collector, exact transition times
+# from toolhead lookahead callbacks, a small XY wobble so Klipper applies
+# pressure advance to the moves) follows vzagranichnyy/KAPAT and
+# G0BL1N/autopa (both AGPL-3.0).
+#
+# INDX / Kalico specifics handled here:
+#   - the load cell is [load_cell_probe]'s (Kalico keeps it on that object);
+#   - INDX Suite gates pressure advance (applied only while a print file
+#     prints), so the sweep sets it on the extruder stepper directly and puts
+#     back what was there, and the result is handed to SET_PRESSURE_ADVANCE
+#     the normal way (INDX keeps it as the wanted value);
+#   - K never goes through 0 during the sweep: a 0 -> on change right after
+#     extruder motion can break Kalico's step generation (INDX EL-TC-130);
+#   - a tool must be on the head; the part fan is stopped during the sweep;
+#   - the XY wobble is sized from max_extrude_cross_section, so the INDX
+#     Suite's value (50) can stay;
+#   - the INDX load cell reads extrusion as a force drop: the analysis
+#     orients the force itself.
+#
+# This file may be distributed under the terms of the GNU AGPLv3 (or later).
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+
+from . import analysis as an
+from . import report as rp
+
+_SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
+
+
+def _slug(s):
+    s = _SLUG_RE.sub("_", (s or "").strip()).strip("_")
+    return s or "filament"
+
+
+class IndxAutoPA:
+    def __init__(self, config):
+        self.printer = config.get_printer()
+        self.reactor = self.printer.get_reactor()
+        self.gcode = self.printer.lookup_object("gcode")
+        self.name = config.get_name()
+
+        self.vfr = config.getfloat("vfr", 19.24, above=0.0)
+        self.vfr_low = config.getfloat("vfr_low", 1.92, above=0.0)
+        self.tslow = config.getfloat("tslow", 1.0, above=0.1, maxval=10.0)
+        self.tfast = config.getfloat("tfast", 0.25, above=0.05, maxval=10.0)
+        self.cycles = config.getint("cycles", 8, minval=4, maxval=40)
+        self.kstart = config.getfloat("kstart", 0.0, minval=0.0)
+        self.kend = config.getfloat("kend", 0.08, minval=0.0)
+        self.kstep = config.getfloat("kstep", 0.005, above=0.0)
+        self.k_floor = config.getfloat("k_floor", 0.001, above=0.0)
+        self.warmup = config.getfloat("warmup", 4.0, minval=1.0, maxval=30.0)
+        self.maxfilament = config.getfloat("maxfilament", 600.0, above=0.0)
+        self.wobble_axis = config.get("wobble_axis", "Y").strip().upper()
+        if self.wobble_axis not in ("X", "Y"):
+            raise config.error("indx_auto_pa: wobble_axis doit valoir X ou Y")
+        wob = config.get("wobble", "auto").strip().lower()
+        if wob == "auto":
+            self.wobble = None
+        else:
+            try:
+                self.wobble = float(wob)
+            except ValueError:
+                raise config.error("indx_auto_pa: wobble doit valoir auto ou un nombre (mm)")
+            if self.wobble <= 0.0:
+                raise config.error("indx_auto_pa: wobble doit être > 0 (sans "
+                                   "mouvement XY Klipper n'applique pas le PA)")
+        self.accel = config.getfloat("accel", 1000.0, above=0.0)
+        self.park_x = config.getfloat("park_x", None)
+        self.park_y = config.getfloat("park_y", None)
+        self.park_z = config.getfloat("park_z", 50.0, above=5.0)
+        self.apply_default = config.getboolean("apply", True)
+        self.fan_off = config.getboolean("fan_off", True)
+        self.sensor_delay = config.getfloat("sensor_delay", 0.003, minval=0.0, maxval=0.05)
+        self.estimator = config.get("estimator", "median").strip().lower()
+        if self.estimator not in ("median",) + an.ESTIMATORS:
+            raise config.error("indx_auto_pa: estimator doit valoir median, "
+                               + ", ".join(an.ESTIMATORS))
+        self.keep_results = config.getint("keep_results", 10, minval=1, maxval=200)
+
+        config_file = self.printer.get_start_args().get("config_file", "")
+        config_dir = os.path.dirname(config_file) or os.path.expanduser(
+            "~/printer_data/config")
+        self.results_dir = os.path.expanduser(
+            config.get("results_dir", os.path.join(config_dir, "indx_auto_pa")))
+
+        self._load_cell = None
+        self._last = {}
+        self._activity = {"state": "idle"}
+
+        self.printer.register_event_handler("klippy:ready", self._handle_ready)
+        self.printer.register_event_handler("load_cell:tare", self._on_lc_event)
+        self.printer.register_event_handler("load_cell:calibrate", self._on_lc_event)
+        self.gcode.register_command("INDX_AUTO_PA", self.cmd_INDX_AUTO_PA,
+                                    desc=self.cmd_INDX_AUTO_PA_help)
+        self.gcode.register_command("INDX_AUTO_PA_APPLY", self.cmd_INDX_AUTO_PA_APPLY,
+                                    desc=self.cmd_INDX_AUTO_PA_APPLY_help)
+        self.gcode.register_command("INDX_AUTO_PA_RESULT", self.cmd_INDX_AUTO_PA_RESULT,
+                                    desc=self.cmd_INDX_AUTO_PA_RESULT_help)
+
+    # -- load cell -----------------------------------------------------------
+    def _handle_ready(self):
+        if self._load_cell is not None:
+            return
+        # Kalico: [load_cell_probe] keeps its LoadCell on the probe object.
+        for name in ("load_cell_probe", "probe"):
+            obj = self.printer.lookup_object(name, None)
+            if obj is None:
+                continue
+            lc = getattr(obj, "_load_cell", None)
+            if lc is None and hasattr(obj, "get_load_cell"):
+                lc = obj.get_load_cell()
+            if lc is not None and hasattr(lc, "get_collector"):
+                self._load_cell = lc
+                return
+        for name, obj in self.printer.lookup_objects("load_cell"):
+            if hasattr(obj, "get_collector"):
+                self._load_cell = obj
+                return
+
+    def _on_lc_event(self, load_cell):
+        if hasattr(load_cell, "get_collector"):
+            self._load_cell = load_cell
+
+    def _get_load_cell(self, gcmd):
+        if self._load_cell is None:
+            self._handle_ready()
+        if self._load_cell is None:
+            raise gcmd.error("INDX_AUTO_PA : aucune cellule de charge trouvée "
+                             "([load_cell_probe] ou [load_cell])")
+        return self._load_cell
+
+    # -- helpers -------------------------------------------------------------
+    def _status(self, name):
+        obj = self.printer.lookup_object(name, None)
+        if obj is None:
+            return {}
+        try:
+            return obj.get_status(self.reactor.monotonic())
+        except Exception:
+            return {}
+
+    def _extruder_stepper(self):
+        ext = self.printer.lookup_object("toolhead").get_extruder()
+        return getattr(ext, "extruder_stepper", None)
+
+    def _get_pa(self):
+        es = self._extruder_stepper()
+        if es is not None:
+            return float(es.pressure_advance), float(es.pressure_advance_smooth_time)
+        st = self.printer.lookup_object("toolhead").get_extruder().get_status(
+            self.reactor.monotonic())
+        return float(st.get("pressure_advance", 0.0)), float(st.get("smooth_time", 0.04))
+
+    def _set_pa_direct(self, k, smooth):
+        """On the extruder stepper itself: INDX Suite's SET_PRESSURE_ADVANCE
+        wrapper would keep it as the wanted value and apply 0 outside a
+        print (its pressure advance gate)."""
+        es = self._extruder_stepper()
+        if es is not None and hasattr(es, "_set_pressure_advance"):
+            es._set_pressure_advance(k, smooth)
+            return
+        ext = self.printer.lookup_object("toolhead").get_extruder()
+        self.gcode.run_script_from_command(
+            "SET_PRESSURE_ADVANCE EXTRUDER=%s ADVANCE=%.6f SMOOTH_TIME=%.6f"
+            % (ext.get_name(), k, smooth))
+
+    def _indx_tool(self):
+        """(indx_present, active_tool). INDX keeps the tool on the head in
+        save_variables (active_tool, -1 = empty)."""
+        indx = (self.printer.lookup_object("gcode_macro TOOL_POSITIONS", None) is not None
+                or self.printer.lookup_object("indx", None) is not None)
+        # INDX Suite reads indx_vars first when it exists, save_variables otherwise
+        svv = (self._status("indx_vars").get("variables")
+               or self._status("save_variables").get("variables") or {})
+        act = svv.get("active_tool", None)
+        try:
+            act = int(act) if act is not None else None
+        except (TypeError, ValueError):
+            act = None
+        return indx, act
+
+    def _set_busy(self, state, eta_s=0.0):
+        self._activity = {"state": state, "eta_s": float(eta_s),
+                          "started": self.reactor.monotonic()}
+
+    # -- INDX_AUTO_PA ------------------------------------------------------
+    cmd_INDX_AUTO_PA_help = (
+        "Calibre le pressure advance avec la cellule de charge (extrusion dans "
+        "l'air). TEMP= FILAMENT= KSTART= KEND= KSTEP= VFR= VFR_LOW= CYCLES= "
+        "APPLY=0|1 ESTIMATOR=median|bd|fall|segments|integral|phase")
+
+    def cmd_INDX_AUTO_PA(self, gcmd):
+        import numpy as np  # noqa: F401  (fail early if missing)
+
+        lc = self._get_load_cell(gcmd)
+        toolhead = self.printer.lookup_object("toolhead")
+
+        if self._status("print_stats").get("state") == "printing":
+            raise gcmd.error("INDX_AUTO_PA : impossible pendant une impression "
+                             "(lance-le depuis la console)")
+        indx, active = self._indx_tool()
+        if indx and (active is None or active < 0):
+            raise gcmd.error("INDX_AUTO_PA : aucun outil sur la tête. Prends un "
+                             "outil (ou INDX_SEAT_TOOL_BY_HAND en mode un outil) "
+                             "puis relance.")
+
+        filament = gcmd.get("FILAMENT", "").strip()
+        target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        vfr = gcmd.get_float("VFR", self.vfr, above=0.0)
+        vfr_low = gcmd.get_float("VFR_LOW", self.vfr_low, above=0.0)
+        tslow = gcmd.get_float("TSLOW", self.tslow, above=0.1, maxval=10.0)
+        tfast = gcmd.get_float("TFAST", self.tfast, above=0.05, maxval=10.0)
+        cycles = gcmd.get_int("CYCLES", self.cycles, minval=4, maxval=40)
+        kstart = gcmd.get_float("KSTART", self.kstart, minval=0.0)
+        kend = gcmd.get_float("KEND", self.kend, minval=0.0)
+        kstep = gcmd.get_float("KSTEP", self.kstep, above=0.0)
+        warmup = gcmd.get_float("WARMUP", self.warmup, minval=1.0, maxval=30.0)
+        maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
+        apply_ = bool(gcmd.get_int("APPLY", int(self.apply_default), minval=0, maxval=1))
+        estimator = gcmd.get("ESTIMATOR", self.estimator).strip().lower()
+        if estimator not in ("median",) + an.ESTIMATORS:
+            raise gcmd.error("INDX_AUTO_PA : ESTIMATOR inconnu")
+        if kend <= kstart:
+            raise gcmd.error("INDX_AUTO_PA : KEND doit être > KSTART")
+
+        ks = []
+        k = kstart
+        while k <= kend + 1e-9:
+            kv = round(max(k, self.k_floor), 6)
+            if not ks or kv > ks[-1] + 1e-9:
+                ks.append(kv)
+            k += kstep
+        if len(ks) < 4:
+            raise gcmd.error("INDX_AUTO_PA : il faut au moins 4 valeurs de K "
+                             "(élargis KSTART/KEND ou réduis KSTEP)")
+
+        extruder = toolhead.get_extruder()
+        area = getattr(extruder, "filament_area", math.pi * 0.875 ** 2)
+        fast = vfr / area
+        slow = vfr_low / area
+        if fast <= slow:
+            raise gcmd.error("INDX_AUTO_PA : VFR doit être > VFR_LOW")
+        slow_mm = slow * tslow
+        fast_mm = fast * tfast
+        total_mm = len(ks) * (slow_mm + cycles * (fast_mm + slow_mm)) + (warmup - 1.0) * slow_mm
+        if total_mm > maxmm:
+            raise gcmd.error(
+                "INDX_AUTO_PA : le balayage extruderait %.0f mm de filament "
+                "(> MAXFILAMENT %.0f). Réduis CYCLES, la plage de K ou VFR."
+                % (total_mm, maxmm))
+        duration = len(ks) * (tslow + cycles * (tfast + tslow)) + (warmup - 1.0) * tslow
+
+        # Wobble: the smallest XY move per leg that max_extrude_cross_section
+        # allows (Klipper applies pressure advance only to moves with XY).
+        max_leg_e = max(slow * tslow * warmup, fast * tfast)
+        max_ratio = getattr(extruder, "max_extrude_ratio", None)
+        wobble = self.wobble
+        if wobble is None:
+            wobble = 0.05
+            if max_ratio:
+                wobble = max(wobble, max_leg_e / (0.9 * max_ratio))
+            wobble = math.ceil(wobble * 100.0) / 100.0
+            if wobble > 3.0:
+                raise gcmd.error(
+                    "INDX_AUTO_PA : max_extrude_cross_section trop bas pour ce "
+                    "débit (il faudrait %.1f mm de déplacement XY par segment). "
+                    "Baisse VFR ou WARMUP." % wobble)
+        elif max_ratio and max_leg_e / wobble > max_ratio:
+            raise gcmd.error(
+                "INDX_AUTO_PA : wobble %.3f mm trop petit pour "
+                "max_extrude_cross_section (il faut au moins %.3f mm), mets "
+                "wobble: auto" % (wobble, max_leg_e / max_ratio))
+
+        # -- prepare: home, park, heat ------------------------------------
+        homed = self._status("toolhead").get("homed_axes", "")
+        if not all(a in homed for a in "xyz"):
+            self._set_busy("homing")
+            gcmd.respond_info("INDX_AUTO_PA : prise d'origine (G28)")
+            self.gcode.run_script_from_command("G28")
+        kin = self._status("toolhead")
+        amin = kin.get("axis_minimum")
+        amax = kin.get("axis_maximum")
+        px = self.park_x if self.park_x is not None else 0.5 * (amin[0] + amax[0])
+        py = self.park_y if self.park_y is not None else 0.5 * (amin[1] + amax[1])
+        pz = min(self.park_z, amax[2] - 5.0)
+        self._set_busy("moving")
+        self.gcode.run_script_from_command("G90")
+        cur = toolhead.get_position()
+        if cur[2] < pz:
+            self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
+        self.gcode.run_script_from_command("G1 X%.3f Y%.3f F6000" % (px, py))
+        self.gcode.run_script_from_command("G1 Z%.3f F600" % pz)
+        if target_temp is not None:
+            self._set_busy("heating")
+            gcmd.respond_info("INDX_AUTO_PA : chauffe à %.0f C" % target_temp)
+            self.gcode.run_script_from_command("M109 S%.1f" % target_temp)
+        st = extruder.get_status(self.reactor.monotonic())
+        if not st.get("can_extrude", False):
+            raise gcmd.error("INDX_AUTO_PA : buse trop froide (%.0f C) : passe "
+                             "TEMP=<température du filament>" % st.get("temperature", 0.0))
+        temp = float(st.get("target", 0.0)) or float(st.get("temperature", 0.0))
+
+        axis_idx = {"X": 0, "Y": 1}[self.wobble_axis]
+        base = toolhead.get_position()[axis_idx]
+        lo_pos = base
+        hi_pos = base + wobble
+        if hi_pos > amax[axis_idx] - 1.0:
+            hi_pos = base - wobble
+
+        gcmd.respond_info(
+            "INDX_AUTO_PA : %d valeurs de K de %.4f à %.4f, %d cycles, "
+            "%.1f / %.1f mm3/s, environ %.0f s et %.0f mm de filament.\n"
+            "Le filament sort dans l'air au-dessus du plateau : ne touche pas "
+            "la tête pendant la mesure." % (len(ks), ks[0], ks[-1], cycles,
+                                            vfr_low, vfr, duration, total_mm))
+
+        orig_pa, smooth = self._get_pa()
+        fan_speed = None
+        if self.fan_off and self.printer.lookup_object("fan", None) is not None:
+            fan_speed = float(self._status("fan").get("speed", 0.0))
+            self.gcode.run_script_from_command("M106 S0")
+        old_accel = self._status("toolhead").get("max_accel")
+
+        plans = []
+        wob = [False]
+
+        def _target():
+            wob[0] = not wob[0]
+            return hi_pos if wob[0] else lo_pos
+
+        def _leg(e_amt, dur):
+            f = (wobble / dur) * 60.0
+            self.gcode.run_script_from_command(
+                "G1 %s%.4f E%.5f F%.3f" % (self.wobble_axis, _target(), e_amt, f))
+
+        self._set_busy("sweep", duration)
+        collector = lc.get_collector()
+        samples = []
+        errs = 0
+        try:
+            self.gcode.run_script_from_command("M83")
+            self.gcode.run_script_from_command("SET_VELOCITY_LIMIT ACCEL=%.0f" % self.accel)
+            # First K set with the queue empty and the extruder still: a 0 ->
+            # on change must never happen right after extruder motion.
+            toolhead.wait_moves()
+            self._set_pa_direct(ks[0], smooth)
+            toolhead.dwell(0.5)
+            t0 = toolhead.get_last_move_time()
+            collector.start_collecting(min_time=t0)
+            for i, kv in enumerate(ks):
+                if i:
+                    self._set_pa_direct(kv, smooth)
+                t_k0 = toolhead.get_last_move_time()
+                rising, falling = [], []
+                lead = tslow * (warmup if i == 0 else 1.0)
+                _leg(slow * lead, lead)
+                for _ in range(cycles):
+                    toolhead.register_lookahead_callback(lambda pt, a=rising: a.append(pt))
+                    _leg(fast * tfast, tfast)
+                    toolhead.register_lookahead_callback(lambda pt, a=falling: a.append(pt))
+                    _leg(slow * tslow, tslow)
+                t_k1 = toolhead.get_last_move_time()
+                plans.append(an.KPlan(k=kv, t_start=t_k0 - t0, t_end=t_k1 - t0,
+                                      rising=rising, falling=falling))
+            t_end = toolhead.get_last_move_time()
+            samples, errs = collector.collect_until(t_end)
+        finally:
+            try:
+                if hasattr(collector, "stop_collecting") and collector.is_started:
+                    collector.stop_collecting()
+                else:
+                    collector.is_started = False
+            except Exception:
+                logging.exception("indx_auto_pa: collector release failed")
+            try:
+                toolhead.wait_moves()
+                self._set_pa_direct(orig_pa, smooth)
+            except Exception:
+                logging.exception("indx_auto_pa: failed to restore pressure advance")
+            try:
+                if old_accel:
+                    self.gcode.run_script_from_command(
+                        "SET_VELOCITY_LIMIT ACCEL=%.0f" % old_accel)
+                if fan_speed is not None:
+                    self.gcode.run_script_from_command("M106 S%.0f" % (fan_speed * 255.0))
+            except Exception:
+                logging.exception("indx_auto_pa: failed to restore accel / fan")
+            self._activity = {"state": "idle"}
+
+        # transition times were print times: make them sweep relative
+        for p in plans:
+            p.rising = [r - t0 for r in p.rising]
+            p.falling = [f - t0 for f in p.falling]
+        t_rel, force = self._samples_to_arrays(samples, t0)
+        if len(t_rel) < 100:
+            raise gcmd.error("INDX_AUTO_PA : presque aucun échantillon de la "
+                             "cellule de charge (%d, erreurs=%s)" % (len(t_rel), errs))
+
+        gcmd.respond_info("INDX_AUTO_PA : mesure terminée, analyse en cours...")
+        self._set_busy("analysis")
+        meta = {
+            "filament": filament, "temp": temp, "tool": active,
+            "vfr": vfr, "vfr_low": vfr_low, "tslow": tslow, "tfast": tfast,
+            "cycles": cycles, "ks": ks, "kstep": kstep, "wobble": wobble,
+            "wobble_axis": self.wobble_axis, "smooth_time": smooth,
+            "sensor_delay": self.sensor_delay, "estimator": estimator,
+            "filament_mm": total_mm, "filament_area": area, "errors": str(errs),
+            "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        out = {}
+
+        def _work():
+            try:
+                res = an.analyse_sweep(t_rel, force, plans, slow_v=slow, fast_v=fast,
+                                       slow_half_s=tslow, fast_half_s=tfast,
+                                       smooth_time=smooth,
+                                       sensor_delay=self.sensor_delay)
+                an.recommend(res, [p.k for p in plans], method=estimator)
+                out["res"] = res
+                out["html"] = rp.build_html(res, meta, t_rel, force, plans)
+            except Exception as e:
+                logging.exception("indx_auto_pa: analysis failed")
+                out["err"] = e
+
+        # The analysis runs in a thread so Klippy's reactor keeps running
+        # (heaters, MCU timers) while numpy works.
+        th = threading.Thread(target=_work, name="indx_auto_pa")
+        th.daemon = True
+        th.start()
+        while th.is_alive():
+            self.reactor.pause(self.reactor.monotonic() + 0.2)
+        self._activity = {"state": "idle"}
+        if "err" in out:
+            raise gcmd.error("INDX_AUTO_PA : l'analyse a échoué (%s)" % (out["err"],))
+        res = out["res"]
+
+        result_id = None
+        try:
+            result_id = self._save(res, meta, t_rel, force, plans, out["html"])
+        except Exception:
+            logging.exception("indx_auto_pa: failed to save the results")
+        self._report(gcmd, res, meta, apply_, orig_pa, result_id)
+
+    def _samples_to_arrays(self, samples, t0):
+        import numpy as np
+
+        t, f = [], []
+        use_counts = any(len(s) < 2 or s[1] is None for s in samples)
+        for s in samples:
+            if use_counts:
+                tare = s[3]
+                if isinstance(tare, (list, tuple)):
+                    tare = sum(tare)
+                f.append(float(s[2]) - float(tare or 0))
+            else:
+                f.append(float(s[1]))
+            t.append(float(s[0]) - t0)
+        return np.asarray(t, dtype=float), np.asarray(f, dtype=float)
+
+    # -- report / apply -------------------------------------------------------
+    def _report(self, gcmd, res, meta, apply_, orig_pa, result_id):
+        ks = meta["ks"]
+        lines = ["INDX_AUTO_PA %s%s, %.0f C" % (
+            ("T%d " % meta["tool"]) if meta.get("tool") is not None and meta["tool"] >= 0 else "",
+            meta["filament"] or "(filament sans nom)", meta["temp"])]
+        if res.force_delta == res.force_delta:
+            lines.append("  signal : %.0f g entre lent et rapide, bruit %.1f g, %.0f Hz"
+                         % (res.force_delta, res.noise_std, res.sample_rate_hz))
+        for name in an.ESTIMATORS:
+            v = res.estimates.get(name)
+            lines.append("  %-44s %s" % (an.ESTIMATOR_LABELS[name] + " :",
+                                          ("%.4f" % v) if v is not None else "-"))
+        k = res.k_opt
+        if k is not None:
+            spread = (" (écart entre estimateurs %.4f)" % res.k_spread
+                      if res.k_spread is not None else "")
+            lines.append("  => K recommandé : %.4f%s" % (k, spread))
+            lines.append("     (%s)" % res.k_opt_source)
+            edge = 0.5 * meta["kstep"]
+            if k <= ks[0] + edge:
+                lines.append("  ATTENTION : K au bord bas de la plage, relance avec "
+                             "un KSTART plus petit")
+            elif k >= ks[-1] - edge:
+                lines.append("  ATTENTION : K au bord haut de la plage, relance avec "
+                             "KEND=%.3f" % (ks[-1] * 1.5))
+            if res.k_spread is not None and res.k_spread > 3 * meta["kstep"]:
+                lines.append("  ATTENTION : les estimateurs ne sont pas d'accord, "
+                             "regarde le rapport avant de faire confiance au résultat")
+        else:
+            lines.append("  => pas de K fiable (voir les notes)")
+        for n in res.notes:
+            lines.append("  note : %s" % n)
+
+        applied = False
+        if k is not None and apply_:
+            self.gcode.run_script_from_command("SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
+            applied = True
+            lines.append("  Appliqué : SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
+            indx, _ = self._indx_tool()
+            if indx:
+                lines.append("  (INDX Suite l'applique pendant les impressions ; le "
+                             "slicer le remplace par celui du profil filament)")
+        lines.append("  Mets %.4f dans le profil filament de ton slicer." % k
+                     if k is not None else "")
+        if result_id:
+            lines.append("  Rapport : %s/%s.html" % (
+                os.path.basename(self.results_dir.rstrip("/")), result_id))
+        gcmd.respond_info("\n".join(l for l in lines if l))
+
+        self._last = {
+            "id": result_id, "k_opt": k, "k_opt_source": res.k_opt_source,
+            "k_spread": res.k_spread, "estimates": res.estimates,
+            "filament": meta["filament"], "temp": meta["temp"], "tool": meta["tool"],
+            "applied": applied, "orig_pa": orig_pa, "notes": list(res.notes),
+            "created": meta["created"],
+        }
+
+    cmd_INDX_AUTO_PA_APPLY_help = ("Applique le K du dernier INDX_AUTO_PA (ou K=) "
+                                   "avec SET_PRESSURE_ADVANCE")
+
+    def cmd_INDX_AUTO_PA_APPLY(self, gcmd):
+        k = gcmd.get_float("K", None, minval=0.0, maxval=2.0)
+        if k is None:
+            k = self._last.get("k_opt")
+        if k is None:
+            raise gcmd.error("INDX_AUTO_PA_APPLY : pas de K (donne K=, ou lance "
+                             "INDX_AUTO_PA d'abord)")
+        self.gcode.run_script_from_command("SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
+        gcmd.respond_info("INDX_AUTO_PA : SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
+
+    cmd_INDX_AUTO_PA_RESULT_help = "Affiche le résultat du dernier INDX_AUTO_PA"
+
+    def cmd_INDX_AUTO_PA_RESULT(self, gcmd):
+        if not self._last:
+            gcmd.respond_info("INDX_AUTO_PA : pas encore de mesure depuis le démarrage")
+            return
+        gcmd.respond_info(json.dumps(self._last, indent=1, ensure_ascii=False))
+
+    def get_status(self, eventtime):
+        sensor = getattr(self._load_cell, "sensor", None)
+        return {
+            "has_load_cell": self._load_cell is not None,
+            "sensor": getattr(sensor, "sensor_type", None),
+            "activity": dict(self._activity),
+            "last": self._last,
+        }
+
+    # -- files ---------------------------------------------------------------
+    def _save(self, res, meta, t_rel, force, plans, html):
+        import numpy as np
+
+        os.makedirs(self.results_dir, exist_ok=True)
+        rid = "%s_%dC_%s" % (_slug(meta["filament"]), round(meta["temp"] or 0),
+                             time.strftime("%Y%m%d-%H%M%S"))
+        base = os.path.join(self.results_dir, rid)
+
+        summary = dict(meta)
+        summary.update({
+            "id": rid, "k_opt": res.k_opt, "k_opt_source": res.k_opt_source,
+            "k_spread": res.k_spread, "estimates": res.estimates,
+            "force_sign": res.force_sign, "force_delta_g": res.force_delta,
+            "noise_g": res.noise_std, "sample_rate_hz": res.sample_rate_hz,
+            "notes": res.notes,
+            "plans": [{"k": p.k, "t_start": p.t_start, "t_end": p.t_end,
+                       "rising": p.rising, "falling": p.falling} for p in plans],
+        })
+        _atomic_write(base + ".json", json.dumps(summary, indent=1, default=_json_default,
+                                                 ensure_ascii=False))
+
+        rows = ["k;n_samples;phase_lag_ms;integral_area;segments_ok;segments_total;"
+                "bd_cost;fall_signed_area;rise_signed_area;k_estimate;overshoot;"
+                "undershoot;rise_delay;fall_delay;settling_time"]
+        for i, (pk, bk) in enumerate(zip(res.per_k, res.bd_per_k)):
+            m = bk.medians
+            cost = res.bd_cost[i] if i < len(res.bd_cost) else float("nan")
+            rows.append(";".join(_fmt(v) for v in (
+                pk.k, pk.n_samples, pk.phase_lag_ms, pk.integral_area,
+                bk.n_segments_included, bk.n_segments_total, cost,
+                m.get("fall_signed_area"), m.get("rise_signed_area"),
+                m.get("k_estimate"), m.get("overshoot"), m.get("undershoot"),
+                m.get("rise_delay"), m.get("fall_delay"), m.get("settling_time"))))
+        _atomic_write(base + ".csv", "\n".join(rows) + "\n")
+        _atomic_write(base + ".html", html)
+        tmp = base + ".tmp.npz"
+        np.savez_compressed(tmp, t=np.asarray(t_rel, dtype=np.float32),
+                            force=np.asarray(force, dtype=np.float32))
+        os.replace(tmp, base + ".npz")
+        self._prune()
+        return rid
+
+    def _prune(self):
+        try:
+            names = os.listdir(self.results_dir)
+        except OSError:
+            return
+        ids = sorted({n.rsplit(".", 1)[0] for n in names if n.endswith(".json")},
+                     key=lambda n: n.rsplit("_", 1)[-1], reverse=True)
+        for old in ids[self.keep_results:]:
+            for ext in (".json", ".csv", ".html", ".npz"):
+                try:
+                    os.remove(os.path.join(self.results_dir, old + ext))
+                except OSError:
+                    pass
+
+
+def _fmt(v):
+    if v is None:
+        return ""
+    if isinstance(v, int):
+        return str(v)
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return "" if v != v else ("%.6g" % v)
+
+
+def _json_default(o):
+    try:
+        return float(o)
+    except (TypeError, ValueError):
+        return str(o)
+
+
+def _atomic_write(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def load_config(config):
+    return IndxAutoPA(config)
