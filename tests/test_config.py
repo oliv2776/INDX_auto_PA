@@ -63,7 +63,7 @@ def _read_raw(name):
 import pytest  # noqa: E402
 
 
-@pytest.mark.parametrize("name", ["indx_auto_pa.cfg", "indx_auto_pa_suite.cfg"])
+@pytest.mark.parametrize("name", ["indx_auto_pa.cfg", "indx_auto_pa_suite.cfg", "indx_heatsink_speed.cfg"])
 def test_no_value_cut_by_an_inline_comment(name):
     """Klipper cuts a value at ' ;' or ' #': nothing we ship may contain one."""
     cut, raw = _read(name), _read_raw(name)

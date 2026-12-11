@@ -157,6 +157,37 @@ comme extension :
 Les valeurs réglées là passent avant celles de `[indx_auto_pa]`. Un
 paramètre tapé dans la commande passe avant les deux.
 
+## Vitesse du ventilateur de l'outil (facultatif)
+
+Le ventilateur qui refroidit le dissipateur de l'outil est piloté par le
+module INDX de Kalico lui-même (`klippy/extras/indx/heatsink_fan.py`) :
+100 % dès qu'une chauffe de la carte INDX a une consigne, que la buse est à
+40 °C ou plus, ou que le moteur de l'extrudeur est activé. La vitesse est
+fixée dans son code : aucune option de Kalico ne la change.
+
+`indx_heatsink_speed` (installé par `install.sh`) plafonne cette vitesse sans
+modifier Kalico. Dans `printer.cfg` :
+
+```ini
+[include indx_heatsink_speed.cfg]   # speed: 0.7 par défaut, à régler dedans
+```
+
+puis `RESTART`. Pour essayer une vitesse sans redémarrer :
+`SET_INDX_HEATSINK_SPEED SPEED=0.6` (sans `SPEED=` : l'état et les tours par
+minute).
+
+* Les règles de marche et d'arrêt restent celles de Kalico, et la vitesse
+  repasse à 100 % si Klipper s'arrête.
+* Le plancher est 0,4 (`min_speed`) : sous 1000 tr/min pendant 5 s, Kalico
+  croit le ventilateur bloqué et arrête l'imprimante.
+* Moins d'air, c'est plus de risque de heat creep, surtout en PLA dans une
+  enceinte chaude : descends par paliers de 0,1 et valide chaque palier sur
+  une longue impression.
+* Le greffon s'appuie sur le fonctionnement interne du module INDX de Kalico :
+  après une mise à jour de Kalico, vérifie les tr/min dans Mainsail. Si le
+  module a changé, soit `RESTART` affiche une erreur qui le dit, soit le
+  plafond ne s'applique plus ; dans les deux cas, retire l'include.
+
 ## Utilisation
 
 1. Charge le filament. L'outil doit être sur la tête et la tête dégagée

@@ -36,6 +36,17 @@ if [ -e "$DEST/$MODULE" ] && [ ! -L "$DEST/$MODULE" ]; then
 fi
 ln -sfn "$SRC_DIR/klipper_extras/$MODULE" "$DEST/$MODULE"
 echo "Lien : $DEST/$MODULE -> $SRC_DIR/klipper_extras/$MODULE"
+# vitesse du ventilateur de l'outil ([indx_heatsink_speed], facultatif)
+HS="$DEST/indx_heatsink_speed.py"
+if [ -e "$HS" ] && [ ! -L "$HS" ]; then
+    echo "$HS existe déjà et n'est pas un lien : laissé tel quel."
+else
+    ln -sfn "$SRC_DIR/klipper_extras/indx_heatsink_speed.py" "$HS"
+    echo "Lien : $HS"
+    if [ "$DEST" = "$KLIPPER_DIR/klippy/extras" ] && ! grep -qs "klippy/extras/indx_heatsink_speed.py" "$KLIPPER_DIR/.git/info/exclude"; then
+        echo "klippy/extras/indx_heatsink_speed.py" >> "$KLIPPER_DIR/.git/info/exclude"
+    fi
+fi
 
 PY="$KLIPPY_ENV/bin/python"
 if [ -x "$PY" ]; then
@@ -48,10 +59,12 @@ else
     echo "Attention : $PY introuvable, vérifie que numpy est installé pour Klippy."
 fi
 
-if [ -d "$CONFIG_DIR" ] && [ ! -e "$CONFIG_DIR/indx_auto_pa.cfg" ]; then
-    cp "$SRC_DIR/config/indx_auto_pa.cfg" "$CONFIG_DIR/indx_auto_pa.cfg"
-    echo "Copié : $CONFIG_DIR/indx_auto_pa.cfg"
-fi
+for f in indx_auto_pa.cfg indx_heatsink_speed.cfg; do
+    if [ -d "$CONFIG_DIR" ] && [ ! -e "$CONFIG_DIR/$f" ]; then
+        cp "$SRC_DIR/config/$f" "$CONFIG_DIR/$f"
+        echo "Copié : $CONFIG_DIR/$f"
+    fi
+done
 # indx_auto_pa_suite.cfg is not meant to be edited (its values are changed
 # from the INDX Suite settings): keep it up to date, with a backup.
 SUITE="$CONFIG_DIR/indx_auto_pa_suite.cfg"
