@@ -91,29 +91,71 @@ Le script :
   c'est `klippy/extras`, et le lien est exclu du dépôt git de Klipper ;
 * vérifie que `numpy` est installé dans `~/klippy-env`, et l'installe sinon
   (Kalico l'a déjà) ;
-* copie `config/indx_auto_pa.cfg` dans `~/printer_data/config/`.
+* copie `config/indx_auto_pa.cfg` et `config/indx_auto_pa_suite.cfg` dans
+  `~/printer_data/config/` (sans écraser une copie existante) ;
+* pour l'interface : crée le lien
+  `~/moonraker/moonraker/components/indx_auto_pa.py`, ajoute
+  `[indx_auto_pa]` et `[update_manager indx_auto_pa]` à `moonraker.conf` s'ils
+  manquent, et l'entrée **Auto PA** dans la barre latérale de Mainsail
+  (`.theme/navi.json`, en gardant tes entrées).
 
 Ensuite, dans `printer.cfg`, **après** les includes de l'INDX Suite :
 
 ```ini
 [include indx_auto_pa.cfg]
+[include indx_auto_pa_suite.cfg]   # seulement avec l'INDX Suite (installation complète)
 ```
 
-Enfin, redémarre Klipper : `sudo systemctl restart klipper`.
+Enfin, redémarre Klipper et Moonraker :
+`sudo systemctl restart klipper moonraker`.
 
-Pour les mises à jour depuis Mainsail, ajoute ceci à `moonraker.conf` :
+**Mise à jour** : depuis Mainsail (Machine, Mise à jour), ou
+`cd ~/INDX_auto_PA && git pull`. Après une mise à jour qui ajoute des
+fichiers de configuration ou l'interface (comme celle-ci), relance
+`./install.sh` une fois : il ne refait que ce qui manque.
 
-```ini
-[update_manager indx_auto_pa]
-type: git_repo
-path: ~/INDX_auto_PA
-origin: https://github.com/oliv2776/INDX_auto_PA.git
-primary_branch: main
-is_system_service: False
-managed_services: klipper
-```
+Pour désinstaller : `./uninstall.sh`. Il retire les liens, l'entrée de la
+barre latérale et `[indx_auto_pa]` de `moonraker.conf`. Retire ensuite les
+includes de `printer.cfg`.
 
-Pour désinstaller : `./uninstall.sh`, puis retire l'include.
+## Interface
+
+**Auto PA** dans la barre latérale de Mainsail, ou
+`http://<adresse-de-l-imprimante>/server/indx_auto_pa/web/` (aussi dans
+Fluidd et sur téléphone). Comme celle de l'INDX Suite, la page est servie
+par Moonraker : aucune modification de nginx n'est nécessaire.
+
+* **Mesurer** : un formulaire pour le PA, un autre pour le débit max. Les
+  champs vides prennent les valeurs par défaut, affichées en gris. Une
+  estimation de la durée et du filament s'affiche avant de lancer, puis une
+  confirmation. Pendant la mesure, la page montre l'étape (origine, chauffe,
+  balayage, analyse), une barre de progression, les messages de Klipper et
+  un bouton d'arrêt d'urgence.
+* **Résultats** : toutes les mesures enregistrées.
+  * PA : le K, les cinq estimateurs (chacun peut être appliqué), le cycle
+    médian avec un curseur pour parcourir les K, et les courbes des
+    estimateurs.
+  * Débit max : la limite et les quatre signes, la force selon le débit
+    avec la courbe des bas débits, l'écart-type, la température et la
+    puissance de chauffe, et la capture complète.
+  * Au survol, une infobulle donne les valeurs. Coche **comparer** sur une
+    ou deux autres mesures du même type pour superposer leurs courbes
+    (deux filaments, deux températures…).
+  * Boutons : appliquer le K, télécharger le rapport HTML ou le CSV,
+    supprimer.
+
+La page n'utilise que l'API standard de Moonraker : le websocket et les
+fichiers de `config/indx_auto_pa/`.
+
+**Avec l'INDX Suite** (`indx_auto_pa_suite.cfg`), le module est déclaré
+comme extension :
+* il apparaît dans `INDX_STATUS` et dans le journal de support ;
+* ses principaux réglages sont dans l'interface de l'INDX Suite, sous
+  Réglages, Extensions, **Auto PA** : K max, pas de K, cycles, retard du
+  capteur, débit max testé, pas de débit, marge, ventilateur.
+
+Les valeurs réglées là passent avant celles de `[indx_auto_pa]`. Un
+paramètre tapé dans la commande passe avant les deux.
 
 ## Utilisation
 
@@ -268,6 +310,11 @@ python3 scripts/replay.py flow_PETG_230C_20261211-164415.json --derate 0.10
 * Mode multi-outils : la mesure vaut pour l'outil sur la tête (T0, T1…). Il
   faut la refaire pour chaque outil et chaque filament.
 
+* L'interface n'a tourné que contre le faux Moonraker. Le composant
+  Moonraker reprend la méthode de l'INDX Suite, qui fonctionne chez Bondtech,
+  mais si « Auto PA » affiche une erreur 404 : vérifie que `[indx_auto_pa]` est
+  bien dans `moonraker.conf`, puis regarde `moonraker.log`.
+
 ## Tests
 
 ```bash
@@ -284,6 +331,15 @@ python3 -m pytest tests
   Klippy (`tests/fake_klippy.py`). Il vérifie que le PA est remis comme
   avant, que K ne passe jamais par 0 pendant le balayage, que le ventilateur
   et l'accélération sont restaurés, et que les fichiers sont écrits ;
+* `tests/test_config.py` vérifie les fichiers de configuration, et que la
+  déclaration d'extension suit les règles de l'INDX Suite ;
+* `tests/test_web.py` ouvre l'interface dans un vrai navigateur (Playwright)
+  contre `tests/mock_moonraker.py` : un faux Moonraker qui fait tourner le
+  vrai module sur le faux Klippy. Le test vérifie la liste, les courbes, la
+  comparaison, le curseur de K et une mesure lancée depuis la page. Pour
+  essayer l'interface sur un PC :
+  `pip install aiohttp numpy && python3 tests/mock_moonraker.py --seed`,
+  puis ouvre `http://localhost:7125/server/indx_auto_pa/web/` ;
 * `tests/test_flow.py` simule une hotend qui décroche (limite de fusion
   à 15, 22 ou 26 mm³/s, puis effondrement) et vérifie que la limite est
   trouvée entre -1,5 et +4,5 mm³/s, ainsi que le signe de chauffe, le cas

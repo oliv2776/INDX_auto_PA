@@ -1,0 +1,253 @@
+"""A stand-in for Moonraker, to try the web interface without a printer.
+
+Serves web/ at /server/indx_auto_pa/web/, the config files at
+/server/files/config/, and the websocket JSON-RPC the page uses. G-code
+commands run the real indx_auto_pa module on the fake Klippy of the tests
+(simulated nozzle and load cell), so a measurement started from the page
+writes real result files.
+
+  pip install aiohttp numpy
+  python3 tests/mock_moonraker.py [--port 7125] [--config /tmp/iap_config] [--seed]
+  then open http://localhost:7125/server/indx_auto_pa/web/
+
+--seed runs one PA and one max flow measurement first, so the Results tab
+has something to show.
+"""
+import argparse
+import asyncio
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+
+from aiohttp import web, WSMsgType
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "klipper_extras"))
+
+from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter  # noqa: E402
+import indx_auto_pa  # noqa: E402
+
+
+class Sim:
+    """The fake printer, rebuilt for each command with the right simulator."""
+
+    def __init__(self, config_dir):
+        self.config_dir = config_dir
+        self.lock = threading.Lock()
+        self.mod = None
+        self.printer = None
+        self.temp = 25.0
+        self.target = 0.0
+        self.last = {}
+        self.last_flow = {}
+        self._build(dict(k_true=0.042, seed=3))
+
+    def _build(self, sim_kw):
+        self.printer = FakePrinter(self.config_dir, sim_kw, 0)
+        self.printer.toolhead.extruder.temp = self.temp
+        self.printer.toolhead.extruder.target = self.target
+        self.mod = indx_auto_pa.load_config(FakeConfig(self.printer))
+        self.printer.handlers["klippy:ready"]()
+        self.mod._last, self.mod._last_flow = self.last, self.last_flow
+
+    def status(self):
+        ex = self.printer.toolhead.extruder
+        return {
+            "indx_auto_pa": self.mod.get_status(time.monotonic()),
+            "extruder": {"temperature": ex.temp, "target": ex.target},
+            "print_stats": {"state": "standby"},
+            "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+        }
+
+    def run(self, script):
+        words = script.split()
+        cmd = words[0].upper()
+        params = dict(w.split("=", 1) for w in words[1:] if "=" in w)
+        if cmd == "INDX_MAX_FLOW":
+            self._build(dict(flow=True, q_melt=21.0, q_skip=28.0, seed=int(time.time()) % 50))
+        elif cmd == "INDX_AUTO_PA":
+            self._build(dict(k_true=0.035 + (int(time.time()) % 5) * 0.004, seed=int(time.time()) % 50))
+        gcmd = FakeGcmd(self.printer, params)
+        fn = {"INDX_AUTO_PA": self.mod.cmd_INDX_AUTO_PA, "INDX_MAX_FLOW": self.mod.cmd_INDX_MAX_FLOW,
+              "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY}.get(cmd)
+        if fn is None:
+            self.printer.gcode.responses.append("// mock: %s ignored" % script)
+            return
+        fn(gcmd)
+        ex = self.printer.toolhead.extruder
+        self.temp, self.target = ex.temp, ex.target
+        self.last, self.last_flow = self.mod._last, self.mod._last_flow
+
+
+class Server:
+    def __init__(self, config_dir):
+        self.config_dir = config_dir
+        self.sim = Sim(config_dir)
+        self.clients = set()
+        self.busy = None   # fake activity while a command runs
+
+    async def broadcast(self, method, params):
+        msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+        for ws in list(self.clients):
+            try:
+                await ws.send_str(msg)
+            except Exception:
+                self.clients.discard(ws)
+
+    def status(self):
+        s = self.sim.status()
+        if self.busy is not None:
+            s["indx_auto_pa"]["activity"] = dict(self.busy, elapsed_s=round(time.monotonic() - self.busy["t0"], 1))
+        return s
+
+    async def status_loop(self):
+        last = None
+        while True:
+            await asyncio.sleep(0.25)
+            s = self.status()
+            if s != last:
+                await self.broadcast("notify_status_update", [s, time.monotonic()])
+                last = s
+
+    async def gcode(self, script):
+        kind = script.split()[0].upper()
+        sim = self.sim
+        before = len(sim.printer.gcode.responses)
+        if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW"):
+            # show the page a few seconds of the real states first
+            for state, dur in (("homing", 1.0), ("heating", 1.0)):
+                self.busy = {"state": state, "eta_s": 0.0, "t0": time.monotonic()}
+                await asyncio.sleep(dur)
+            self.busy = {"state": "sweep" if kind == "INDX_AUTO_PA" else "flow",
+                         "eta_s": 6.0, "t0": time.monotonic()}
+            await asyncio.sleep(3.0)
+            self.busy = {"state": "analysis", "eta_s": 0.0, "t0": time.monotonic()}
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, sim.run, script)
+        finally:
+            self.busy = None
+        for line in sim.printer.gcode.responses[before:]:
+            for ln in line.splitlines():
+                await self.broadcast("notify_gcode_response", ["// " + ln])
+        await self.broadcast("notify_filelist_changed", [{"action": "create_file", "item": {
+            "root": "config", "path": "indx_auto_pa/x.json"}}])
+
+    def list_dir(self, path):
+        assert path.startswith("config/")
+        d = os.path.join(self.config_dir, path[len("config/"):])
+        if not os.path.isdir(d):
+            raise FileNotFoundError("Directory does not exist (%s)" % path)
+        files = []
+        for n in sorted(os.listdir(d)):
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                st = os.stat(p)
+                files.append({"filename": n, "modified": st.st_mtime, "size": st.st_size})
+        return {"dirs": [], "files": files, "disk_usage": {}, "root_info": {"name": "config"}}
+
+    async def rpc(self, ws, msg):
+        method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
+        try:
+            if method == "server.connection.identify":
+                result = {"connection_id": id(ws)}
+            elif method == "printer.objects.subscribe":
+                result = {"eventtime": time.monotonic(), "status": self.status()}
+            elif method == "server.files.get_directory":
+                result = self.list_dir(params["path"])
+            elif method == "server.files.delete_file":
+                p = os.path.join(self.config_dir, params["path"][len("config/"):])
+                os.remove(p)
+                result = {"item": {"path": params["path"], "root": "config"}, "action": "delete_file"}
+            elif method == "printer.gcode.script":
+                await self.gcode(params["script"])
+                result = "ok"
+            elif method == "printer.emergency_stop":
+                result = "ok"
+            else:
+                raise ValueError("Method not found: %s" % method)
+            await ws.send_str(json.dumps({"jsonrpc": "2.0", "result": result, "id": mid}))
+        except (CmdError, FileNotFoundError, ValueError, KeyError, OSError) as e:
+            await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": mid,
+                                          "error": {"code": 400, "message": str(e)}}))
+
+    async def ws_handler(self, request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self.clients.add(ws)
+        try:
+            async for m in ws:
+                if m.type == WSMsgType.TEXT:
+                    asyncio.ensure_future(self.rpc(ws, json.loads(m.data)))
+        finally:
+            self.clients.discard(ws)
+        return ws
+
+    async def config_file(self, request):
+        rel = request.match_info["path"]
+        p = os.path.realpath(os.path.join(self.config_dir, rel))
+        if not p.startswith(os.path.realpath(self.config_dir)) or not os.path.isfile(p):
+            raise web.HTTPNotFound()
+        return web.FileResponse(p)
+
+    async def web_file(self, request):
+        rel = request.match_info["path"] or "index.html"
+        base = os.path.join(ROOT, "web")
+        p = os.path.realpath(os.path.join(base, rel))
+        if not p.startswith(os.path.realpath(base)) or not os.path.isfile(p):
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers={"Cache-Control": "no-store"})
+
+
+def seed(sim):
+    sim.run("INDX_AUTO_PA TEMP=215 FILAMENT=PLA APPLY=0")
+    time.sleep(1.1)
+    sim.run("INDX_AUTO_PA TEMP=240 FILAMENT=PETG APPLY=0")
+    time.sleep(1.1)
+    sim.run("INDX_MAX_FLOW TEMP=230 FILAMENT=PETG")
+    # the fake reactor never fires the heater timer: give the newest max flow
+    # result made-up heater curves, so the interface shows its heater charts
+    d = os.path.join(sim.config_dir, "indx_auto_pa")
+    newest = sorted(f for f in os.listdir(d) if f.startswith("flow_") and f.endswith(".json"))[-1]
+    p = os.path.join(d, newest)
+    data = json.load(open(p))
+    c = data["curves"]
+    c["temp_mean"] = [round(230.0 - max(0.0, q - 24.0) * 0.9, 2) for q in c["flow"]]
+    c["temp_min"] = [round(t - 0.4, 2) for t in c["temp_mean"]]
+    c["power_mean"] = [round(min(1.0, 0.3 + 0.024 * q), 3) for q in c["flow"]]
+    data["notes"].append("mock : courbes de chauffe inventées pour l'interface")
+    json.dump(data, open(p, "w"), indent=1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=7125)
+    ap.add_argument("--config", default="/tmp/iap_config")
+    ap.add_argument("--seed", action="store_true")
+    ap.add_argument("--fresh", action="store_true", help="empty the config folder first")
+    a = ap.parse_args()
+    if a.fresh and os.path.isdir(a.config):
+        shutil.rmtree(a.config)
+    os.makedirs(a.config, exist_ok=True)
+    srv = Server(a.config)
+    if a.seed:
+        seed(srv.sim)
+    app = web.Application()
+    app.router.add_get("/websocket", srv.ws_handler)
+    app.router.add_get("/server/files/config/{path:.*}", srv.config_file)
+    app.router.add_get("/server/indx_auto_pa/web/{path:.*}", srv.web_file)
+
+    async def start_bg(app_):
+        app_["status"] = asyncio.ensure_future(srv.status_loop())
+
+    app.on_startup.append(start_bg)
+    print("http://localhost:%d/server/indx_auto_pa/web/" % a.port, flush=True)
+    web.run_app(app, port=a.port, print=None)
+
+
+if __name__ == "__main__":
+    main()

@@ -331,3 +331,77 @@ def build_flow_html(res, meta, t, force):
     parts.append("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
                  "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>")
     return "\n".join(parts)
+
+
+# -- curve data for the web interface (stored in the result's .json) --------
+def _clean(v, nd=4):
+    if v is None:
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(v, nd) if math.isfinite(v) else None
+
+
+def _clean_list(vals, nd=4):
+    return [_clean(v, nd) for v in vals]
+
+
+def pa_curves(res, meta, t, force, plans):
+    """Per K estimator curves and the median cycle of every K."""
+    t = np.asarray(t, dtype=float) - float(meta.get("sensor_delay", 0.0))
+    force = np.asarray(force, dtype=float)
+    out = {
+        "ks": [p.k for p in res.per_k],
+        "bd_cost": _clean_list(res.bd_cost),
+        "fall_area": _clean_list([b.medians.get("fall_signed_area") for b in res.bd_per_k]),
+        "k_estimate": _clean_list([b.medians.get("k_estimate") for b in res.bd_per_k], 5),
+        "integral_area": _clean_list([r.integral_area for r in res.per_k]),
+        "phase_lag_ms": _clean_list([r.phase_lag_ms for r in res.per_k], 3),
+        "segments_ok": [b.n_segments_included for b in res.bd_per_k],
+        "segments_total": [b.n_segments_total for b in res.bd_per_k],
+    }
+    grid = None
+    traces = []
+    for p in plans:
+        g, y = _cycle_trace(t, force, p, meta.get("tslow", 1.0), meta.get("tfast", 0.25),
+                            res.force_sign)
+        if grid is None:
+            grid = g
+        traces.append(None if y is None else _clean_list(y[::2], 1))
+    out["cycle_t_ms"] = _clean_list((grid[::2] * 1000.0) if grid is not None else [], 1)
+    out["cycles"] = traces
+    return out
+
+
+def flow_curves(res, meta, t, force, heater):
+    """Per level statistics, the baseline fit, the heater and a light copy of
+    the whole capture."""
+    t = np.asarray(t, dtype=float)
+    force = np.asarray(force, dtype=float)
+    lv = res.levels
+    out = {
+        "flow": [x.flow for x in lv],
+        "feed": _clean_list([x.feed for x in lv]),
+        "force_mean": _clean_list([x.force_mean for x in lv], 1),
+        "force_std": _clean_list([x.force_std for x in lv], 2),
+        "temp_mean": _clean_list([x.temp_mean for x in lv], 2),
+        "temp_min": _clean_list([x.temp_min for x in lv], 2),
+        "power_mean": _clean_list([x.power_mean for x in lv], 3),
+        "fit": _clean_list([float(res.fit.eval(x.flow)) for x in lv], 1)
+        if res.fit is not None else None,
+        "t_start": _clean_list([x.t_start for x in lv], 3),
+        "t_end": _clean_list([x.t_end for x in lv], 3),
+    }
+    if len(t):
+        stride = max(1, int(len(t) / 1500))
+        out["capture_t"] = _clean_list(t[::stride], 3)
+        out["capture_force"] = _clean_list((force[::stride] - res.tare) * res.force_sign, 1)
+    h = np.asarray(heater, dtype=float).reshape(-1, 4) if heater is not None else np.zeros((0, 4))
+    if len(h):
+        stride = max(1, int(len(h) / 1000))
+        out["heater_t"] = _clean_list(h[::stride, 0], 2)
+        out["heater_temp"] = _clean_list(h[::stride, 1], 2)
+        out["heater_power"] = _clean_list(h[::stride, 3], 3)
+    return out

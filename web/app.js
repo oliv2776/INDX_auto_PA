@@ -1,0 +1,705 @@
+/* INDX auto PA - interface: launch the measurements, follow them, browse and
+ * compare the results. Talks to Moonraker only (websocket + file manager).
+ * AGPL-3.0. */
+(function () {
+  'use strict';
+
+  var mr = new window.Moonraker();
+  var Chart = window.IapChart;
+  var fmt = Chart.fmt;
+
+  var ESTIMATORS = [
+    ['bd', 'bd_pressure (coût composite)'],
+    ['fall', 'aire signée de descente'],
+    ['segments', 'estimation par segment'],
+    ['integral', 'aire intégrale U1'],
+    ['phase', 'déphasage']
+  ];
+  var MARKERS = [
+    ['deviation', 'force au-dessus de la courbe'],
+    ['variance', 'force instable (écart-type)'],
+    ['heater', 'chauffe saturée / buse qui refroidit'],
+    ['collapse', "effondrement (l'extrudeur saute)"]
+  ];
+  var STATES = {
+    homing: "Prise d'origine", moving: 'Déplacement au-dessus du plateau', heating: 'Chauffe',
+    sweep: 'Balayage du pressure advance', flow: 'Paliers de débit', analysis: 'Analyse des mesures'
+  };
+  var COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
+
+  var st = { indx_auto_pa: null, extruder: {}, print_stats: {}, webhooks: {} };
+  var results = [];            // summaries, newest first
+  var cache = {};              // file name -> {modified, data}
+  var selected = null;         // result id
+  var compare = {};            // result id -> true
+  var running = null;          // {kind, started}
+  var charts = [];
+  var cycleIndex = null;
+
+  function $(id) { return document.getElementById(id); }
+  function h(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      if (k === 'text') e.textContent = attrs[k];
+      else if (k === 'html') e.innerHTML = attrs[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] != null && attrs[k] !== false) e.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c != null) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function num(v, d) { return (typeof v === 'number' && isFinite(v)) ? v.toFixed(d) : '–'; }
+  function resultsPath() {
+    var a = st.indx_auto_pa;
+    return (a && a.results_path) || 'indx_auto_pa';
+  }
+
+  // ---------------------------------------------------------------- dialog
+  function ask(title, body, okLabel, danger) {
+    var dlg = $('dlg');
+    $('dlg-title').textContent = title;
+    var b = $('dlg-body');
+    b.innerHTML = '';
+    (Array.isArray(body) ? body : [body]).forEach(function (p) { b.appendChild(h('p', { text: p })); });
+    var ok = $('dlg-ok');
+    ok.textContent = okLabel || 'OK';
+    ok.className = danger ? 'danger' : 'primary';
+    return new Promise(function (resolve) {
+      dlg.returnValue = '';
+      dlg.onclose = function () { resolve(dlg.returnValue === 'ok'); };
+      if (dlg.showModal) dlg.showModal(); else resolve(window.confirm(title));
+    });
+  }
+
+  // ------------------------------------------------------------------ tabs
+  function showTab(name) {
+    ['measure', 'results'].forEach(function (t) {
+      $('tab-' + t).hidden = t !== name;
+      $('tab-btn-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
+    });
+    if (name === 'results') renderDetail();
+  }
+  $('tab-btn-measure').onclick = function () { showTab('measure'); };
+  $('tab-btn-results').onclick = function () { showTab('results'); };
+
+  // ------------------------------------------------------- printer status
+  function subscribe() {
+    var objects = {
+      indx_auto_pa: null,
+      extruder: ['temperature', 'target'],
+      print_stats: ['state'],
+      webhooks: ['state', 'state_message']
+    };
+    return mr.call('printer.objects.subscribe', { objects: objects }).then(function (res) {
+      merge(res.status || {});
+      if (!res.status || !res.status.indx_auto_pa) st.indx_auto_pa = null;
+      updateStatus();
+      loadResults();
+    }).catch(function (e) {
+      st.webhooks = { state: 'error', state_message: e.message };
+      updateStatus();
+    });
+  }
+  function merge(status) {
+    for (var k in status) {
+      if (k === 'indx_auto_pa' && st.indx_auto_pa === null) st.indx_auto_pa = {};
+      st[k] = Object.assign(st[k] || {}, status[k]);
+    }
+  }
+
+  mr.on('open', function () {
+    $('st-conn').textContent = 'Moonraker';
+    $('st-conn').className = 'pill on';
+    subscribe();
+  });
+  mr.on('close', function () {
+    $('st-conn').textContent = 'déconnecté';
+    $('st-conn').className = 'pill off';
+    updateStatus();
+  });
+  mr.on('notify_klippy_ready', function () { subscribe(); });
+  mr.on('notify_klippy_shutdown', function () { st.webhooks = { state: 'shutdown' }; updateStatus(); });
+  mr.on('notify_klippy_disconnected', function () { st.webhooks = { state: 'disconnected' }; updateStatus(); });
+  mr.on('notify_status_update', function (p) { merge(p[0] || {}); updateStatus(); });
+  mr.on('notify_gcode_response', function (p) {
+    if (running || busyState()) logLine(String(p[0] || ''));
+  });
+  var listTimer = null;
+  mr.on('notify_filelist_changed', function (p) {
+    var item = (p[0] && p[0].item) || {};
+    if ((item.root === 'config') && String(item.path || '').indexOf(resultsPath()) === 0) {
+      clearTimeout(listTimer);
+      listTimer = setTimeout(loadResults, 600);
+    }
+  });
+
+  function busyState() {
+    var a = st.indx_auto_pa && st.indx_auto_pa.activity;
+    return a && a.state && a.state !== 'idle' ? a : null;
+  }
+  function klippyReady() { return mr.connected && st.webhooks && st.webhooks.state === 'ready'; }
+  function printing() { var s = st.print_stats && st.print_stats.state; return s === 'printing' || s === 'paused'; }
+
+  function updateStatus() {
+    var ex = st.extruder || {};
+    $('st-temp').textContent = (typeof ex.temperature === 'number' ? ex.temperature.toFixed(0) : '–') +
+      ' °C' + (ex.target ? ' / ' + ex.target.toFixed(0) : '');
+
+    var banner = '';
+    if (!mr.connected) banner = 'Pas de connexion à Moonraker : nouvelle tentative…';
+    else if (st.webhooks.state && st.webhooks.state !== 'ready') banner = 'Klipper n\'est pas prêt (' + st.webhooks.state + ')' + (st.webhooks.state_message ? ' : ' + st.webhooks.state_message : '');
+    else if (st.indx_auto_pa === null) banner = 'Klipper ne connaît pas [indx_auto_pa] : ajoute [include indx_auto_pa.cfg] dans printer.cfg puis redémarre Klipper.';
+    else if (printing()) banner = 'Impression en cours : les mesures attendront la fin.';
+    $('banner').hidden = !banner;
+    $('banner').textContent = banner;
+
+    var busy = busyState();
+    var can = klippyReady() && st.indx_auto_pa !== null && !printing() && !busy && !running;
+    document.querySelectorAll('form button[type=submit]').forEach(function (b) { b.disabled = !can; });
+    document.querySelectorAll('[data-needs-idle]').forEach(function (b) { b.disabled = !can; });
+
+    // run panel
+    var show = !!(running || busy);
+    $('run').hidden = !show;
+    if (show) {
+      var a = busy || {};
+      $('run-title').textContent = running ? (running.kind === 'flow' ? 'Mesure du débit max' : 'Mesure du pressure advance') : 'Mesure en cours';
+      var label = STATES[a.state] || (running ? 'Envoi de la commande…' : a.state);
+      var bar = $('run-bar');
+      if ((a.state === 'sweep' || a.state === 'flow') && a.eta_s > 0 && typeof a.elapsed_s === 'number') {
+        var pct = Math.min(100, 100 * a.elapsed_s / a.eta_s);
+        bar.className = '';
+        bar.style.width = pct.toFixed(1) + '%';
+        label += ' · ' + Math.round(a.elapsed_s) + ' s sur ~' + Math.round(a.eta_s) + ' s';
+      } else {
+        bar.className = 'indet';
+        bar.style.width = '';
+      }
+      $('run-state').textContent = label;
+    }
+    fillDefaults();
+    updateEstimates();
+  }
+
+  // ----------------------------------------------------------------- forms
+  var defaultsShown = null;
+  function fillDefaults() {
+    var d = st.indx_auto_pa && st.indx_auto_pa.defaults;
+    if (!d) return;
+    var key = JSON.stringify(d);
+    if (key === defaultsShown) return;
+    defaultsShown = key;
+    var pa = $('form-pa').elements, fl = $('form-flow').elements;
+    function ph(input, v) { if (input && v != null) input.placeholder = String(v); }
+    ph(pa.KSTART, d.kstart); ph(pa.KEND, d.kend); ph(pa.KSTEP, d.kstep); ph(pa.CYCLES, d.cycles);
+    ph(pa.VFR, d.vfr); ph(pa.VFR_LOW, d.vfr_low);
+    pa.APPLY.checked = d.apply !== false;
+    ph(fl.MIN, d.flow_min); ph(fl.MAX, d.flow_max); ph(fl.STEP, d.flow_step);
+    ph(fl.DWELL, d.flow_dwell); ph(fl.FAN, Math.round(d.flow_fan || 0));
+    ph(fl.DERATE_PCT, Math.round(100 * (d.flow_derate || 0)));
+    var tgt = st.extruder && st.extruder.target;
+    [pa.TEMP, fl.TEMP].forEach(function (i) { if (!i.value && tgt > 0) i.value = Math.round(tgt); });
+  }
+
+  function val(form, name) {
+    var e = form.elements[name];
+    if (!e) return null;
+    var v = String(e.value || '').trim();
+    return v === '' ? null : v;
+  }
+  function numOr(form, name, dflt) {
+    var v = val(form, name);
+    var n = v == null ? NaN : parseFloat(v);
+    if (isFinite(n)) return n;
+    var p = parseFloat(form.elements[name] && form.elements[name].placeholder);
+    return isFinite(p) ? p : dflt;
+  }
+  var AREA = Math.PI * 0.875 * 0.875;
+
+  function estimate(kind) {
+    var d = (st.indx_auto_pa && st.indx_auto_pa.defaults) || {};
+    if (kind === 'pa') {
+      var f = $('form-pa');
+      var k0 = numOr(f, 'KSTART', 0), k1 = numOr(f, 'KEND', 0.08), ks = numOr(f, 'KSTEP', 0.005);
+      var cyc = numOr(f, 'CYCLES', 8), vfr = numOr(f, 'VFR', 19.24), vlow = numOr(f, 'VFR_LOW', 1.92);
+      var ts = d.tslow || 1.0, tf = d.tfast || 0.25, wu = d.warmup || 4;
+      if (!(k1 > k0 && ks > 0)) return null;
+      var n = Math.floor((k1 - k0) / ks + 1e-9) + 1;
+      var sec = n * (ts + cyc * (tf + ts)) + (wu - 1) * ts;
+      var mm = (n * (vlow * ts + cyc * (vfr * tf + vlow * ts)) + (wu - 1) * vlow * ts) / AREA;
+      return { n: n, sec: sec, mm: mm, what: n + ' valeurs de K' };
+    }
+    var g = $('form-flow');
+    var q0 = numOr(g, 'MIN', 5), q1 = numOr(g, 'MAX', 35), qs = numOr(g, 'STEP', 1.5), dw = numOr(g, 'DWELL', 2);
+    if (!(q1 > q0 && qs > 0)) return null;
+    var levels = [];
+    for (var q = q0; q <= q1 + 1e-9; q += qs) levels.push(q);
+    var wu2 = d.flow_warmup != null ? d.flow_warmup : 3;
+    var mm2 = levels.reduce(function (s, x) { return s + x * dw; }, 0) / AREA + q0 * wu2 / AREA;
+    return { n: levels.length, sec: levels.length * dw + wu2 + 2, mm: mm2, what: levels.length + ' paliers' };
+  }
+  function estText(e) {
+    if (!e) return '';
+    var t = e.sec >= 90 ? Math.round(e.sec / 60) + ' min' : Math.round(e.sec) + ' s';
+    return e.what + ' · ~' + t + ' · ~' + Math.round(e.mm) + ' mm de filament';
+  }
+  function updateEstimates() {
+    document.querySelectorAll('[data-est]').forEach(function (s) { s.textContent = estText(estimate(s.getAttribute('data-est'))); });
+  }
+  ['form-pa', 'form-flow'].forEach(function (id) { $(id).addEventListener('input', updateEstimates); });
+
+  function buildScript(kind) {
+    var f = $(kind === 'pa' ? 'form-pa' : 'form-flow');
+    var cmd = kind === 'pa' ? 'INDX_AUTO_PA' : 'INDX_MAX_FLOW';
+    var names = kind === 'pa'
+      ? ['TEMP', 'KSTART', 'KEND', 'KSTEP', 'CYCLES', 'VFR', 'VFR_LOW', 'ESTIMATOR']
+      : ['TEMP', 'MIN', 'MAX', 'STEP', 'DWELL', 'FAN'];
+    var parts = [cmd];
+    names.forEach(function (n) {
+      var v = val(f, n);
+      if (v != null) parts.push(n + '=' + v.replace(/\s+/g, ''));
+    });
+    var fil = val(f, 'FILAMENT');
+    if (fil) parts.push('FILAMENT=' + fil.replace(/[^A-Za-z0-9_+.-]+/g, '_'));
+    if (kind === 'pa') parts.push('APPLY=' + (f.elements.APPLY.checked ? 1 : 0));
+    if (kind === 'flow') {
+      var dp = val(f, 'DERATE_PCT');
+      if (dp != null && isFinite(parseFloat(dp))) parts.push('DERATE=' + (parseFloat(dp) / 100).toFixed(3));
+    }
+    return parts.join(' ');
+  }
+
+  function launch(kind) {
+    var f = $(kind === 'pa' ? 'form-pa' : 'form-flow');
+    if (!f.reportValidity()) return;
+    var e = estimate(kind);
+    var script = buildScript(kind);
+    ask(kind === 'pa' ? 'Lancer la mesure du pressure advance ?' : 'Lancer la mesure du débit max ?', [
+      "La tête prend l'origine si besoin, monte à Z 50 au centre du plateau, chauffe, puis extrude dans le vide" +
+        (e ? ' (' + estText(e) + ').' : '.'),
+      'Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.' +
+        (kind === 'flow' ? " Les derniers paliers peuvent faire sauter l'extrudeur : c'est voulu." : ''),
+      'Commande : ' + script
+    ], 'Lancer').then(function (ok) {
+      if (!ok) return;
+      running = { kind: kind, started: Date.now() };
+      $('run-log').innerHTML = '';
+      logLine('> ' + script);
+      updateStatus();
+      mr.gcode(script).then(function () {
+        logLine('Terminé.');
+        running = null;
+        updateStatus();
+        return loadResults().then(function () {
+          var want = kind === 'pa' ? 'pressure_advance' : 'max_flow';
+          var newest = results.filter(function (r) { return kindOf(r) === want; })[0];
+          if (newest) { selected = newest.id; compare = {}; renderList(); showTab('results'); }
+        });
+      }).catch(function (err) {
+        logLine('!! ' + err.message, true);
+        running = null;
+        updateStatus();
+      });
+    });
+  }
+  $('form-pa').addEventListener('submit', function (e) { e.preventDefault(); launch('pa'); });
+  $('form-flow').addEventListener('submit', function (e) { e.preventDefault(); launch('flow'); });
+
+  $('btn-estop').onclick = function () {
+    ask("Arrêt d'urgence ?", ["Klipper s'arrête immédiatement (M112) : moteurs et chauffes coupés. Il faudra un FIRMWARE_RESTART ensuite."],
+      "Arrêt d'urgence", true).then(function (ok) {
+      if (ok) mr.call('printer.emergency_stop').catch(function () {});
+    });
+  };
+
+  function logLine(text, err) {
+    var log = $('run-log');
+    var line = h('div', { text: text });
+    if (err || /^!!/.test(text)) line.className = 'err';
+    log.appendChild(line);
+    while (log.childNodes.length > 400) log.removeChild(log.firstChild);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // --------------------------------------------------------------- results
+  function kindOf(r) { return r.kind === 'max_flow' ? 'max_flow' : 'pressure_advance'; }
+
+  function loadResults() {
+    if (!mr.connected) return Promise.resolve();
+    var path = 'config/' + resultsPath();
+    return mr.call('server.files.get_directory', { path: path, extended: false }).then(function (res) {
+      var files = (res.files || []).filter(function (f) {
+        return /\.json$/.test(f.filename) && !/_replay\.json$/.test(f.filename);
+      });
+      return Promise.all(files.map(function (f) {
+        var c = cache[f.filename];
+        if (c && c.modified === f.modified) return c.data;
+        return mr.getJson(resultsPath() + '/' + f.filename).then(function (data) {
+          data._file = f.filename;
+          cache[f.filename] = { modified: f.modified, data: data };
+          return data;
+        }).catch(function () { return null; });
+      }));
+    }).then(function (list) {
+      results = (list || []).filter(Boolean).sort(function (a, b) {
+        return String(b.created || '').localeCompare(String(a.created || ''));
+      });
+      if (selected && !results.some(function (r) { return r.id === selected; })) selected = null;
+      if (!selected && results.length) selected = results[0].id;
+      Object.keys(compare).forEach(function (id) { if (!results.some(function (r) { return r.id === id; })) delete compare[id]; });
+      $('res-count').textContent = results.length ? '(' + results.length + ')' : '';
+      renderList();
+      if (!$('tab-results').hidden) renderDetail();
+    }).catch(function (e) {
+      // folder missing: nothing measured yet
+      results = [];
+      $('res-count').textContent = '';
+      renderList();
+      if (!/not found|does not exist|404/i.test(e.message)) console.warn(e);
+    });
+  }
+
+  function label(r) {
+    return (r.filament || 'sans nom') + ' ' + Math.round(r.temp || 0) + ' °C';
+  }
+  function dateOf(r) {
+    var c = String(r.created || '');
+    var m = c.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/);
+    return m ? m[3] + '/' + m[2] + ' ' + m[4] + ':' + m[5] : c;
+  }
+  function mainValue(r) {
+    if (kindOf(r) === 'max_flow') return r.above_range ? '> ' + num(r.max_flow, 1) : num(r.max_flow, 1) + ' mm³/s';
+    return r.k_opt != null ? 'K ' + num(r.k_opt, 4) : 'pas de K';
+  }
+
+  function renderList() {
+    var list = $('res-list');
+    list.innerHTML = '';
+    if (!results.length) {
+      list.appendChild(h('div', { 'class': 'empty', text: 'Aucune mesure enregistrée pour l\'instant.' }));
+      return;
+    }
+    var selR = results.filter(function (r) { return r.id === selected; })[0];
+    results.forEach(function (r) {
+      var isSel = r.id === selected;
+      var sameKind = selR && kindOf(selR) === kindOf(r);
+      var cmp = null;
+      if (!isSel && sameKind) {
+        var nCmp = Object.keys(compare).length;
+        var box = h('input', { type: 'checkbox', checked: compare[r.id] ? 'checked' : null,
+          disabled: (!compare[r.id] && nCmp >= 2) ? 'disabled' : null,
+          'aria-label': 'Comparer avec ' + label(r) });
+        box.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        box.addEventListener('change', function () {
+          if (box.checked) compare[r.id] = true; else delete compare[r.id];
+          renderList(); renderDetail();
+        });
+        cmp = h('label', { 'class': 'cmp' }, [box, 'comparer']);
+      }
+      var item = h('div', { 'class': 'res-item', role: 'button', tabindex: '0', 'aria-current': isSel ? 'true' : 'false',
+        onclick: function () { selectResult(r.id); },
+        onkeydown: function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectResult(r.id); } } }, [
+        h('div', { 'class': 'name' }, [h('span', { 'class': 'badge', text: kindOf(r) === 'max_flow' ? 'Débit' : 'PA' }), label(r)]),
+        h('div', { 'class': 'val', text: mainValue(r) }),
+        h('div', { 'class': 'meta' }, [
+          h('span', { text: dateOf(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') }), cmp
+        ])
+      ]);
+      list.appendChild(item);
+    });
+  }
+
+  function selectResult(id) {
+    if (selected !== id) {
+      var a = results.filter(function (r) { return r.id === selected; })[0];
+      var b = results.filter(function (r) { return r.id === id; })[0];
+      if (!a || !b || kindOf(a) !== kindOf(b)) compare = {};
+      delete compare[id];
+      selected = id;
+      cycleIndex = null;
+    }
+    renderList();
+    renderDetail();
+  }
+
+  function destroyCharts() { charts.forEach(function (c) { if (c.ro) c.ro.disconnect(); }); charts = []; }
+  function chartCard(parent, opts) {
+    var card = h('div', { 'class': 'card' });
+    var host = h('div');
+    card.appendChild(host);
+    parent.appendChild(card);
+    var c = new Chart(host, opts);
+    charts.push(c);
+    return c;
+  }
+
+  function fileLink(r, ext, text) {
+    return h('a', { 'class': 'button small', href: mr.fileUrl(resultsPath() + '/' + r.id + '.' + ext),
+      download: r.id + '.' + ext, text: text });
+  }
+
+  function deleteResult(r) {
+    ask('Supprimer cette mesure ?', [label(r) + ', ' + dateOf(r) + '. Les fichiers json, csv, html et npz sont supprimés.'],
+      'Supprimer', true).then(function (ok) {
+      if (!ok) return;
+      Promise.all(['json', 'csv', 'html', 'npz'].map(function (ext) {
+        return mr.call('server.files.delete_file', { path: 'config/' + resultsPath() + '/' + r.id + '.' + ext }).catch(function () {});
+      })).then(function () {
+        delete cache[r._file];
+        if (selected === r.id) selected = null;
+        loadResults();
+      });
+    });
+  }
+
+  function renderDetail() {
+    var box = $('res-detail');
+    destroyCharts();
+    box.innerHTML = '';
+    var r = results.filter(function (x) { return x.id === selected; })[0];
+    if (!r) {
+      box.appendChild(h('div', { 'class': 'card empty', text: results.length ? 'Choisis une mesure à gauche.' :
+        'Lance une mesure dans l\'onglet Mesurer : les résultats apparaîtront ici.' }));
+      return;
+    }
+    var others = results.filter(function (x) { return compare[x.id]; });
+    if (kindOf(r) === 'max_flow') renderFlow(box, r, others); else renderPa(box, r, others);
+  }
+
+  function notesList(r) {
+    var ul = h('ul', { 'class': 'notes' });
+    (r.notes || []).forEach(function (n) { ul.appendChild(h('li', { text: n })); });
+    return (r.notes || []).length ? ul : null;
+  }
+
+  function seriesName(r) { return label(r) + ' · ' + dateOf(r); }
+
+  // ------------------------------------------------------------- PA detail
+  function renderPa(box, r, others) {
+    var c = r.curves || {};
+    var ks = c.ks || r.ks || [];
+    var head = h('div', { 'class': 'card' });
+    var applyBtn = h('button', { type: 'button', 'class': 'primary', 'data-needs-idle': '1',
+      text: 'Appliquer K ' + num(r.k_opt, 4),
+      onclick: function () { applyK(r.k_opt); } });
+    if (r.k_opt == null) applyBtn.disabled = true;
+    var warnings = [];
+    if (r.k_opt != null && ks.length) {
+      var edge = 0.5 * (r.kstep || 0.005);
+      if (r.k_opt <= ks[0] + edge) warnings.push('K au bord bas de la plage : relance avec un K de départ plus petit.');
+      if (r.k_opt >= ks[ks.length - 1] - edge) warnings.push('K au bord haut de la plage : relance avec un K max plus haut.');
+    }
+    if (r.k_spread != null && r.k_spread > 3 * (r.kstep || 0.005)) warnings.push('Les estimateurs ne sont pas d\'accord : regarde les courbes avant de faire confiance au résultat.');
+    head.appendChild(h('div', { 'class': 'detail-head' }, [
+      h('div', {}, [
+        h('div', { 'class': 'muted', text: 'Pressure advance · ' + seriesName(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') }),
+        h('div', { 'class': 'hero' }, [r.k_opt != null ? 'K ' + num(r.k_opt, 4) : 'Pas de K fiable']),
+        h('div', { 'class': 'muted small', text: (r.k_opt_source || '') + (r.k_spread != null ? ' · écart ' + num(r.k_spread, 4) : '') })
+      ]),
+      h('div', { 'class': 'actions' }, [applyBtn, fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
+        h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
+    ]));
+    if (warnings.length) {
+      var wl = h('ul', { 'class': 'notes' });
+      warnings.forEach(function (w) { wl.appendChild(h('li', {}, [h('span', { 'class': 'warn', text: w })])); });
+      head.appendChild(wl);
+    }
+    // estimators
+    var t = h('table', {}, [h('tr', {}, [h('th', { text: 'Estimateur' }), h('th', { text: 'K' }), h('th', { text: '' })])]);
+    ESTIMATORS.forEach(function (e) {
+      var v = (r.estimates || {})[e[0]];
+      var b = v != null ? h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'appliquer',
+        onclick: function () { applyK(v); } }) : null;
+      t.appendChild(h('tr', {}, [h('td', { text: e[1] }), h('td', { text: num(v, 4) }), h('td', {}, [b])]));
+    });
+    head.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:10px' }, [t]));
+    head.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text:
+      'Signal ' + num(r.force_delta_g, 0) + ' g entre lent et rapide, bruit ' + num(r.noise_g, 1) + ' g, ' +
+      num(r.sample_rate_hz, 0) + ' Hz · débits ' + num(r.vfr_low, 1) + ' / ' + num(r.vfr, 1) + ' mm³/s · ' +
+      (r.cycles || '–') + ' cycles par K · smooth_time ' + num(r.smooth_time, 3) + ' s · délai capteur ' +
+      num(1000 * (r.sensor_delay || 0), 1) + ' ms' }));
+    var nl = notesList(r);
+    if (nl) head.appendChild(nl);
+    box.appendChild(head);
+
+    var grid = h('div', { 'class': 'grid2' });
+    box.appendChild(grid);
+    var vl = r.k_opt != null ? [{ x: r.k_opt, label: 'K ' + num(r.k_opt, 4) }] : [];
+
+    // median cycle with a K slider
+    if (c.cycles && c.cycle_t_ms && c.cycle_t_ms.length) {
+      var best = 0;
+      if (r.k_opt != null) ks.forEach(function (k, i) { if (Math.abs(k - r.k_opt) < Math.abs(ks[best] - r.k_opt)) best = i; });
+      if (cycleIndex == null || cycleIndex >= ks.length) cycleIndex = 0;
+      var card = h('div', { 'class': 'card', style: 'grid-column: 1 / -1' });
+      var host = h('div');
+      var range = h('input', { type: 'range', min: 0, max: ks.length - 1, step: 1, value: cycleIndex,
+        'aria-label': 'K affiché' });
+      var kLabel = h('span', { style: 'min-width:7em;color:var(--text)' });
+      var allBox = h('input', { type: 'checkbox' });
+      card.appendChild(host);
+      card.appendChild(h('div', { 'class': 'slider-row' }, ['K affiché', range, kLabel,
+        h('label', { 'class': 'check', style: 'margin:0' }, [allBox, 'tous les K'])]));
+      card.appendChild(h('p', { 'class': 'muted small', style: 'margin:4px 0 0', text:
+        "K trop bas : la force monte et redescend lentement. K trop haut : pic au départ, creux à l'arrêt. Le bon K suit le créneau." }));
+      grid.appendChild(card);
+      var ch = null;
+      var drawCycle = function () {
+        var i = +range.value;
+        cycleIndex = i;
+        kLabel.textContent = 'K = ' + num(ks[i], 4);
+        var s = [];
+        if (allBox.checked) ks.forEach(function (k, j) {
+          if (c.cycles[j]) s.push({ name: null, x: c.cycle_t_ms, y: c.cycles[j], color: 'var(--s-faint)', width: 1, opacity: 0.6, noTip: true });
+        });
+        if (c.cycles[i]) s.push({ name: 'K ' + num(ks[i], 4), x: c.cycle_t_ms, y: c.cycles[i], color: COLORS[0] });
+        if (c.cycles[best] && best !== i) s.push({ name: 'K recommandé ' + num(ks[best], 4), x: c.cycle_t_ms, y: c.cycles[best], color: COLORS[1], dash: true });
+        var opts = { title: 'Cycle médian (force recalée sur le débit lent)', xlabel: 'temps depuis le passage au débit rapide (ms)',
+          ylabel: 'force (g)', yunit: ' g', xunit: ' ms', series: s, height: 280,
+          vlines: [{ x: 0 }, { x: 1000 * (r.tfast || 0.25) }] };
+        if (ch) ch.update(opts); else ch = new Chart(host, opts);
+      };
+      range.addEventListener('input', drawCycle);
+      allBox.addEventListener('change', drawCycle);
+      drawCycle();
+      charts.push(ch);
+    }
+
+    function cmpSeries(key, style) {
+      var all = [r].concat(others);
+      return all.map(function (x, i) {
+        var cc = x.curves || {};
+        return { name: all.length > 1 ? seriesName(x) : null, x: cc.ks || [], y: cc[key] || [], color: COLORS[i], style: style || 'both' };
+      });
+    }
+    function kOpts(o) {
+      o.xtip = function (v) { return v.toFixed(4); };
+      return o;
+    }
+    chartCard(grid, kOpts({ title: 'Coût composite bd_pressure (plus bas = mieux)', xlabel: 'K', ylabel: 'coût', series: cmpSeries('bd_cost'), vlines: vl }));
+    chartCard(grid, kOpts({ title: 'Aire signée de descente (zéro = bon K)', xlabel: 'K', ylabel: 'g·s', series: cmpSeries('fall_area'), vlines: vl, hline: 0 }));
+    var kest = cmpSeries('k_estimate');
+    kest.push({ name: 'K réglé', x: ks, y: ks, color: 'var(--s-faint)', style: 'line', dash: true, noTip: true });
+    chartCard(grid, kOpts({ title: 'Estimation par segment (croise K réglé au bon K)', xlabel: 'K réglé', ylabel: 'K estimé', series: kest, vlines: vl,
+      yfmt: function (v) { return v.toFixed(3); } }));
+    chartCard(grid, kOpts({ title: 'Aire intégrale U1 (zéro = bon K)', xlabel: 'K', ylabel: 'g·s', series: cmpSeries('integral_area'), vlines: vl, hline: 0 }));
+    chartCard(grid, kOpts({ title: 'Déphasage force / commande (zéro = bon K)', xlabel: 'K', ylabel: 'ms', yunit: ' ms', series: cmpSeries('phase_lag_ms'), vlines: vl, hline: 0 }));
+
+    // per K table
+    if (ks.length) {
+      var tb = h('table', {}, [h('tr', {}, ['K', 'cycles ok', 'coût', 'aire desc.', 'K estimé', 'aire U1', 'déphasage ms'].map(function (x) { return h('th', { text: x }); }))]);
+      ks.forEach(function (k, i) {
+        var row = h('tr', { 'class': (r.k_opt != null && Math.abs(k - r.k_opt) < 0.5 * (r.kstep || 0.005)) ? 'best' : null }, [
+          h('td', { text: num(k, 4) }),
+          h('td', { text: (c.segments_ok || [])[i] + '/' + (c.segments_total || [])[i] }),
+          h('td', { text: num((c.bd_cost || [])[i], 3) }), h('td', { text: num((c.fall_area || [])[i], 2) }),
+          h('td', { text: num((c.k_estimate || [])[i], 4) }), h('td', { text: num((c.integral_area || [])[i], 2) }),
+          h('td', { text: num((c.phase_lag_ms || [])[i], 1) })]);
+        tb.appendChild(row);
+      });
+      var tc = h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: 'Par valeur de K' }), h('div', { 'class': 'table-wrap' }, [tb])]);
+      grid.appendChild(tc);
+    }
+    updateStatus();
+  }
+
+  function applyK(k) {
+    if (k == null) return;
+    ask('Appliquer K = ' + num(k, 4) + ' ?', ['SET_PRESSURE_ADVANCE ADVANCE=' + num(k, 4) + '. Avec l\'INDX Suite, il sert aux prochaines impressions, jusqu\'à ce que le slicer en envoie un autre : mets-le aussi dans le profil filament.'],
+      'Appliquer').then(function (ok) {
+      if (!ok) return;
+      mr.gcode('INDX_AUTO_PA_APPLY K=' + num(k, 4)).then(function () {
+        toast('K ' + num(k, 4) + ' appliqué');
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+
+  function toast(text, err) {
+    var t = h('div', { 'class': 'banner', text: text, style: 'position:fixed;right:16px;bottom:16px;z-index:20;' +
+      (err ? 'background:var(--danger);color:#fff' : 'background:var(--ok);color:#fff') });
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 3500);
+  }
+
+  // ----------------------------------------------------------- flow detail
+  function renderFlow(box, r, others) {
+    var c = r.curves || {};
+    var head = h('div', { 'class': 'card' });
+    var hero = r.above_range
+      ? h('div', { 'class': 'hero' }, ['> ' + num(r.max_flow, 1), h('span', { 'class': 'unit', text: 'mm³/s' })])
+      : h('div', { 'class': 'hero' }, [num(r.max_flow, 1), h('span', { 'class': 'unit', text: 'mm³/s conseillés' })]);
+    head.appendChild(h('div', { 'class': 'detail-head' }, [
+      h('div', {}, [
+        h('div', { 'class': 'muted', text: 'Débit max · ' + seriesName(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') + (r.fan_pct ? ' · ventilateur ' + Math.round(r.fan_pct) + ' %' : '') }),
+        hero,
+        h('div', { 'class': 'muted small', text: r.above_range
+          ? 'Aucune limite atteinte : la hotend suit encore au dernier palier. Relance avec un débit maxi plus haut.'
+          : (r.limit_flow != null ? 'limite ' + num(r.limit_flow, 1) + ' mm³/s (' + (r.limit_source || '') + ') moins ' + Math.round(100 * (r.derate || 0)) + ' % de marge' : '') })
+      ]),
+      h('div', { 'class': 'actions' }, [fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
+        h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
+    ]));
+    var t = h('table', {}, [h('tr', {}, [h('th', { text: 'Signe de limite' }), h('th', { text: 'débit' })])]);
+    MARKERS.forEach(function (m) {
+      var v = (r.markers || {})[m[0]];
+      t.appendChild(h('tr', { 'class': (v != null && v === r.limit_flow) ? 'best' : null }, [h('td', { text: m[1] }), h('td', { text: v != null ? num(v, 1) + ' mm³/s' : '–' })]));
+    });
+    head.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:10px' }, [t]));
+    head.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text: 'À mettre en débit volumique max dans le profil filament du slicer. C\'est une limite de fusion mesurée dans l\'air : la qualité d\'impression peut demander moins.' }));
+    var nl = notesList(r);
+    if (nl) head.appendChild(nl);
+    box.appendChild(head);
+
+    var grid = h('div', { 'class': 'grid2' });
+    box.appendChild(grid);
+    var vl = [];
+    if (r.limit_flow != null) vl.push({ x: r.limit_flow, label: 'limite' });
+    if (r.max_flow != null && !r.above_range) vl.push({ x: r.max_flow, label: 'conseillé' });
+
+    var all = [r].concat(others);
+    var fs = [];
+    all.forEach(function (x, i) {
+      var cc = x.curves || {};
+      fs.push({ name: all.length > 1 ? seriesName(x) : 'force moyenne', x: cc.flow || [], y: cc.force_mean || [], color: COLORS[i], style: 'dots' });
+    });
+    if (c.fit) fs.push({ name: 'courbe des bas débits', x: c.flow, y: c.fit, color: 'var(--s-faint)', style: 'line', dash: true });
+    var big = h('div', { style: 'grid-column: 1 / -1' });
+    grid.appendChild(big);
+    chartCard(big, { title: 'Force de poussée selon le débit', xlabel: 'débit (mm³/s)', ylabel: 'force (g)', yunit: ' g',
+      series: fs, vlines: vl, height: 290 });
+    var hasHeater = (c.temp_mean || []).some(function (v) { return v != null; });
+    var stdBox = hasHeater ? grid : h('div', { style: 'grid-column: 1 / -1' });
+    if (!hasHeater) grid.appendChild(stdBox);
+    chartCard(stdBox, { title: 'Instabilité de la force (écart-type par palier)', xlabel: 'débit (mm³/s)', ylabel: 'g', yunit: ' g',
+      series: all.map(function (x, i) { return { name: all.length > 1 ? seriesName(x) : null, x: (x.curves || {}).flow || [], y: (x.curves || {}).force_std || [], color: COLORS[i], style: 'both' }; }),
+      vlines: vl, yzero: true });
+    if (hasHeater) {
+      chartCard(grid, { title: 'Température de buse pendant chaque palier', xlabel: 'débit (mm³/s)', ylabel: '°C', yunit: ' °C',
+        series: all.map(function (x, i) { return { name: all.length > 1 ? seriesName(x) : null, x: (x.curves || {}).flow || [], y: (x.curves || {}).temp_mean || [], color: COLORS[i], style: 'both' }; }),
+        vlines: vl, hline: r.temp });
+      chartCard(grid, { title: 'Puissance de chauffe', xlabel: 'débit (mm³/s)', ylabel: '%', yunit: ' %',
+        series: all.map(function (x, i) { var cc = x.curves || {}; return { name: all.length > 1 ? seriesName(x) : null, x: cc.flow || [], y: (cc.power_mean || []).map(function (v) { return v == null ? null : 100 * v; }), color: COLORS[i], style: 'both' }; }),
+        vlines: vl, hline: 100 });
+    }
+    if (c.capture_t) {
+      var cap = h('div', { style: 'grid-column: 1 / -1' });
+      grid.appendChild(cap);
+      chartCard(cap, { title: 'Capture complète (force recalée)', xlabel: 'temps (s)', ylabel: 'force (g)', yunit: ' g', xunit: ' s',
+        series: [{ name: null, x: c.capture_t, y: c.capture_force, color: COLORS[0], width: 1.2 }] });
+    }
+    var tb = h('table', {}, [h('tr', {}, ['débit mm³/s', 'filament mm/s', 'force g', 'écart-type g', 'courbe g', '°C', 'chauffe %'].map(function (x) { return h('th', { text: x }); }))]);
+    (c.flow || []).forEach(function (q, i) {
+      tb.appendChild(h('tr', { 'class': (r.limit_flow != null && Math.abs(q - r.limit_flow) < 1e-6) ? 'best' : null }, [
+        h('td', { text: num(q, 1) }), h('td', { text: num((c.feed || [])[i], 2) }), h('td', { text: num((c.force_mean || [])[i], 0) }),
+        h('td', { text: num((c.force_std || [])[i], 1) }), h('td', { text: num((c.fit || [])[i], 0) }),
+        h('td', { text: num((c.temp_mean || [])[i], 1) }),
+        h('td', { text: (c.power_mean || [])[i] != null ? num(100 * c.power_mean[i], 0) : '–' })]));
+    });
+    grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: 'Par palier' }), h('div', { 'class': 'table-wrap' }, [tb])]));
+  }
+
+  // ------------------------------------------------------------------ start
+  updateStatus();
+  mr.connect();
+  window.IAP = { state: st, reload: loadResults };   // for debugging from the console
+})();

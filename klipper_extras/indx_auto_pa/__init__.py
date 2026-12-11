@@ -107,6 +107,11 @@ class IndxAutoPA:
         self.results_dir = os.path.expanduser(
             config.get("results_dir", os.path.join(config_dir, "indx_auto_pa")))
 
+        # results_dir under the config folder: what the web page lists
+        # through Moonraker's "config" root (None when outside it)
+        rel = os.path.relpath(os.path.realpath(self.results_dir),
+                              os.path.realpath(config_dir))
+        self._results_path = None if rel.startswith("..") else rel.replace(os.sep, "/")
         self._load_cell = None
         self._last = {}
         self._activity = {"state": "idle"}
@@ -252,6 +257,22 @@ class IndxAutoPA:
         temp = float(st.get("target", 0.0)) or float(st.get("temperature", 0.0))
         return temp, amin, amax
 
+    def _setting(self, var, default):
+        """A value set in the INDX Suite settings card (variable_<var> of
+        [gcode_macro _INDX_AUTO_PA], see indx_auto_pa_suite.cfg), else the
+        [indx_auto_pa] value."""
+        v = self._status("gcode_macro _INDX_AUTO_PA").get(var)
+        if v is None or isinstance(v, bool):
+            return default
+        try:
+            return type(default)(v) if default is not None else float(v)
+        except (TypeError, ValueError):
+            return default
+
+    def _sensor_delay(self):
+        ms = self._setting("sensor_delay_ms", None)
+        return self.sensor_delay if ms is None else max(0.0, min(0.05, ms / 1000.0))
+
     def _set_busy(self, state, eta_s=0.0):
         self._activity = {"state": state, "eta_s": float(eta_s),
                           "started": self.reactor.monotonic()}
@@ -266,6 +287,7 @@ class IndxAutoPA:
         import numpy as np  # noqa: F401  (fail early if missing)
 
         lc = self._get_load_cell(gcmd)
+        sensor_delay = self._sensor_delay()
         toolhead = self.printer.lookup_object("toolhead")
 
         active = self._preflight(gcmd, "INDX_AUTO_PA")
@@ -276,10 +298,10 @@ class IndxAutoPA:
         vfr_low = gcmd.get_float("VFR_LOW", self.vfr_low, above=0.0)
         tslow = gcmd.get_float("TSLOW", self.tslow, above=0.1, maxval=10.0)
         tfast = gcmd.get_float("TFAST", self.tfast, above=0.05, maxval=10.0)
-        cycles = gcmd.get_int("CYCLES", self.cycles, minval=4, maxval=40)
+        cycles = gcmd.get_int("CYCLES", self._setting("cycles", self.cycles), minval=4, maxval=40)
         kstart = gcmd.get_float("KSTART", self.kstart, minval=0.0)
-        kend = gcmd.get_float("KEND", self.kend, minval=0.0)
-        kstep = gcmd.get_float("KSTEP", self.kstep, above=0.0)
+        kend = gcmd.get_float("KEND", self._setting("kend", self.kend), minval=0.0)
+        kstep = gcmd.get_float("KSTEP", self._setting("kstep", self.kstep), above=0.0)
         warmup = gcmd.get_float("WARMUP", self.warmup, minval=1.0, maxval=30.0)
         maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
         apply_ = bool(gcmd.get_int("APPLY", int(self.apply_default), minval=0, maxval=1))
@@ -442,7 +464,7 @@ class IndxAutoPA:
             "vfr": vfr, "vfr_low": vfr_low, "tslow": tslow, "tfast": tfast,
             "cycles": cycles, "ks": ks, "kstep": kstep, "wobble": wobble,
             "wobble_axis": self.wobble_axis, "smooth_time": smooth,
-            "sensor_delay": self.sensor_delay, "estimator": estimator,
+            "sensor_delay": sensor_delay, "estimator": estimator,
             "filament_mm": total_mm, "filament_area": area, "errors": str(errs),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -453,10 +475,11 @@ class IndxAutoPA:
                 res = an.analyse_sweep(t_rel, force, plans, slow_v=slow, fast_v=fast,
                                        slow_half_s=tslow, fast_half_s=tfast,
                                        smooth_time=smooth,
-                                       sensor_delay=self.sensor_delay)
+                                       sensor_delay=sensor_delay)
                 an.recommend(res, [p.k for p in plans], method=estimator)
                 out["res"] = res
                 out["html"] = rp.build_html(res, meta, t_rel, force, plans)
+                out["curves"] = rp.pa_curves(res, meta, t_rel, force, plans)
             except Exception as e:
                 logging.exception("indx_auto_pa: analysis failed")
                 out["err"] = e
@@ -475,7 +498,8 @@ class IndxAutoPA:
 
         result_id = None
         try:
-            result_id = self._save(res, meta, t_rel, force, plans, out["html"])
+            result_id = self._save(res, meta, t_rel, force, plans, out["html"],
+                                   out.get("curves"))
         except Exception:
             logging.exception("indx_auto_pa: failed to save the results")
         self._report(gcmd, res, meta, apply_, orig_pa, result_id)
@@ -577,14 +601,39 @@ class IndxAutoPA:
                                       "max_flow": self._last_flow},
                                      indent=1, ensure_ascii=False, default=_json_default))
 
+    def _activity_status(self, eventtime):
+        a = dict(self._activity)
+        if "started" in a:
+            a["elapsed_s"] = round(max(0.0, eventtime - a.pop("started")), 1)
+        return a
+
+    def _defaults(self):
+        """The values a command uses when a parameter is left out (config,
+        overridden by the INDX Suite settings card): shown by the web page."""
+        return {
+            "kstart": self.kstart, "kend": self._setting("kend", self.kend),
+            "kstep": self._setting("kstep", self.kstep),
+            "cycles": self._setting("cycles", self.cycles),
+            "vfr": self.vfr, "vfr_low": self.vfr_low, "tslow": self.tslow,
+            "tfast": self.tfast, "warmup": self.warmup, "estimator": self.estimator,
+            "apply": self.apply_default, "maxfilament": self.maxfilament,
+            "flow_min": self.flow_min, "flow_max": self._setting("flow_max", self.flow_max),
+            "flow_step": self._setting("flow_step", self.flow_step),
+            "flow_dwell": self.flow_dwell, "flow_warmup": self.flow_warmup,
+            "flow_derate": self._setting("flow_derate", self.flow_derate),
+            "flow_fan": 100.0 * self._setting("flow_fan", 0.0),
+        }
+
     def get_status(self, eventtime):
         sensor = getattr(self._load_cell, "sensor", None)
         return {
             "has_load_cell": self._load_cell is not None,
             "sensor": getattr(sensor, "sensor_type", None),
-            "activity": dict(self._activity),
+            "activity": self._activity_status(eventtime),
             "last": self._last,
             "last_flow": self._last_flow,
+            "defaults": self._defaults(),
+            "results_path": self._results_path,
         }
 
     # -- INDX_MAX_FLOW -------------------------------------------------------
@@ -596,20 +645,23 @@ class IndxAutoPA:
         import numpy as np
 
         lc = self._get_load_cell(gcmd)
+        sensor_delay = self._sensor_delay()
         toolhead = self.printer.lookup_object("toolhead")
         active = self._preflight(gcmd, "INDX_MAX_FLOW")
 
         filament = gcmd.get("FILAMENT", "").strip()
         target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
         qmin = gcmd.get_float("MIN", self.flow_min, above=0.0)
-        qmax = gcmd.get_float("MAX", self.flow_max, above=0.0)
-        qstep = gcmd.get_float("STEP", self.flow_step, above=0.0)
+        qmax = gcmd.get_float("MAX", self._setting("flow_max", self.flow_max), above=0.0)
+        qstep = gcmd.get_float("STEP", self._setting("flow_step", self.flow_step), above=0.0)
         dwell = gcmd.get_float("DWELL", self.flow_dwell, minval=0.5, maxval=20.0)
         settle = gcmd.get_float("SETTLE", self.flow_settle, minval=0.1, maxval=0.9)
         warmup = gcmd.get_float("WARMUP", self.flow_warmup, minval=0.0, maxval=30.0)
-        derate = gcmd.get_float("DERATE", self.flow_derate, minval=0.0, maxval=0.5)
+        derate = gcmd.get_float("DERATE", self._setting("flow_derate", self.flow_derate),
+                                minval=0.0, maxval=0.5)
         maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
-        fan_pct = gcmd.get_float("FAN", 0.0, minval=0.0, maxval=100.0)
+        fan_pct = gcmd.get_float("FAN", 100.0 * self._setting("flow_fan", 0.0),
+                                 minval=0.0, maxval=100.0)
         if qmax <= qmin:
             raise gcmd.error("INDX_MAX_FLOW : MAX doit être > MIN")
         n = int(round((qmax - qmin) / qstep)) + 1
@@ -734,7 +786,7 @@ class IndxAutoPA:
             "kind": "max_flow", "filament": filament, "temp": temp, "tool": active,
             "flows": [lv.flow for lv in levels], "step": qstep, "dwell": dwell,
             "settle": settle, "warmup": warmup, "derate": derate, "fan_pct": fan_pct,
-            "sensor_delay": self.sensor_delay, "filament_mm": total_mm,
+            "sensor_delay": sensor_delay, "filament_mm": total_mm,
             "filament_area": area, "aborted": aborted, "errors": str(errs),
             "tare_window": [tare_end - t0 - 1.2, tare_end - t0 - 0.2],
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -751,12 +803,13 @@ class IndxAutoPA:
                     heater_temp=h[:, 1] if len(h) else None,
                     heater_target=h[:, 2] if len(h) else None,
                     heater_power=h[:, 3] if len(h) else None,
-                    sensor_delay=self.sensor_delay, derate=derate,
+                    sensor_delay=sensor_delay, derate=derate,
                     temp_drop=self.flow_temp_drop)
                 if aborted:
                     res.notes.insert(0, aborted)
                 out["res"] = res
                 out["html"] = rp.build_flow_html(res, meta, t_rel, force)
+                out["curves"] = rp.flow_curves(res, meta, t_rel, force, h)
             except Exception as e:
                 logging.exception("indx_auto_pa: flow analysis failed")
                 out["err"] = e
@@ -772,7 +825,7 @@ class IndxAutoPA:
         res = out["res"]
         rid = None
         try:
-            rid = self._save_flow(res, meta, t_rel, force, h, out["html"])
+            rid = self._save_flow(res, meta, t_rel, force, h, out["html"], out.get("curves"))
         except Exception:
             logging.exception("indx_auto_pa: failed to save the flow results")
         self._report_flow(gcmd, res, meta, rid)
@@ -807,7 +860,7 @@ class IndxAutoPA:
             "tool": meta["tool"], "notes": list(res.notes), "created": meta["created"],
         }
 
-    def _save_flow(self, res, meta, t_rel, force, hist, html):
+    def _save_flow(self, res, meta, t_rel, force, hist, html, curves=None):
         import numpy as np
 
         os.makedirs(self.results_dir, exist_ok=True)
@@ -816,7 +869,7 @@ class IndxAutoPA:
         base = os.path.join(self.results_dir, rid)
         summary = dict(meta)
         summary.update({
-            "id": rid, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
+            "id": rid, "curves": curves, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
             "limit_source": res.limit_source, "above_range": res.above_range,
             "markers": res.markers(), "force_sign": res.force_sign, "tare": res.tare,
             "sample_rate_hz": res.sample_rate_hz, "notes": res.notes,
@@ -826,7 +879,7 @@ class IndxAutoPA:
             "levels": [{"flow": lv.flow, "feed": lv.feed, "t_start": lv.t_start,
                         "t_end": lv.t_end} for lv in res.levels],
         })
-        _atomic_write(base + ".json", json.dumps(summary, indent=1, default=_json_default,
+        _atomic_write(base + ".json", json.dumps(_nonan(summary), indent=1, default=_json_default,
                                                  ensure_ascii=False))
         rows = ["flow_mm3s;feed_mms;n_samples;force_mean_g;force_std_g;force_median_g;"
                 "fit_g;temp_mean;temp_min;power_mean"]
@@ -846,7 +899,7 @@ class IndxAutoPA:
         return rid
 
     # -- files ---------------------------------------------------------------
-    def _save(self, res, meta, t_rel, force, plans, html):
+    def _save(self, res, meta, t_rel, force, plans, html, curves=None):
         import numpy as np
 
         os.makedirs(self.results_dir, exist_ok=True)
@@ -856,7 +909,7 @@ class IndxAutoPA:
 
         summary = dict(meta)
         summary.update({
-            "id": rid, "k_opt": res.k_opt, "k_opt_source": res.k_opt_source,
+            "id": rid, "kind": "pressure_advance", "curves": curves, "k_opt": res.k_opt, "k_opt_source": res.k_opt_source,
             "k_spread": res.k_spread, "estimates": res.estimates,
             "force_sign": res.force_sign, "force_delta_g": res.force_delta,
             "noise_g": res.noise_std, "sample_rate_hz": res.sample_rate_hz,
@@ -864,7 +917,7 @@ class IndxAutoPA:
             "plans": [{"k": p.k, "t_start": p.t_start, "t_end": p.t_end,
                        "rising": p.rising, "falling": p.falling} for p in plans],
         })
-        _atomic_write(base + ".json", json.dumps(summary, indent=1, default=_json_default,
+        _atomic_write(base + ".json", json.dumps(_nonan(summary), indent=1, default=_json_default,
                                                  ensure_ascii=False))
 
         rows = ["k;n_samples;phase_lag_ms;integral_area;segments_ok;segments_total;"
@@ -913,6 +966,17 @@ def _fmt(v):
     except (TypeError, ValueError):
         return str(v)
     return "" if v != v else ("%.6g" % v)
+
+
+def _nonan(o):
+    """NaN and inf as null: the browser's JSON.parse refuses them."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _nonan(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_nonan(v) for v in o]
+    return o
 
 
 def _json_default(o):

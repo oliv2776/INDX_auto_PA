@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto PA</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="band">
+  <div class="band-title">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M16,11.78L20.24,4.45L21.97,5.45L16.74,14.5L10.23,10.75L5.46,19H22V21H2V3H4V17.54L9.5,8L16,11.78Z"/></svg>
+    <h1>Auto PA <span class="sub">pressure advance et débit max par la cellule de charge</span></h1>
+  </div>
+  <div class="band-status">
+    <span id="st-temp" class="pill" title="Température de buse">– °C</span>
+    <span id="st-conn" class="pill off">connexion…</span>
+    <a class="pill link" href="/" title="Retour à Mainsail">Mainsail</a>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" id="tab-btn-measure" aria-selected="true" aria-controls="tab-measure">Mesurer</button>
+  <button role="tab" id="tab-btn-results" aria-selected="false" aria-controls="tab-results">Résultats <span id="res-count" class="count"></span></button>
+</nav>
+
+<main>
+  <section id="tab-measure" role="tabpanel">
+    <div id="banner" class="banner" hidden></div>
+
+    <div id="run" class="card run" hidden>
+      <div class="run-head">
+        <div>
+          <div id="run-title" class="run-title">Mesure en cours</div>
+          <div id="run-state" class="muted"></div>
+        </div>
+        <button type="button" id="btn-estop" class="danger" title="Arrêt d'urgence de l'imprimante (M112)">Arrêt d'urgence</button>
+      </div>
+      <div class="progress" aria-hidden="true"><div id="run-bar"></div></div>
+      <pre id="run-log" class="log" aria-live="polite"></pre>
+    </div>
+
+    <div class="cards">
+      <form id="form-pa" class="card" autocomplete="off">
+        <h2>Pressure advance</h2>
+        <p class="muted">Extrusion dans l'air en créneaux lent / rapide pour une série de K. Le K qui donne la réponse la plus nette est appliqué.</p>
+        <div class="fields">
+          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1" required></label>
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" placeholder="ex. PLA"></label>
+          <label>K de départ<input name="KSTART" type="number" min="0" max="2" step="0.001"></label>
+          <label>K max<input name="KEND" type="number" min="0.01" max="2" step="0.001"></label>
+          <label>Pas de K<input name="KSTEP" type="number" min="0.001" max="0.1" step="0.001"></label>
+          <label>Cycles par K<input name="CYCLES" type="number" min="4" max="40" step="1"></label>
+        </div>
+        <details>
+          <summary>Avancé</summary>
+          <div class="fields">
+            <label>Débit rapide (mm³/s)<input name="VFR" type="number" min="1" max="60" step="0.01"></label>
+            <label>Débit lent (mm³/s)<input name="VFR_LOW" type="number" min="0.2" max="20" step="0.01"></label>
+            <label>Estimateur
+              <select name="ESTIMATOR">
+                <option value="">par défaut</option>
+                <option value="median">médiane des estimateurs</option>
+                <option value="bd">bd_pressure</option>
+                <option value="fall">aire de descente</option>
+                <option value="segments">estimation par segment</option>
+                <option value="integral">aire intégrale U1</option>
+                <option value="phase">déphasage</option>
+              </select>
+            </label>
+          </div>
+        </details>
+        <label class="check"><input name="APPLY" type="checkbox" checked> Appliquer le K trouvé</label>
+        <div class="form-foot">
+          <span class="muted estimate" data-est="pa"></span>
+          <button type="submit" class="primary">Lancer la mesure</button>
+        </div>
+      </form>
+
+      <form id="form-flow" class="card" autocomplete="off">
+        <h2>Débit max</h2>
+        <p class="muted">Extrusion dans l'air par paliers de débit croissants. La limite est le débit où la hotend ne fond plus assez vite.</p>
+        <div class="fields">
+          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1" required></label>
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" placeholder="ex. PLA"></label>
+          <label>Débit mini (mm³/s)<input name="MIN" type="number" min="0.5" max="100" step="0.5"></label>
+          <label>Débit maxi (mm³/s)<input name="MAX" type="number" min="5" max="100" step="0.5"></label>
+          <label>Pas (mm³/s)<input name="STEP" type="number" min="0.25" max="10" step="0.25"></label>
+          <label>Ventilateur (%)<input name="FAN" type="number" min="0" max="100" step="5"></label>
+        </div>
+        <details>
+          <summary>Avancé</summary>
+          <div class="fields">
+            <label>Durée d'un palier (s)<input name="DWELL" type="number" min="0.5" max="20" step="0.5"></label>
+            <label>Marge (%)<input name="DERATE_PCT" type="number" min="0" max="50" step="1"></label>
+          </div>
+        </details>
+        <div class="form-foot">
+          <span class="muted estimate" data-est="flow"></span>
+          <button type="submit" class="primary">Lancer la mesure</button>
+        </div>
+      </form>
+    </div>
+    <p class="muted small">Avant de lancer : un outil sur la tête, rien sur le plateau sous la buse, le filament chargé. La tête prend l'origine si besoin, monte à Z 50 au centre du plateau puis extrude dans le vide. Ne lance pas pendant une impression.</p>
+  </section>
+
+  <section id="tab-results" role="tabpanel" hidden>
+    <div class="results">
+      <aside id="res-list" class="res-list" aria-label="Mesures enregistrées"></aside>
+      <div id="res-detail" class="res-detail"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  INDX_auto_PA · d'après <a href="https://github.com/CNCKitchen/PrusaPATuner" target="_blank" rel="noopener">PrusaPATuner</a> (Stefan Hermann, CNC Kitchen) et <a href="https://github.com/vzagranichnyy/KAPAT" target="_blank" rel="noopener">KAPAT</a> · AGPL-3.0 · <a href="https://github.com/oliv2776/INDX_auto_PA" target="_blank" rel="noopener">source</a> · pas un module Bondtech
+</footer>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <div class="dlg-foot">
+      <button value="cancel" type="submit">Annuler</button>
+      <button value="ok" type="submit" id="dlg-ok" class="primary">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="mr.js"></script>
+<script src="chart.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

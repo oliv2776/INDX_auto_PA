@@ -19,6 +19,11 @@ It is derived from, and adapts to the Bondtech INDX and Kalico:
   (load cell collector, toolhead lookahead callbacks for exact transition
   times, small XY wobble so pressure advance applies) comes from it.
 
+The web interface is served by Moonraker the way the INDX Suite serves its
+own (BondtechAB/INDX, moonraker_extras/indx.py: a route on Moonraker's
+AuthorizedFileHandler under /server/, and a Mainsail navi.json entry). No
+code or asset of the INDX Suite interface is included.
+
 PrusaPATuner and KAPAT in turn credit G0BL1N's autopa, Snapmaker U1's load
 cell PA calibration and bd_pressure.
 

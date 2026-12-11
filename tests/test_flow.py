@@ -115,3 +115,14 @@ def test_module_refuses_too_much_filament(tmp_path):
     with pytest.raises(CmdError):
         mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230, "MAX": 45, "DWELL": 6,
                                                  "MAXFILAMENT": 300}))
+
+
+def test_flow_json_has_curves(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230, "APPLY": 0}))
+    d = os.path.join(str(tmp_path), "indx_auto_pa")
+    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json")][0])))
+    c = data["curves"]
+    assert len(c["flow"]) == len(c["force_mean"]) == len(c["fit"])
+    assert 100 < len(c["capture_t"]) <= 1600
+    json.loads(json.dumps(data), parse_constant=lambda x: pytest.fail("NaN in json"))
