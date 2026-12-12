@@ -35,6 +35,7 @@ FIT_FRAC = 0.45
 MIN_FIT_POINTS = 5
 TEMP_DROP = 3.0         # deg C below target, mean of the measured window
 POWER_SAT = 0.97        # heater PWM that counts as saturated
+POWER_CUT = 0.05        # mean PWM under this with the nozzle cooling: heater cut
 
 MARKER_LABELS = {
     "deviation": "force au-dessus de la courbe",
@@ -83,6 +84,7 @@ class FlowResult:
     deviation_flow: float | None = None
     variance_onset_flow: float | None = None
     heater_flow: float | None = None
+    heater_cut: bool = False
     collapse_flow: float | None = None
     limit_flow: float | None = None        # earliest soft marker
     limit_source: str = ""
@@ -250,9 +252,18 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
             sat = lv.power_mean is not None and lv.power_mean >= power_sat
             if drop or sat:
                 res.heater_flow = lv.flow
-                notes.append("chauffe : %s à %.1f mm³/s" % (
-                    "buse %.1f °C sous la consigne" % (tgt - lv.temp_mean) if drop
-                    else "puissance %.0f %%" % (100 * lv.power_mean), lv.flow))
+                cut = drop and lv.power_mean is not None and lv.power_mean < POWER_CUT
+                if cut:
+                    res.heater_cut = True
+                    notes.append(
+                        "chauffe coupée à %.1f mm³/s : puissance %.0f %% avec la buse "
+                        "%.1f °C sous la consigne. La tête a arrêté de chauffer, ce n'est "
+                        "pas un manque de puissance : cherche la cause dans klippy.log"
+                        % (lv.flow, 100 * lv.power_mean, tgt - lv.temp_mean))
+                else:
+                    notes.append("chauffe : %s à %.1f mm³/s" % (
+                        "buse %.1f °C sous la consigne" % (tgt - lv.temp_mean) if drop
+                        else "puissance %.0f %%" % (100 * lv.power_mean), lv.flow))
                 break
 
     # (4) collapse after the peak: the extruder skips or grinds

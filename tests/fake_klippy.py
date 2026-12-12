@@ -60,6 +60,7 @@ class FakeExtruder:
         self.extruder_stepper = FakeExtruderStepper(th)
         self.temp = 25.0
         self.target = 0.0
+        self.power = 0.4
         self.max_e_velocity = 50.0
         self.max_e_dist = 150.0
 
@@ -77,7 +78,7 @@ class FakeExtruder:
 
         class _H:
             def get_status(self, eventtime):
-                return {"temperature": ext.temp, "target": ext.target, "power": 0.4}
+                return {"temperature": ext.temp, "target": ext.target, "power": ext.power}
         return _H()
 
 

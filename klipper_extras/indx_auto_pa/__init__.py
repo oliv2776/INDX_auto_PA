@@ -41,6 +41,10 @@ from . import report as rp
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
 _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<time>
+# heater PWM below this while the nozzle is CUT_DROP under target: the head
+# stopped heating (not a lack of power), the flow sweep stops
+POWER_CUT = 0.02
+CUT_DROP = 3.0
 
 
 def _slug(s):
@@ -749,6 +753,36 @@ class IndxAutoPA:
         "Mesure le débit volumique max de la hotend avec la cellule de charge "
         "(paliers de débit dans l'air). TEMP= FILAMENT= MIN= MAX= STEP= DWELL= FAN=")
 
+    def _flow_heat_check(self, extruder, heater, temp, q):
+        """Reason to stop the sweep before level q, or None. Compared with the
+        sweep's own temperature: a target dropped to 0 must stop it too."""
+        now = self.reactor.monotonic()
+        st = dict(extruder.get_status(now))
+        if heater is not None:
+            try:
+                st.update(heater.get_status(now))
+            except Exception:
+                logging.exception("indx_auto_pa: heater status")
+        cur, tgt = st.get("temperature"), st.get("target") or 0.0
+        if cur is None:
+            return None
+        if not tgt and temp:
+            return ("la consigne de la buse est passée à 0 (%.0f °C) : arrêt avant "
+                    "%.1f mm³/s" % (cur, q))
+        ref = tgt or temp
+        if not ref:
+            return None
+        power = st.get("power")
+        if (power is not None and math.isfinite(power) and power < POWER_CUT
+                and cur < ref - CUT_DROP):
+            return ("chauffe coupée : puissance %.0f %% avec la buse à %.0f °C pour "
+                    "%.0f °C demandés (la chauffe ne manquait pas de puissance, elle "
+                    "s'est arrêtée) : arrêt avant %.1f mm³/s" % (100 * power, cur, ref, q))
+        if cur < ref - self.flow_abort_drop:
+            return ("buse à %.0f °C pour %.0f °C demandés : arrêt avant "
+                    "%.1f mm³/s" % (cur, ref, q))
+        return None
+
     def cmd_INDX_MAX_FLOW(self, gcmd):
         import numpy as np
 
@@ -855,10 +889,8 @@ class IndxAutoPA:
             tare_end = toolhead.get_last_move_time()
             for q, feed in zip(flows, feeds):
                 # the queue runs ~2 s ahead: this check is close to live
-                st = extruder.get_status(self.reactor.monotonic())
-                if st.get("target") and st["temperature"] < st["target"] - self.flow_abort_drop:
-                    aborted = ("buse à %.0f °C pour %.0f °C demandés : arrêt avant "
-                               "%.1f mm³/s" % (st["temperature"], st["target"], q))
+                aborted = self._flow_heat_check(extruder, heater, temp, q)
+                if aborted:
                     break
                 lv = fl.FlowLevel(flow=q, feed=feed, t_start=0.0, t_end=0.0)
                 toolhead.register_lookahead_callback(

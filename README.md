@@ -483,7 +483,10 @@ Exemples :
 
 * **Les derniers paliers peuvent faire sauter l'extrudeur.** C'est voulu :
   c'est le signe le plus tardif. Le test s'arrête de lui-même si la buse
-  passe 15 °C sous la consigne (`flow_abort_drop`).
+  passe 15 °C sous la consigne (`flow_abort_drop`), si la chauffe se coupe
+  (puissance à 0 avec la buse sous la consigne) ou si la consigne passe à 0.
+  Comme les mouvements partent environ 2 s en avance, un palier de plus
+  peut encore passer.
 * **`max_extrude_only_velocity`** de `[extruder]` doit autoriser le palier
   le plus haut : 35 mm³/s font 14,6 mm/s de filament en 1,75. Sinon la
   commande refuse de démarrer et indique le MAX possible.
@@ -1011,6 +1014,11 @@ et les profils repartent de zéro.
   premier signe.
 * **Température et chauffe** : une buse qui passe sous sa consigne, ou une
   chauffe à 100 %, veut dire que la chauffe ne suit plus.
+* **« Chauffe coupée »** : la puissance tombe à 0 alors que la buse est
+  sous sa consigne. La chauffe n'est pas à bout, elle s'est arrêtée : une
+  protection de la tête, une macro qui a remis la consigne à 0... Cherche
+  dans `klippy.log` à l'heure de la mesure. Les paliers suivants ne
+  comptent pas.
 * **« Aucune limite atteinte »** : relance avec un MAX plus haut.
 
 ### Réanalyser une capture

@@ -67,6 +67,50 @@ def test_heater_marker():
     assert res.limit_flow == res.heater_flow
 
 
+def test_heater_cut_is_named():
+    ts, force, levels, tare = _sweep(q_melt=40.0, q_skip=50.0)
+    ht = np.arange(0.0, ts[-1], 0.1)
+    q_at = np.zeros_like(ht)
+    for lv in levels:
+        q_at[(ht >= lv.t_start) & (ht < lv.t_end)] = lv.flow
+    # the head stops heating from 26 mm3/s on: power 0, the nozzle cools
+    cut = q_at >= 26.0
+    temp = np.where(cut, 200.0, 245.0)
+    power = np.where(cut, 0.0, 0.5)
+    res = fl.analyse_flow(ts, force, levels, tare, heater_t=ht, heater_temp=temp,
+                          heater_target=np.full_like(ht, 245.0), heater_power=power)
+    assert res.heater_cut and res.heater_flow == pytest.approx(26.0, abs=0.01)
+    assert any("chauffe coupée" in n for n in res.notes)
+
+
+@pytest.mark.parametrize("cut", ["power", "target"])
+def test_module_stops_when_heater_cuts(tmp_path, cut):
+    printer, mod = _setup(tmp_path)
+    ext = printer.toolhead.extruder
+    gcode = printer.gcode
+    run = gcode.run_script_from_command
+    seen = []
+
+    def spy(script):
+        run(script)
+        parts = script.split()
+        sweeping = mod._activity.get("state") == "flow"
+        if sweeping and parts and parts[0] == "G1" and any(x.startswith("F") for x in parts):
+            feed = float([x for x in parts if x.startswith("F")][0][1:]) / 60.0
+            seen.append(feed * AREA)
+            if feed * AREA > 15.0:
+                if cut == "power":
+                    ext.power, ext.temp = 0.0, ext.target - 8.0
+                else:
+                    ext.target = 0.0
+    gcode.run_script_from_command = spy
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 245, "FILAMENT": "ABS"}))
+    out = "\n".join(gcode.responses)
+    word = "chauffe coupée" if cut == "power" else "consigne de la buse est passée à 0"
+    assert word in out
+    assert max(seen) < 18.0, max(seen)
+
+
 def test_power_law_fit():
     q = np.linspace(4, 20, 12)
     f = 55.0 * q ** 0.62 + 30.0
