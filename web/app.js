@@ -1037,8 +1037,18 @@
         pcr.state = 'todo'; pcr.detail = 'profil du ' + when + ', mais pas activée. auto_enable: True dans [phase_correction] l’active au démarrage.';
         pcr.cmd = 'PHASE_CORRECTION_ENABLE'; pcr.run = 'Activer';
       } else if (motors.length && on.length < motors.length) {
-        pcr.state = 'redo'; pcr.detail = 'activée mais pas appliquée à ' + motors.filter(function (m) { return !act[m]; }).join(', ') + ' (PHASE_CORRECTION_STATUS dit pourquoi)';
-        pcr.cmd = 'PHASE_CORRECTION_STATUS'; pcr.run = 'Voir pourquoi';
+        // the plugin attaches a motor at its next step generation: right after
+        // ENABLE or a restart, with X/Y at rest, it is not attached yet
+        var off = motors.filter(function (m) { return !act[m]; });
+        var stuck = pc.stuck || {}, rev = [].concat(pc.reversed || []);
+        var bad = off.filter(function (m) { return stuck[m] || rev.indexOf(m) >= 0; });
+        if (bad.length) {
+          pcr.state = 'redo'; pcr.detail = 'pas appliquée à ' + bad.map(function (m) {
+            return m + (stuck[m] ? ' (' + stuck[m] + ')' : ' (compteur du pilote à l’envers)'); }).join(', ');
+          pcr.cmd = 'PHASE_CORRECTION_STATUS'; pcr.run = 'Détails';
+        } else {
+          pcr.state = 'ok'; pcr.detail = 'activée' + (when ? ', profil du ' + when : '') + ' : s’applique dès le prochain mouvement de X/Y';
+        }
       } else {
         pcr.state = 'ok'; pcr.detail = 'active sur ' + (on.join(', ') || 'les moteurs') + (when ? ', profil du ' + when : '');
       }
@@ -1110,7 +1120,7 @@
       }
       var want = { configfile: ['settings', 'save_config_pending', 'save_config_pending_items'] };
       ['gcode_macro _INDX_STATE', 'bed_mesh', 'save_variables'].forEach(function (o) { if (has[o]) want[o] = null; });
-      if (has.phase_correction) want.phase_correction = ['enabled', 'active', 'saved', 'profile_ok', 'profile_problems', 'profile_error', 'broken', 'calibrating', 'progress'];
+      if (has.phase_correction) want.phase_correction = ['enabled', 'active', 'saved', 'profile_ok', 'profile_problems', 'profile_error', 'broken', 'calibrating', 'progress', 'stuck', 'reversed'];
       objects.forEach(function (o) { if (o.indexOf('axis_twist_compensation ') === 0) want[o] = null; });
       return pre.then(function () {
         return mr.call('printer.objects.query', { objects: want });

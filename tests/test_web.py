@@ -181,3 +181,26 @@ def test_calibrations_tab(server, browser):
     assert "INDX_CAL_SCANNER_TWIST CONFIRM=1" in pg.inner_text("#dlg")
     pg.click("#dlg button[value=cancel]")
     assert not errors, errors
+
+
+def test_phase_correction_states(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    def row(pc):
+        return pg.evaluate("""pc => {
+            const m = window.IAP.buildCalib({objects: ['phase_correction'], status: {phase_correction: pc}, autopa: {}});
+            const r = m.groups.find(g => g.title === 'Mouvement').rows.find(r => r.label.startsWith('Correction de phase'));
+            return [r.state, r.detail, r.cmd || ''];
+        }""", pc)
+    base = {"enabled": True, "saved": 1797100000.0, "profile_ok": True, "broken": None,
+            "active": {"stepper_x": False, "stepper_y": False}, "stuck": {}, "reversed": []}
+    # enabled, X/Y at rest: attached at the next move, not a problem
+    st, detail, _ = row(base)
+    assert st == "ok" and "prochain mouvement" in detail
+    assert row(dict(base, active={"stepper_x": True, "stepper_y": True}))[0] == "ok"
+    st, detail, cmd = row(dict(base, stuck={"stepper_x": "no SPI"}))
+    assert st == "redo" and "stepper_x (no SPI)" in detail and cmd == "PHASE_CORRECTION_STATUS"
+    assert row(dict(base, enabled=False))[2] == "PHASE_CORRECTION_ENABLE"
+    assert row(dict(base, saved=None))[2] == "PHASE_CORRECTION_CALIBRATE"
+    assert row(dict(base, profile_ok=False, profile_problems={"stepper_y": ["mres 2->3"]}))[0] == "redo"
+    assert not errors, errors
