@@ -12,6 +12,14 @@
 #   [indx_eddy_check]
 #
 #   INDX_EDDY_CHECK CHIP=scanner [X=175] [Y=175] [START=0.3] [SPEED=5]
+#   INDX_EDDY_CHECK CHIP=scanner SAVE=1 [START=0.2] [RETRIES=3]
+#
+# SAVE=1 calibrates the scanner from these readings, in place of
+# PROBE_EDDY_CURRENT_CALIBRATE: a step that a passing disturbance spoiled is
+# read again (with the step above it, RETRIES times at most), and once every
+# step increases the table is applied and set for SAVE_CONFIG, in Kalico's
+# format. Its heights are above Z0 from G28 (the load cell), so put the
+# scanner over the G28 Z probe point with X= Y=.
 #
 # X, Y: where the scanner is read (the head moves so that the scanner, not
 # the nozzle, is over that point, as the calibration does). START: the
@@ -114,6 +122,41 @@ def verdict(res, start):
             "scanner." % (min(zs), max(zs), len(zs), len(rows), res["noise"]))
 
 
+def retake_heights(res):
+    """Heights to read again: each failing step and the one above it (either
+    of the two may be the one that jumped)."""
+    rows = res["rows"]
+    idx = {r["z"]: i for i, r in enumerate(rows)}
+    out = set(res["missing"])
+    for r in res["bad"]:
+        i = idx[r["z"]]
+        out.add(rows[i]["z"])
+        if i + 1 < len(rows):
+            out.add(rows[i + 1]["z"])
+    return sorted(out)
+
+
+def merge(steps, new):
+    """Replace the readings of the steps nearest to each re-read height."""
+    steps = [list(st) for st in steps]
+    for z, freqs in new:
+        i = min(range(len(steps)), key=lambda k: abs(steps[k][0] - z))
+        steps[i][1] = list(freqs)
+    return [tuple(st) for st in steps]
+
+
+def calibration_text(rows, z0=0.0):
+    """Kalico's [probe_eddy_current] calibrate value: z:freq, 3 per line."""
+    parts = []
+    for i, r in enumerate(rows):
+        if not i % 3:
+            parts.append("\n")
+        parts.append("%.6f:%.3f" % (r["z"] - z0, r["freq"]))
+        parts.append(",")
+    parts.pop()
+    return "".join(parts)
+
+
 class IndxEddyCheck:
     def __init__(self, config):
         self.printer = config.get_printer()
@@ -128,10 +171,11 @@ class IndxEddyCheck:
                                desc=self.cmd_INDX_EDDY_CHECK_help)
 
     cmd_INDX_EDDY_CHECK_help = ("Refait les mesures de PROBE_EDDY_CURRENT_CALIBRATE et dit "
-                                "où la fréquence n'augmente pas. CHIP= X= Y= START= SPEED=")
+                                "où la fréquence n'augmente pas. CHIP= X= Y= START= SPEED= SAVE=1 RETRIES=")
 
-    def _sample(self, eddy, start_pos, speed):
-        """Same moves, timing and pairing as Kalico's do_calibration_moves."""
+    def _sample(self, eddy, start_pos, speed, offsets=None):
+        """Same moves, timing and pairing as Kalico's do_calibration_moves.
+        offsets: heights above start_pos to read (default: Kalico's 101)."""
         toolhead = self.printer.lookup_object("toolhead")
         kin = toolhead.get_kinematics()
         move = toolhead.manual_move
@@ -145,7 +189,8 @@ class IndxEddyCheck:
             return True
         eddy.add_client(handle_batch)
         toolhead.dwell(1.0)
-        req = [i * SAMP_DIST for i in range(int(MAX_Z / SAMP_DIST) + 1)]
+        req = (list(offsets) if offsets is not None
+               else [i * SAMP_DIST for i in range(int(MAX_Z / SAMP_DIST) + 1)])
         times = []
         try:
             for zpos in req:
@@ -189,6 +234,11 @@ class IndxEddyCheck:
         y = gcmd.get_float("Y", 175.0)
         start = gcmd.get_float("START", 0.3, minval=0.05, maxval=3.0)
         speed = gcmd.get_float("SPEED", 5.0, above=0.0)
+        save = gcmd.get_int("SAVE", 0, minval=0, maxval=1)
+        retries = gcmd.get_int("RETRIES", 3 if save else 0, minval=0, maxval=10)
+        if save and start > 0.5:
+            raise gcmd.error("INDX_EDDY_CHECK SAVE=1 : START au plus 0.5 mm, pour que la "
+                             "calibration couvre les hauteurs de palpage et de scan")
         notes = []
         ext = self.printer.lookup_object("extruder", None)
         if ext is not None:
@@ -216,8 +266,17 @@ class IndxEddyCheck:
                           "X%.1f Y%.1f), %d pas de %.2f à %.2f mm, environ 2 min..."
                           % (x, y, pos[0], pos[1], int(MAX_Z / SAMP_DIST) + 1, start,
                              start + MAX_Z))
-        steps = self._sample(eddy, toolhead.get_position(), speed)
+        base = toolhead.get_position()
+        steps = self._sample(eddy, base, speed)
         res = analyse(steps)
+        first_bad = [r["z"] for r in res["bad"]]
+        tries = 0
+        while (res["bad"] or res["missing"]) and tries < retries:
+            tries += 1
+            again = retake_heights(res)
+            new = self._sample(eddy, base, speed, [z - base[2] for z in again])
+            steps = merge(steps, new)
+            res = analyse(steps)
         path = self._write_csv(chip, res)
         rows = res["rows"]
         lines = ["INDX_EDDY_CHECK %s : %d pas, bruit médian %.1f Hz par pas"
@@ -230,17 +289,39 @@ class IndxEddyCheck:
                              % (r["z"], r["freq"], r["delta"] if math.isfinite(r["delta"])
                                 else 0.0, r["std"]))
         bad = res["bad"]
+        if tries:
+            lines.append("  %d pas en défaut au premier passage (%s), relus %d fois : %s"
+                         % (len(first_bad), ", ".join("%.2f" % z for z in first_bad[:12]),
+                            tries, "tous bons maintenant" if not bad and not res["missing"]
+                            else "toujours en défaut"))
         if bad:
             shown = ", ".join("%.2f" % r["z"] for r in bad[:12])
             lines.append("  %d pas où la fréquence n'augmente pas : %s%s"
                          % (len(bad), shown, "..." if len(bad) > 12 else ""))
-        lines.append(verdict(res, start))
+        if not tries or bad or res["missing"]:
+            lines.append(verdict(res, start))
+        if save:
+            if bad or res["missing"]:
+                lines.append("Calibration NON enregistrée : des pas restent en défaut.")
+            else:
+                self._save(eddy, chip, rows)
+                lines.append(
+                    "Calibration du scanner enregistrée (de %.2f à %.2f mm au-dessus du Z0 "
+                    "de la cellule de charge, scanner en X%.1f Y%.1f) et appliquée. "
+                    "SAVE_CONFIG pour la garder." % (rows[0]["z"], rows[-1]["z"], x, y))
         if path:
             lines.append("Détail : %s" % path)
         gcmd.respond_info("\n".join(lines))
         pos = toolhead.get_position()
         pos[2] = start + 5.0
         toolhead.manual_move(pos, speed)
+
+    def _save(self, eddy, chip, rows):
+        cal = getattr(eddy, "calibration", None)
+        if cal is not None and hasattr(cal, "load_calibration"):
+            cal.load_calibration([[r["z"], r["freq"]] for r in rows])
+        configfile = self.printer.lookup_object("configfile")
+        configfile.set("probe_eddy_current " + chip, "calibrate", calibration_text(rows))
 
     def _write_csv(self, chip, res):
         if not self.out_dir:

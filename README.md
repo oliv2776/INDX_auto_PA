@@ -66,6 +66,7 @@
     - [Quand s'en servir](#quand-sen-servir)
     - [Lancer la vérification](#lancer-la-vérification)
     - [Lire le résultat](#lire-le-résultat)
+    - [Calibrer le scanner avec (SAVE=1)](#calibrer-le-scanner-avec-save1)
 
 **Partie 6 : Référence**
 
@@ -905,6 +906,32 @@ quelques hauteurs, les pas en défaut et un diagnostic :
 Chaque pas est écrit dans `config/indx_auto_pa/eddy_check_<puce>_<date>.csv`
 (hauteur, nombre de lectures, fréquence, bruit, variation, défaut).
 
+### Calibrer le scanner avec (SAVE=1)
+
+Quand une perturbation passagère fausse un pas de temps en temps,
+`PROBE_EDDY_CURRENT_CALIBRATE` échoue presque à chaque fois : il lui faut
+101 pas sans accroc. `SAVE=1` calibre à sa place à partir des mêmes
+lectures :
+
+```
+G28
+INDX_EDDY_CHECK CHIP=scanner SAVE=1 X=<probe_x> Y=<probe_y>
+SAVE_CONFIG
+```
+
+* Un pas en défaut est relu, avec celui du dessus (l'un des deux a sauté),
+  jusqu'à `RETRIES=` fois (3). Quand tous les pas augmentent, la table est
+  appliquée tout de suite et préparée pour `SAVE_CONFIG`, au format de
+  Kalico (`calibrate` de `[probe_eddy_current <puce>]`).
+* Les hauteurs de la table sont comptées depuis le Z0 de `G28`, celui de la
+  cellule de charge : pas de papier à glisser. Mets le scanner au-dessus du
+  point où `G28` palpe Z (`probe_x`, `probe_y` de `indx.cfg`, sinon le
+  centre du plateau) pour que ce Z0 soit mesuré au même endroit.
+* `START=` (0,2 mm par défaut avec `SAVE=1`, 0,5 au plus) est le bas de la
+  table. Elle couvre `START` à `START` + 4 mm : la hauteur de palpage
+  (`z_offset`) et celle du scan (`horizontal_move_z`) doivent être dedans.
+* Si des pas restent en défaut, rien n'est enregistré.
+
 ---
 
 **Partie 6 : Référence**
@@ -923,7 +950,7 @@ Chaque pas est écrit dans `config/indx_auto_pa/eddy_check_<puce>_<date>.csv`
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils)) |
-| `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=]` | dit pourquoi la calibration du scanner refuse ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
+| `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
@@ -1253,7 +1280,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
 | `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
-| `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, signal faible loin du plateau, bruit, données manquantes |
+| `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, saut passager, signal faible loin du plateau, bruit, données manquantes ; `SAVE=1` : pas relus, table au format de Kalico |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
 | `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglet Profils |
