@@ -96,7 +96,7 @@ class _Gcmd:
         return self.params.get(k, default)
 
     def get_float(self, k, default=None, **kw):
-        return float(self.params.get(k, default))
+        return float(self.params.get(k, default))  # default: the command's own
 
     def get_int(self, k, default=None, **kw):
         return int(self.params.get(k, default))
@@ -179,7 +179,7 @@ def test_save_retakes_and_stores(tmp_path):
                     for z in (base[2] + i * 0.04 for i in range(101))]
         return [(base[2] + o, [good(base[2] + o)] * 12) for o in offsets]
     mod._sample = fake_sample
-    g = _Gcmd({"CHIP": "scanner", "SAVE": "1", "START": "0.2"})
+    g = _Gcmd({"CHIP": "scanner", "SAVE": "1"})
     mod.cmd_INDX_EDDY_CHECK(g)
     out = "\n".join(g.out)
     assert len(calls) == 2 and calls[1]

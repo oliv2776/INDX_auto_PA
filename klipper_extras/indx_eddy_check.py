@@ -232,9 +232,9 @@ class IndxEddyCheck:
             raise gcmd.error("INDX_EDDY_CHECK : fais G28 d'abord (Z0 de la cellule de charge)")
         x = gcmd.get_float("X", 175.0)
         y = gcmd.get_float("Y", 175.0)
-        start = gcmd.get_float("START", 0.3, minval=0.05, maxval=3.0)
-        speed = gcmd.get_float("SPEED", 5.0, above=0.0)
         save = gcmd.get_int("SAVE", 0, minval=0, maxval=1)
+        start = gcmd.get_float("START", 0.2 if save else 0.3, minval=0.05, maxval=3.0)
+        speed = gcmd.get_float("SPEED", 5.0, above=0.0)
         retries = gcmd.get_int("RETRIES", 3 if save else 0, minval=0, maxval=10)
         if save and start > 0.5:
             raise gcmd.error("INDX_EDDY_CHECK SAVE=1 : START au plus 0.5 mm, pour que la "
