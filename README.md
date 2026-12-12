@@ -172,9 +172,18 @@ modifier Kalico. Dans `printer.cfg` :
 [include indx_heatsink_speed.cfg]   # speed: 0.7 par défaut, à régler dedans
 ```
 
-puis `RESTART`. Pour essayer une vitesse sans redémarrer :
-`SET_INDX_HEATSINK_SPEED SPEED=0.6` (sans `SPEED=` : l'état et les tours par
+puis `RESTART`. Pour essayer sans redémarrer :
+`SET_INDX_HEATSINK_SPEED SPEED=0.6` (sans paramètre : l'état et les tours par
 minute).
+
+`on_temp:` change aussi le seuil de 40 °C (de 25 à 60) : le ventilateur
+démarre quand la buse l'atteint et s'arrête quand elle redescend en dessous.
+Avec `on_temp:` dans la config, `ON_TEMP=` l'essaie en direct. Le greffon fait
+alors lui-même la vérification de Kalico, avec les mêmes règles : la
+consigne de chauffe et le moteur de l'extrudeur allument toujours le
+ventilateur, et la détection de blocage reste. Au-dessus de 40 °C, la chaleur
+de la buse remonte dans le dissipateur après l'arrêt d'une impression : ne
+monte pas trop haut, surtout avec du PLA chargé.
 
 * Les règles de marche et d'arrêt restent celles de Kalico, et la vitesse
   repasse à 100 % si Klipper s'arrête.

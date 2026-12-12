@@ -27,10 +27,49 @@ class FakeFan:
         return {"speed": last, "rpm": 19272.0 * last}
 
 
+class FakeHeater:
+    def __init__(self):
+        self.temp, self.target = 25.0, 0.0
+
+    def get_temp(self, eventtime):
+        return self.temp, self.target
+
+
+class FakeStepper:
+    def __init__(self):
+        self.on = False
+
+    def is_motor_enabled(self):
+        return self.on
+
+
+class FakeToolboard:
+    def __init__(self):
+        self.shutdown = None
+        toolboard = self
+
+        class P:
+            def invoke_shutdown(self, msg):
+                toolboard.shutdown = msg
+
+            def get_reactor(self):
+                class R:
+                    NEVER = 1e99
+                return R()
+        self.printer = P()
+
+
 class IndxHeatsinkFan:          # the name the plugin looks for
     def __init__(self):
         self.fan = FakeFan()
         self.is_active = False
+        self.active_stopped_count = 0
+        self.heaters = [FakeHeater()]
+        self.steppers = [FakeStepper()]
+        self.toolboard = FakeToolboard()
+
+    def check_event(self, eventtime):   # Kalico's, with 40 C
+        raise AssertionError("Kalico's own check should be replaced")
 
     def get_status(self, eventtime):
         return self.fan.get_status(eventtime)
@@ -88,3 +127,50 @@ def test_no_indx_fan_is_a_config_error(tmp_path):
     printer, hs, mod = _setup(tmp_path, {"speed": 0.7}, with_fan=False)
     with pytest.raises(CmdError):
         printer.handlers["klippy:connect"]()
+
+
+def test_on_temp_moves_the_threshold(tmp_path):
+    printer, hs, mod = _setup(tmp_path, {"speed": 0.8, "on_temp": 50})
+    printer.handlers["klippy:connect"]()
+    h = hs.heaters[0]
+    h.temp = 45.0                       # Kalico: on at 40 C
+    hs.check_event(0.0)
+    assert not hs.is_active
+    h.temp = 50.0
+    hs.check_event(1.0)
+    assert hs.is_active and hs.fan.calls[-1] == ("set_speed", 0.8)
+    h.temp = 30.0
+    hs.check_event(2.0)
+    assert not hs.is_active and hs.fan.calls[-1] == ("set_speed", 0.0)
+    # Kalico's other rules stay: a target or an enabled extruder motor
+    h.target = 200.0
+    hs.check_event(3.0)
+    assert hs.is_active
+    h.target = 0.0
+    hs.steppers[0].on = True
+    hs.check_event(4.0)
+    assert hs.is_active
+    # live change
+    hs.steppers[0].on = False
+    mod.cmd_SET_INDX_HEATSINK_SPEED(FakeGcmd(printer, {"ON_TEMP": 28}))
+    hs.check_event(5.0)
+    assert hs.is_active                 # 30 C >= 28 C
+    assert "démarre à 28" in printer.gcode.responses[-1]
+
+
+def test_blocked_fan_still_shuts_down(tmp_path):
+    printer, hs, mod = _setup(tmp_path, {"on_temp": 45})
+    printer.handlers["klippy:connect"]()
+    hs.heaters[0].target = 200.0
+    hs.fan.get_status = lambda e: {"rpm": 0.0, "speed": 1.0}
+    for i in range(7):
+        hs.check_event(float(i))
+    assert hs.toolboard.shutdown == "INDX Heatsink fan block detected"
+
+
+def test_without_on_temp_kalicos_check_is_kept(tmp_path):
+    printer, hs, mod = _setup(tmp_path, {"speed": 0.7})
+    printer.handlers["klippy:connect"]()
+    assert "check_event" not in vars(hs)
+    with pytest.raises(CmdError):
+        mod.cmd_SET_INDX_HEATSINK_SPEED(FakeGcmd(printer, {"ON_TEMP": 45}))
