@@ -202,3 +202,16 @@ dialog::backdrop { background: rgba(10, 18, 23, .55); }
 dialog h3 { margin: 0 0 8px; }
 dialog .fields label, dialog .fields input { min-width: 0; width: 100%; }
 .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* calibrations */
+.cal-group { margin: 18px 0 6px; font-size: 14px; }
+.cal-group:first-child { margin-top: 4px; }
+.cal-row { display: grid; grid-template-columns: 96px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--grid); }
+.cal-row .what { font-weight: 600; }
+.cal-row .detail { color: var(--muted); font-size: 13px; }
+.cal-row .actions { justify-content: flex-end; }
+.state { font-size: 12px; font-weight: 600; border-radius: 4px; padding: 2px 8px; text-align: center; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+.state.ok { color: var(--ok); border-color: var(--ok); background: transparent; }
+.state.todo, .state.redo { color: var(--warn-ink); background: var(--warn-bg); border-color: transparent; }
+.state.stop { color: var(--danger); border-color: var(--danger); background: transparent; }
+@media (max-width: 640px) { .cal-row { grid-template-columns: 84px 1fr; } .cal-row .actions { grid-column: 1 / -1; justify-content: flex-start; } }

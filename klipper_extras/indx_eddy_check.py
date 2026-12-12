@@ -323,6 +323,11 @@ class IndxEddyCheck:
         configfile = self.printer.lookup_object("configfile")
         configfile.set("probe_eddy_current " + chip, "calibrate", calibration_text(rows))
 
+    def get_status(self, eventtime):
+        # listed by Moonraker (printer.objects.list) so the Auto PA page knows
+        # it can offer INDX_EDDY_CHECK SAVE=1
+        return {}
+
     def _write_csv(self, chip, res):
         if not self.out_dir:
             return None

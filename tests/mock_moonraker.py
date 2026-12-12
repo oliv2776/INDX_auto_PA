@@ -40,6 +40,40 @@ PRESETS = {"PLA": {"temp": 210}, "PETG": {"temp": 240}, "ABS": {"temp": 245},
 import indx_auto_pa  # noqa: E402
 
 
+# what the Calibrations tab reads, as a printer half way through its calibrations
+CALIB = {
+    "configfile": {
+        "settings": {
+            "probe_eddy_current scanner": {"reg_drive_current": 14, "calibrate": "\n" + ",".join(
+                "%.6f:%.3f" % (0.3 + i * 0.04, 3485412.0 - i * 900.0) for i in range(101))},
+            "axis_twist_compensation": {"reference_probe": "load_cell_probe"},
+            "input_shaper": {"shaper_type_x": "mzv", "shaper_freq_x": 54.2,
+                             "shaper_type_y": "ei", "shaper_freq_y": 41.8},
+            "resonance_tester": {"probe_points": "175, 175, 20"},
+            "skew_correction": {},
+        },
+        "save_config_pending": True,
+        "save_config_pending_items": {"probe_eddy_current scanner": {"calibrate": "..."}},
+    },
+    "axis_twist_compensation scanner": {"probe": "scanner", "reference_probe": "load_cell_probe",
+                                        "calibrating": False, "mesh_matrix": [], "mesh_params": {}},
+    "gcode_macro _INDX_STATE": {
+        "groups": [["answer", "ok", "Watch the latch and answer"],
+                   ["slide_ref", "ok", "Put T0 on the head by hand"],
+                   ["plan", "ok", "Choose the plan for the rest"],
+                   ["calibrate", "ok", "INDX calibrates and cleans the tip by itself"],
+                   ["filament", "ok", "Push the filament into the tool"],
+                   ["soak", "todo", "Bed soak time and part fan tuning (optional)"]],
+        "done": 5, "total": 6, "next_group": "soak", "next_cmd": "INDX_CAL_SOAK",
+        "next_group_text": "Runs by itself from a cold bed", "unsaved": ""},
+    "bed_mesh": {"profile_name": "scanner_110", "profiles": {"scanner_110": {}, "default": {}}},
+}
+CALIB_OBJECTS = ["indx_eddy_check", "resonance_tester", "gcode_macro INDX_STATUS",
+                 "gcode_macro INDX_CAL_SCANNER_TWIST", "gcode_macro INDX_PRINT_SETUP",
+                 "gcode_macro _INDX_STATE", "bed_mesh", "save_variables",
+                 "axis_twist_compensation scanner", "configfile", "indx_auto_pa", "extruder"]
+
+
 class Sim:
     """The fake printer, rebuilt for each command with the right simulator."""
 
@@ -168,6 +202,14 @@ class Server:
                 result = {"connection_id": id(ws)}
             elif method == "printer.objects.subscribe":
                 result = {"eventtime": time.monotonic(), "status": self.status()}
+            elif method == "printer.objects.list":
+                result = {"objects": CALIB_OBJECTS}
+            elif method == "printer.objects.query":
+                allst = dict(CALIB)
+                allst["save_variables"] = {"variables": dict(LOADED, indx_print={"mesh": "adaptive"})}
+                allst.update(self.status())
+                result = {"eventtime": time.monotonic(),
+                          "status": {k: allst[k] for k in params.get("objects", {}) if k in allst}}
             elif method == "server.files.get_directory":
                 result = self.list_dir(params["path"])
             elif method == "server.files.delete_file":

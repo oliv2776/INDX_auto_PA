@@ -24,6 +24,7 @@
   <button role="tab" id="tab-btn-measure" aria-selected="true" aria-controls="tab-measure">Mesurer</button>
   <button role="tab" id="tab-btn-profiles" aria-selected="false" aria-controls="tab-profiles">Profils <span id="prof-count" class="count"></span></button>
   <button role="tab" id="tab-btn-results" aria-selected="false" aria-controls="tab-results">Résultats <span id="res-count" class="count"></span></button>
+  <button role="tab" id="tab-btn-calib" aria-selected="false" aria-controls="tab-calib">Calibrations <span id="cal-count" class="count"></span></button>
 </nav>
 
 <main>
@@ -121,6 +122,20 @@
       </div>
       <p id="prof-loaded" class="small"></p>
       <div id="prof-list" class="table-wrap"></div>
+    </div>
+  </section>
+
+  <section id="tab-calib" role="tabpanel" hidden>
+    <div class="card">
+      <div class="detail-head">
+        <div>
+          <h2>Calibrations</h2>
+          <p class="muted small" style="margin:0">Ce qui est calibré sur cette imprimante et ce qui manque, d'après Klipper, l'INDX Suite et les profils Auto PA. Un bouton lance la commande qui manque : elle peut faire bouger ou chauffer l'imprimante, suis-la dans la console de Mainsail.</p>
+        </div>
+        <div class="actions"><button type="button" id="btn-cal-refresh" data-needs-idle="1">Actualiser</button></div>
+      </div>
+      <p id="cal-summary" class="small"></p>
+      <div id="cal-list"></div>
     </div>
   </section>
 

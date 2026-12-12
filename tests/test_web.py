@@ -136,3 +136,40 @@ def test_measurement_hint_uses_presets(server, browser):
     hint = pg.inner_text("[data-hint=pa]")
     assert "Pas encore de profil TPU" in hint
     assert not errors, errors
+
+
+def test_calibrations_tab(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-calib")
+    pg.wait_for_selector("#cal-list .cal-row", timeout=10000)
+    txt = pg.inner_text("#cal-list")
+    # INDX setup state
+    assert "Setup INDX (5 étapes sur 6)" in txt and "Bed soak time" in txt
+    soak = pg.locator(".cal-row", has_text="Bed soak time")
+    assert "facultatif" in soak.inner_text()              # optional INDX step
+    # the scanner: drive current and height done, twist map missing
+    assert "reg_drive_current 14" in txt and "101 points de 0.30 à 4.30 mm" in txt
+    assert "Carte de torsion" in txt
+    twist = pg.locator(".cal-row", has_text="Carte de torsion")
+    assert "à faire" in twist.inner_text()
+    assert twist.locator("button").get_attribute("title") == "INDX_CAL_SCANNER_TWIST CONFIRM=1"
+    assert "Utiliser le scanner" in txt                    # print start meshes with the load cell
+    # motion
+    assert "mzv 54.2 Hz" in txt and "scanner_110" in txt
+    # SAVE_CONFIG pending
+    assert "attendent SAVE_CONFIG" in txt
+    # filaments: the loaded ABS first
+    rows = pg.locator(".cal-row", has_text="(chargé)")
+    assert "ABS (chargé)" in rows.first.inner_text()
+    assert "à faire" in pg.inner_text("#cal-count") or "à faire" in pg.inner_text("#cal-summary")
+    # a missing filament measurement opens the measure form with that filament
+    rows.first.locator("button", has_text="débit").click()
+    assert pg.input_value("#form-flow input[name=FILAMENT]") == "ABS"
+    # a command goes through the confirm dialog
+    pg.click("#tab-btn-calib")
+    twist = pg.locator(".cal-row", has_text="Carte de torsion")
+    twist.locator("button").click()
+    assert "INDX_CAL_SCANNER_TWIST CONFIRM=1" in pg.inner_text("#dlg")
+    pg.click("#dlg button[value=cancel]")
+    assert not errors, errors

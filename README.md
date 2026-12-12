@@ -50,6 +50,7 @@
    - [Onglet Mesurer](#onglet-mesurer)
    - [Onglet Profils](#onglet-profils)
    - [Onglet Résultats](#onglet-résultats)
+   - [Onglet Calibrations](#onglet-calibrations)
    - [Comment elle fonctionne](#comment-elle-fonctionne)
 8. [Avec l'INDX Suite](#avec-lindx-suite)
 
@@ -718,6 +719,30 @@ Aucune bibliothèque externe : elle marche sans accès à Internet.
 
 ---
 
+
+### Onglet Calibrations
+
+Ce qui est calibré sur l'imprimante et ce qui manque, en une page. Rien n'est
+mesuré pour l'afficher : la page lit ce que Klipper, l'INDX Suite et Auto PA
+savent déjà. **Actualiser** relit tout, et fait recalculer à l'INDX Suite
+l'état de son setup (`INDX_STATUS QUIET=1`, qui ne bouge rien).
+
+| Partie | D'où ça vient | Ce qui compte comme fait |
+|---|---|---|
+| Setup INDX | `_INDX_STATE` de l'INDX Suite | chaque étape du setup ; **Reprendre le setup** lance `INDX_SETUP` à l'étape suivante. Le temps de chauffe du plateau (étape facultative de l'INDX) est marqué facultatif |
+| Scanner | `[probe_eddy_current]` dans la config | courant de la bobine (`reg_drive_current` différent de 0), calibration de hauteur (`calibrate`), carte de torsion (`[axis_twist_compensation <scanner>]` mesurée), maillage du début d'impression au scanner (`INDX_PRINT_SETUP MESH=scanner`, facultatif) |
+| Mouvement | `[input_shaper]`, `[skew_correction]`, `bed_mesh` | fréquences de l'input shaper enregistrées ; profils d'équerrage (facultatif) ; maillages enregistrés (pour info) |
+| Filaments | profils Auto PA, préréglages INDX, filament chargé | K et débit max de chaque filament. Celui qui est chargé est en tête : à faire s'il lui manque une mesure ; les autres sont seulement « pas mesuré » |
+
+Un bouton lance la commande qui manque (calibration du scanner,
+`SHAPER_CALIBRATE`, carte de torsion...), après une confirmation qui la
+montre. Ces commandes font bouger ou chauffer l'imprimante et certaines
+posent des questions dans Mainsail : suis-les dans sa console. Les boutons
+des filaments ouvrent le formulaire de mesure avec le filament rempli.
+
+Quand des valeurs attendent `SAVE_CONFIG`, un bandeau le dit, avec le
+bouton (Klipper redémarre).
+
 ## Avec l'INDX Suite
 
 Avec l'installation complète de l'INDX Suite, ajoute
@@ -1283,7 +1308,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, saut passager, signal faible loin du plateau, bruit, données manquantes ; `SAVE=1` : pas relus, table au format de Kalico |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglet Profils |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations |
 | `test_docs.py` | chaque lien de ce README mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante

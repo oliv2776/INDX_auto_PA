@@ -75,16 +75,18 @@
 
   // ------------------------------------------------------------------ tabs
   function showTab(name) {
-    ['measure', 'profiles', 'results'].forEach(function (t) {
+    ['measure', 'profiles', 'results', 'calib'].forEach(function (t) {
       $('tab-' + t).hidden = t !== name;
       $('tab-btn-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
     });
     if (name === 'results') renderDetail();
     if (name === 'profiles') renderProfiles();
+    if (name === 'calib') loadCalib(false);
   }
   $('tab-btn-measure').onclick = function () { showTab('measure'); };
   $('tab-btn-results').onclick = function () { showTab('results'); };
   $('tab-btn-profiles').onclick = function () { showTab('profiles'); };
+  $('tab-btn-calib').onclick = function () { showTab('calib'); };
 
   // ------------------------------------------------------- printer status
   function subscribe() {
@@ -99,6 +101,7 @@
       if (!res.status || !res.status.indx_auto_pa) st.indx_auto_pa = null;
       updateStatus();
       loadResults();
+      loadCalib(false);
     }).catch(function (e) {
       st.webhooks = { state: 'error', state_message: e.message };
       updateStatus();
@@ -783,6 +786,7 @@
     $('prof-count').textContent = n ? '(' + n + ')' : '';
     updateHints();
     if (!$('tab-profiles').hidden) renderProfiles();
+    if (calData) renderCalib();
   }
 
   function measureWith(kind, name) {
@@ -919,8 +923,234 @@
   }
   $('btn-new-profile').onclick = function () { editProfile(null); };
 
+
+  // ----------------------------------------------------------- calibrations
+  // What is calibrated and what is missing, from Klipper's config (configfile
+  // settings), INDX Suite's setup state (_INDX_STATE, refreshed by INDX_STATUS
+  // QUIET=1) and the Auto PA profiles. buildCalib() is pure: data in, rows out.
+  var STATE_LABEL = { ok: 'fait', todo: 'à faire', redo: 'à refaire', stop: 'bloqué', info: 'info', opt: 'facultatif', none: 'pas mesuré' };
+  var calData = null;
+
+  function calibPairs(text) {
+    var out = [];
+    String(text || '').split(',').forEach(function (p) {
+      var a = p.trim().split(':');
+      if (a.length === 2 && isFinite(parseFloat(a[0]))) out.push(parseFloat(a[0]));
+    });
+    return out;
+  }
+
+  function buildCalib(d) {
+    var groups = [];
+    var objs = {};
+    (d.objects || []).forEach(function (o) { objs[o] = true; });
+    var q = d.status || {};
+    var cfg = (q.configfile && q.configfile.settings) || {};
+    var svv = (q.save_variables && q.save_variables.variables) || {};
+
+    // INDX Suite setup
+    var ist = q['gcode_macro _INDX_STATE'];
+    if (ist) {
+      var rows = [];
+      var gl = ist.groups || [];
+      if (!gl.length) {
+        rows.push({ label: 'Setup INDX', state: 'todo', detail: "État pas encore lu : INDX_STATUS le calcule (ne bouge rien).", cmd: 'INDX_STATUS', run: 'Lire' });
+      }
+      gl.forEach(function (g) {
+        var stt = { ok: 'ok', todo: 'todo', redo: 'redo', stop: 'stop', 'new': 'todo' }[g[1]] || 'info';
+        // INDX's optional step (the bed soak) is not missing when not done
+        if (stt === 'todo' && (g[0] === 'soak' || /\(optional\)/i.test(g[2] || ''))) stt = 'opt';
+        var r = { label: g[2] || g[0], state: stt, detail: '' };
+        if (stt !== 'ok' && ist.next_group === g[0] && ist.next_cmd) {
+          r.detail = ist.next_group_text || ist.next_text || '';
+          r.cmd = 'INDX_SETUP';
+          r.run = 'Reprendre le setup';
+        }
+        rows.push(r);
+      });
+      if (ist.unsaved) rows.push({ label: 'Valeurs mesurées non enregistrées', state: 'todo', detail: String(ist.unsaved), cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true });
+      groups.push({ title: 'Setup INDX' + (ist.total ? ' (' + (ist.done || 0) + ' étapes sur ' + ist.total + ')' : ''), rows: rows });
+    }
+
+    // eddy scanners
+    Object.keys(cfg).filter(function (k) { return k.indexOf('probe_eddy_current ') === 0; }).forEach(function (sec) {
+      var chip = sec.split(' ')[1];
+      var s = cfg[sec] || {};
+      var rows = [];
+      var drive = parseFloat(s.reg_drive_current);
+      rows.push(drive > 0
+        ? { label: 'Courant de la bobine', state: 'ok', detail: 'reg_drive_current ' + drive }
+        : { label: 'Courant de la bobine', state: 'todo', detail: 'pas calibré : le scanner ne lit rien. Après G28, puis SAVE_CONFIG.',
+            cmd: 'LDC_CALIBRATE_DRIVE_CURRENT CHIP=' + chip, run: 'Calibrer' });
+      var zs = calibPairs(s.calibrate);
+      rows.push(zs.length > 2
+        ? { label: 'Calibration de hauteur', state: 'ok', detail: zs.length + ' points de ' + num(Math.min.apply(null, zs), 2) + ' à ' + num(Math.max.apply(null, zs), 2) + ' mm' }
+        : { label: 'Calibration de hauteur', state: 'todo', detail: 'buse froide, plateau à sa température d’impression. Puis SAVE_CONFIG.',
+            cmd: objs.indx_eddy_check ? 'INDX_EDDY_CHECK CHIP=' + chip + ' SAVE=1' : 'PROBE_EDDY_CURRENT_CALIBRATE CHIP=' + chip, run: 'Calibrer' });
+      var tw = q['axis_twist_compensation ' + chip];
+      if (tw || cfg.axis_twist_compensation) {
+        var done = tw && tw.mesh_matrix && tw.mesh_matrix.length;
+        rows.push(done
+          ? { label: 'Carte de torsion', state: 'ok', detail: 'mesurée contre ' + (tw.reference_probe || 'la cellule de charge') }
+          : { label: 'Carte de torsion', state: 'todo', detail: 'sans elle, pas de maillage au scanner. Puis SAVE_CONFIG.',
+              cmd: objs['gcode_macro INDX_CAL_SCANNER_TWIST'] ? 'INDX_CAL_SCANNER_TWIST CONFIRM=1' : 'AXIS_TWIST_COMPENSATION_CALIBRATE PROBE=' + chip, run: 'Mesurer' });
+      }
+      if (objs['gcode_macro INDX_PRINT_SETUP']) {
+        var mesh = (svv.indx_print && svv.indx_print.mesh) || 'adaptive';
+        rows.push(mesh === 'scanner'
+          ? { label: "Maillage en début d'impression", state: 'ok', detail: 'au scanner' }
+          : { label: "Maillage en début d'impression", state: 'opt', detail: 'à la cellule de charge (' + mesh + ') : le scanner n’est pas utilisé',
+              cmd: 'INDX_PRINT_SETUP MESH=scanner', run: 'Utiliser le scanner' });
+      }
+      groups.push({ title: chip === 'scanner' ? 'Scanner' : 'Scanner ' + chip, rows: rows });
+    });
+
+    // motion
+    var mrows = [];
+    var ish = cfg.input_shaper;
+    if (ish && parseFloat(ish.shaper_freq_x) > 0 && parseFloat(ish.shaper_freq_y) > 0) {
+      mrows.push({ label: 'Input shaper', state: 'ok', detail: 'X ' + (ish.shaper_type_x || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_x), 1) + ' Hz · Y ' + (ish.shaper_type_y || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_y), 1) + ' Hz' });
+    } else {
+      mrows.push({ label: 'Input shaper', state: 'todo', detail: objs.resonance_tester ? 'mesuré avec l’accéléromètre. Puis SAVE_CONFIG.' : 'pas de [resonance_tester] dans la config',
+        cmd: objs.resonance_tester ? 'SHAPER_CALIBRATE' : null, run: 'Mesurer' });
+    }
+    if (cfg.skew_correction !== undefined || objs.skew_correction) {
+      var sk = Object.keys(cfg).filter(function (k) { return k.indexOf('skew_correction ') === 0; }).map(function (k) { return k.slice(16); });
+      mrows.push(sk.length
+        ? { label: "Correction d'équerrage", state: 'ok', detail: 'profils : ' + sk.join(', ') }
+        : { label: "Correction d'équerrage", state: 'opt', detail: 'aucun profil (pièce de test à imprimer et mesurer)' });
+    }
+    var bm = q.bed_mesh;
+    if (bm) {
+      var pn = Object.keys(bm.profiles || {});
+      mrows.push({ label: 'Maillages enregistrés', state: pn.length ? 'info' : 'opt', detail: pn.length ? pn.sort().join(', ') : "aucun (le début d'impression en fait un)" });
+    }
+    if (mrows.length) groups.push({ title: 'Mouvement', rows: mrows });
+
+    // filaments (Auto PA)
+    var a = d.autopa || {};
+    var prof = a.profiles || {}, pres = a.presets || {}, ld = a.loaded || {};
+    var names = {};
+    Object.keys(prof).forEach(function (n) { names[n] = 1; });
+    Object.keys(pres).forEach(function (n) { names[n] = 1; });
+    if (ld.material) names[ld.material] = 1;
+    var frows = [];
+    Object.keys(names).sort(function (x, y) {
+      var lx = x === ld.material ? 0 : (prof[x] ? 1 : 2), ly = y === ld.material ? 0 : (prof[y] ? 1 : 2);
+      return lx - ly || (x < y ? -1 : 1);
+    }).forEach(function (n) {
+      var p = prof[n] || {};
+      var isLoaded = n === ld.material;
+      var miss = isLoaded ? 'todo' : 'none';
+      var k = p.pa && p.pa.k != null, f = p.flow && p.flow.max_flow != null;
+      frows.push({ label: n + (isLoaded ? ' (chargé)' : ''), filament: n,
+        parts: [
+          { what: 'K', state: k ? 'ok' : miss, text: k ? num(p.pa.k, 4) + (p.pa.date ? ' · ' + dateShort(p.pa.date) : '') : 'pas mesuré', kind: 'pa' },
+          { what: 'Débit max', state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : 'pas mesuré', kind: 'flow' }
+        ] });
+    });
+    if (frows.length) groups.push({ title: 'Filaments (Auto PA)', rows: frows, filaments: true });
+
+    var pend = q.configfile && q.configfile.save_config_pending;
+    return { groups: groups, pending: !!pend };
+  }
+
+  function calCounts(model) {
+    var ok = 0, miss = 0;
+    model.groups.forEach(function (g) {
+      g.rows.forEach(function (r) {
+        (r.parts || [r]).forEach(function (x) {
+          if (x.state === 'ok') ok++;
+          else if (x.state === 'todo' || x.state === 'redo' || x.state === 'stop') miss++;
+        });
+      });
+    });
+    return { ok: ok, miss: miss };
+  }
+
+  function loadCalib(refreshIndx) {
+    if (!mr.connected || !klippyReady()) { renderCalib(); return Promise.resolve(); }
+    var pre = Promise.resolve();
+    return mr.call('printer.objects.list').then(function (res) {
+      var objects = res.objects || [];
+      var has = {};
+      objects.forEach(function (o) { has[o] = true; });
+      if (refreshIndx && has['gcode_macro INDX_STATUS'] && !printing() && !busyState()) {
+        pre = mr.gcode('INDX_STATUS QUIET=1').catch(function () {});
+      }
+      var want = { configfile: ['settings', 'save_config_pending', 'save_config_pending_items'] };
+      ['gcode_macro _INDX_STATE', 'bed_mesh', 'save_variables'].forEach(function (o) { if (has[o]) want[o] = null; });
+      objects.forEach(function (o) { if (o.indexOf('axis_twist_compensation ') === 0) want[o] = null; });
+      return pre.then(function () {
+        return mr.call('printer.objects.query', { objects: want });
+      }).then(function (q) {
+        calData = { objects: objects, status: q.status || {} };
+        renderCalib();
+      });
+    }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function runCalibCmd(r) {
+    var body = [h('p', {}, [h('code', { text: r.cmd })]),
+      r.restart ? 'Klipper enregistre la config et redémarre.' : "La commande part vers Klipper : elle peut faire bouger ou chauffer l'imprimante. Suis-la dans la console de Mainsail. Les plus longues demandent des réponses dans Mainsail."];
+    ask(r.label, body, r.run || 'Lancer', !!r.restart).then(function (ok) {
+      if (!ok) return;
+      mr.gcode(r.cmd).then(function () { toast(r.cmd + ' : terminé'); loadCalib(true); })
+        .catch(function (e) { toast(e.message, true); });
+    });
+  }
+
+  function renderCalib() {
+    var box = $('cal-list');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!calData) {
+      box.appendChild(h('div', { 'class': 'empty', text: klippyReady() ? 'Lecture…' : 'Klipper n’est pas prêt.' }));
+      return;
+    }
+    var model = buildCalib({ objects: calData.objects, status: calData.status, autopa: st.indx_auto_pa || {} });
+    var c = calCounts(model);
+    $('cal-count').textContent = c.miss ? '(' + c.miss + ' à faire)' : '';
+    $('cal-summary').textContent = c.ok + ' faites, ' + (c.miss ? c.miss + ' à faire ou à refaire.' : 'rien à faire.');
+    if (model.pending) {
+      box.appendChild(h('div', { 'class': 'banner' }, [
+        'Des valeurs calibrées attendent SAVE_CONFIG : elles sont perdues au prochain redémarrage. ',
+        h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'SAVE_CONFIG',
+          onclick: function () { runCalibCmd({ label: 'Enregistrer la config', cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true }); } })
+      ]));
+    }
+    model.groups.forEach(function (g) {
+      box.appendChild(h('h3', { 'class': 'cal-group', text: g.title }));
+      g.rows.forEach(function (r) {
+        if (r.parts) {
+          box.appendChild(h('div', { 'class': 'cal-row' }, [
+            h('span', { 'class': 'state ' + (r.parts.every(function (x) { return x.state === 'ok'; }) ? 'ok' : r.parts.some(function (x) { return x.state === 'todo'; }) ? 'todo' : r.parts.some(function (x) { return x.state === 'ok'; }) ? 'info' : 'none'),
+              text: r.parts.every(function (x) { return x.state === 'ok'; }) ? 'fait' : r.parts.some(function (x) { return x.state === 'todo'; }) ? 'à faire' : r.parts.some(function (x) { return x.state === 'ok'; }) ? 'en partie' : 'pas mesuré' }),
+            h('div', {}, [h('div', { 'class': 'what', text: r.label }),
+              h('div', { 'class': 'detail', text: r.parts.map(function (x) { return x.what + ' ' + x.text; }).join(' · ') })]),
+            h('div', { 'class': 'actions' }, r.parts.map(function (x) {
+              return h('button', { type: 'button', 'class': 'small', text: (x.state === 'ok' ? 'Remesurer ' : 'Mesurer ') + (x.kind === 'pa' ? 'PA' : 'débit'),
+                onclick: function () { measureWith(x.kind, r.filament); } });
+            }))
+          ]));
+          return;
+        }
+        var btn = r.cmd ? h('button', { type: 'button', 'class': 'small' + (r.state === 'ok' || r.state === 'opt' ? '' : ' primary'), 'data-needs-idle': '1',
+          text: r.run || 'Lancer', title: r.cmd, onclick: function () { runCalibCmd(r); } }) : null;
+        box.appendChild(h('div', { 'class': 'cal-row' }, [
+          h('span', { 'class': 'state ' + r.state, text: STATE_LABEL[r.state] || r.state }),
+          h('div', {}, [h('div', { 'class': 'what', text: r.label }), r.detail ? h('div', { 'class': 'detail', text: r.detail }) : null]),
+          h('div', { 'class': 'actions' }, [btn])
+        ]));
+      });
+    });
+    if (!model.groups.length) box.appendChild(h('div', { 'class': 'empty', text: 'Rien à afficher.' }));
+    updateStatus();
+  }
+  $('btn-cal-refresh').onclick = function () { loadCalib(true); };
+
   // ------------------------------------------------------------------ start
   updateStatus();
   mr.connect();
-  window.IAP = { state: st, reload: loadResults };   // for debugging from the console
+  window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib };   // for debugging from the console
 })();
