@@ -485,8 +485,11 @@ Exemples :
   c'est le signe le plus tardif. Le test s'arrête de lui-même si la buse
   passe 15 °C sous la consigne (`flow_abort_drop`), si la chauffe se coupe
   (puissance à 0 avec la buse sous la consigne) ou si la consigne passe à 0.
-  Comme les mouvements partent environ 2 s en avance, un palier de plus
-  peut encore passer.
+  Avant chaque palier, le test laisse la file de mouvements descendre à
+  0,6 s (Kalico en garde sinon jusqu'à 4 s d'avance, deux paliers) : il
+  s'arrête au plus un palier après le problème. L'extrudeur marque donc un
+  très court arrêt entre deux paliers, que la mesure ne prend pas en
+  compte.
 * **`max_extrude_only_velocity`** de `[extruder]` doit autoriser le palier
   le plus haut : 35 mm³/s font 14,6 mm/s de filament en 1,75. Sinon la
   commande refuse de démarrer et indique le MAX possible.

@@ -45,6 +45,10 @@ _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<tim
 # stopped heating (not a lack of power), the flow sweep stops
 POWER_CUT = 0.02
 CUT_DROP = 3.0
+# flow sweep: queued moves left when the next level is checked and queued,
+# and the end of each level left out of its window (the flush stop)
+FLOW_LEAD = 0.6
+FLOW_END_TRIM = 0.1
 
 
 def _slug(s):
@@ -787,6 +791,19 @@ class IndxAutoPA:
         del st["events"][:]
         return st
 
+    def _flow_wait_lead(self, toolhead, mcu):
+        """Wait until the queued moves end within FLOW_LEAD s. Flushes the
+        lookahead: the extruder stops for a few ms at the end of the level."""
+        end = toolhead.get_last_move_time()
+        if mcu is None:
+            return
+        while True:
+            now = self.reactor.monotonic()
+            left = end - mcu.estimated_print_time(now)
+            if left <= FLOW_LEAD:
+                return
+            self.reactor.pause(now + min(0.05, left - FLOW_LEAD))
+
     def _flow_heat_check(self, extruder, heater, temp, q):
         """Reason to stop the sweep before level q, or None. Compared with the
         sweep's own temperature: a target dropped to 0 must stop it too."""
@@ -923,8 +940,12 @@ class IndxAutoPA:
             # no-flow hold: the tare window
             toolhead.dwell(1.5)
             tare_end = toolhead.get_last_move_time()
-            for q, feed in zip(flows, feeds):
-                # the queue runs ~2 s ahead: this check is close to live
+            for i, (q, feed) in enumerate(zip(flows, feeds)):
+                if i > 0:
+                    # Kalico queues up to ~4 s ahead (2 s of lookahead, 2 s of
+                    # buffer): two levels. Let the queue run down to FLOW_LEAD
+                    # first, so the check below is about the level running now.
+                    self._flow_wait_lead(toolhead, mcu)
                 aborted = self._flow_heat_check(extruder, heater, temp, q)
                 if aborted:
                     break
@@ -935,7 +956,9 @@ class IndxAutoPA:
                 levels.append(lv)
             t_end = toolhead.get_last_move_time()
             for i, lv in enumerate(levels):
-                lv.t_end = levels[i + 1].t_start if i + 1 < len(levels) else t_end - t0
+                # each level ends with the short stop of the lookahead flush
+                lv.t_end = (levels[i + 1].t_start - FLOW_END_TRIM if i + 1 < len(levels)
+                            else t_end - t0)
             samples, errs = collector.collect_until(t_end)
         finally:
             try:

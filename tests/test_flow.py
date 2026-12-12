@@ -152,6 +152,23 @@ def test_module_reports_coil_overvoltage(tmp_path):
     assert data["overvoltage_events"] and data["overvoltage_events"][0][1:3] == [0, 1]
 
 
+def test_flow_wait_lead_lets_the_queue_run_down(tmp_path):
+    printer, mod = _setup(tmp_path)
+    clock = {"t": 0.0}
+
+    class Th:
+        def get_last_move_time(self):
+            return 4.0
+
+    class Mcu:
+        def estimated_print_time(self, eventtime):
+            clock["t"] += 0.25
+            return clock["t"]
+    mod._flow_wait_lead(Th(), Mcu())
+    left = 4.0 - clock["t"]
+    assert 0.0 < left <= indx_auto_pa.FLOW_LEAD
+
+
 def test_power_law_fit():
     q = np.linspace(4, 20, 12)
     f = 55.0 * q ** 0.62 + 30.0
