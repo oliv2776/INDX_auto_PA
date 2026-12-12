@@ -119,9 +119,10 @@ def test_profiles_tab(server, browser):
     pg.fill("#dlg input[name=K]", "0.052")
     pg.fill("#dlg input[name=NOTE]", "noir mat")
     pg.click("#dlg-ok")
-    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('0.0520')",
+    # wait for the note: a seeded profile can already show K 0.0520
+    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('noir mat')",
                          timeout=10000)
-    assert "noir mat" in pg.inner_text("#prof-list")
+    assert "0.0520" in pg.locator("#prof-list tr", has_text="noir mat").inner_text()
     assert "chargé" in pg.inner_text("#prof-list")   # ABS is the loaded filament
     # the measure form now knows it
     pg.click("#tab-btn-measure")
@@ -157,6 +158,13 @@ def test_calibrations_tab(server, browser):
     assert "Utiliser le scanner" in txt                    # print start meshes with the load cell
     # motion
     assert "mzv 54.2 Hz" in txt and "scanner_110" in txt
+    # resonance_tester has no status object: found in the config
+    shaper = pg.locator(".cal-row", has_text="Input shaper")
+    assert "fait" in shaper.inner_text()
+    # phase correction: calibrated, not enabled
+    pc = pg.locator(".cal-row", has_text="Correction de phase")
+    assert "pas activée" in pc.inner_text()
+    assert pc.locator("button").get_attribute("title") == "PHASE_CORRECTION_ENABLE"
     # SAVE_CONFIG pending
     assert "attendent SAVE_CONFIG" in txt
     # filaments: the loaded ABS first

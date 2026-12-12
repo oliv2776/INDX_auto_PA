@@ -1011,8 +1011,38 @@
     if (ish && parseFloat(ish.shaper_freq_x) > 0 && parseFloat(ish.shaper_freq_y) > 0) {
       mrows.push({ label: 'Input shaper', state: 'ok', detail: 'X ' + (ish.shaper_type_x || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_x), 1) + ' Hz · Y ' + (ish.shaper_type_y || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_y), 1) + ' Hz' });
     } else {
-      mrows.push({ label: 'Input shaper', state: 'todo', detail: objs.resonance_tester ? 'mesuré avec l’accéléromètre. Puis SAVE_CONFIG.' : 'pas de [resonance_tester] dans la config',
-        cmd: objs.resonance_tester ? 'SHAPER_CALIBRATE' : null, run: 'Mesurer' });
+      var rt = cfg.resonance_tester !== undefined || objs.resonance_tester;
+      mrows.push({ label: 'Input shaper', state: 'todo', detail: rt ? 'mesuré avec l’accéléromètre, après G28. Puis SAVE_CONFIG.' : 'pas de [resonance_tester] dans la config',
+        cmd: rt ? 'SHAPER_CALIBRATE' : null, run: 'Mesurer' });
+    }
+    // klipper-phase-correction (tetsu97): its own status object
+    var pc = q.phase_correction;
+    if (pc) {
+      var act = pc.active || {};
+      var motors = Object.keys(act);
+      var on = motors.filter(function (m) { return act[m]; });
+      var when = pc.saved == null ? '' : (typeof pc.saved === 'number' ? new Date(pc.saved * 1000).toLocaleDateString() : String(pc.saved));
+      var pcr = { label: 'Correction de phase (X/Y)' };
+      if (pc.broken) { pcr.state = 'stop'; pcr.detail = 'désactivée : ' + pc.broken; }
+      else if (pc.calibrating || (pc.progress && pc.progress.mode)) { pcr.state = 'info'; pcr.detail = 'mesure en cours'; }
+      else if (!pc.saved) {
+        pcr.state = 'todo'; pcr.detail = 'pas de profil' + (pc.profile_error ? ' (' + pc.profile_error + ')' : '') + '. Environ 15 min, plateau dégagé, accéléromètre branché.';
+        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = 'Calibrer';
+      } else if (pc.profile_ok === false) {
+        var probs = pc.profile_problems || {};
+        pcr.state = 'redo'; pcr.detail = 'le réglage des pilotes a changé depuis la calibration : ' +
+          Object.keys(probs).map(function (m) { return m + ' (' + [].concat(probs[m]).join(', ') + ')'; }).join(', ');
+        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = 'Recalibrer';
+      } else if (!pc.enabled) {
+        pcr.state = 'todo'; pcr.detail = 'profil du ' + when + ', mais pas activée. auto_enable: True dans [phase_correction] l’active au démarrage.';
+        pcr.cmd = 'PHASE_CORRECTION_ENABLE'; pcr.run = 'Activer';
+      } else if (motors.length && on.length < motors.length) {
+        pcr.state = 'redo'; pcr.detail = 'activée mais pas appliquée à ' + motors.filter(function (m) { return !act[m]; }).join(', ') + ' (PHASE_CORRECTION_STATUS dit pourquoi)';
+        pcr.cmd = 'PHASE_CORRECTION_STATUS'; pcr.run = 'Voir pourquoi';
+      } else {
+        pcr.state = 'ok'; pcr.detail = 'active sur ' + (on.join(', ') || 'les moteurs') + (when ? ', profil du ' + when : '');
+      }
+      mrows.push(pcr);
     }
     if (cfg.skew_correction !== undefined || objs.skew_correction) {
       var sk = Object.keys(cfg).filter(function (k) { return k.indexOf('skew_correction ') === 0; }).map(function (k) { return k.slice(16); });
@@ -1080,6 +1110,7 @@
       }
       var want = { configfile: ['settings', 'save_config_pending', 'save_config_pending_items'] };
       ['gcode_macro _INDX_STATE', 'bed_mesh', 'save_variables'].forEach(function (o) { if (has[o]) want[o] = null; });
+      if (has.phase_correction) want.phase_correction = ['enabled', 'active', 'saved', 'profile_ok', 'profile_problems', 'profile_error', 'broken', 'calibrating', 'progress'];
       objects.forEach(function (o) { if (o.indexOf('axis_twist_compensation ') === 0) want[o] = null; });
       return pre.then(function () {
         return mr.call('printer.objects.query', { objects: want });

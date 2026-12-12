@@ -731,7 +731,7 @@ l'état de son setup (`INDX_STATUS QUIET=1`, qui ne bouge rien).
 |---|---|---|
 | Setup INDX | `_INDX_STATE` de l'INDX Suite | chaque étape du setup ; **Reprendre le setup** lance `INDX_SETUP` à l'étape suivante. Le temps de chauffe du plateau (étape facultative de l'INDX) est marqué facultatif |
 | Scanner | `[probe_eddy_current]` dans la config | courant de la bobine (`reg_drive_current` différent de 0), calibration de hauteur (`calibrate`), carte de torsion (`[axis_twist_compensation <scanner>]` mesurée), maillage du début d'impression au scanner (`INDX_PRINT_SETUP MESH=scanner`, facultatif) |
-| Mouvement | `[input_shaper]`, `[skew_correction]`, `bed_mesh` | fréquences de l'input shaper enregistrées ; profils d'équerrage (facultatif) ; maillages enregistrés (pour info) |
+| Mouvement | `[input_shaper]`, `[skew_correction]`, `bed_mesh`, `phase_correction` | fréquences de l'input shaper enregistrées ; profils d'équerrage (facultatif) ; maillages enregistrés (pour info) ; avec [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction) : profil mesuré, à jour avec le réglage des pilotes, activé et appliqué à chaque moteur |
 | Filaments | profils Auto PA, préréglages INDX, filament chargé | K et débit max de chaque filament. Celui qui est chargé est en tête : à faire s'il lui manque une mesure ; les autres sont seulement « pas mesuré » |
 
 Un bouton lance la commande qui manque (calibration du scanner,

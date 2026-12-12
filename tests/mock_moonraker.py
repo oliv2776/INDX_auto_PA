@@ -67,8 +67,12 @@ CALIB = {
         "done": 5, "total": 6, "next_group": "soak", "next_cmd": "INDX_CAL_SOAK",
         "next_group_text": "Runs by itself from a cold bed", "unsaved": ""},
     "bed_mesh": {"profile_name": "scanner_110", "profiles": {"scanner_110": {}, "default": {}}},
+    "phase_correction": {"enabled": False, "active": {"stepper_x": False, "stepper_y": False},
+                         "saved": 1797100000.0, "profile_ok": True, "profile_problems": {},
+                         "profile_error": None, "broken": None, "calibrating": None,
+                         "progress": None},
 }
-CALIB_OBJECTS = ["indx_eddy_check", "resonance_tester", "gcode_macro INDX_STATUS",
+CALIB_OBJECTS = ["indx_eddy_check", "phase_correction", "gcode_macro INDX_STATUS",
                  "gcode_macro INDX_CAL_SCANNER_TWIST", "gcode_macro INDX_PRINT_SETUP",
                  "gcode_macro _INDX_STATE", "bed_mesh", "save_variables",
                  "axis_twist_compensation scanner", "configfile", "indx_auto_pa", "extruder"]
