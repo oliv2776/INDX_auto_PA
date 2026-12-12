@@ -1019,6 +1019,14 @@ et les profils repartent de zéro.
   protection de la tête, une macro qui a remis la consigne à 0... Cherche
   dans `klippy.log` à l'heure de la mesure. Les paliers suivants ne
   comptent pas.
+* **« Surtension de sa bobine de chauffe »** : la tête INDX envoie à chaque
+  mesure de température un indicateur de surtension de la bobine, que
+  Kalico n'utilise pas. Le test le surveille et dit quand il change. Sa
+  bobine coupe quand elle ne « voit » plus la buse comme d'habitude (le
+  réglage de la bobine appelle ça « target removed ») : une buse qui bouge
+  dans la tête, par exemple un outil que la force d'extrusion tire hors de
+  son assise. Les changements sont aussi notés dans `klippy.log`
+  (`INDX coil overvoltage flag`) et dans le `.json` (`overvoltage_events`).
 * **« Aucune limite atteinte »** : relance avec un MAX plus haut.
 
 ### Réanalyser une capture

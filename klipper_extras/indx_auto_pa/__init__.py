@@ -753,6 +753,40 @@ class IndxAutoPA:
         "Mesure le débit volumique max de la hotend avec la cellule de charge "
         "(paliers de débit dans l'air). TEMP= FILAMENT= MIN= MAX= STEP= DWELL= FAN=")
 
+    def _watch_overvoltage(self, heater):
+        """Kalico's INDX heater receives an overvoltage flag from the head's coil
+        driver with every nozzle report and drops it. Keep its changes: they say
+        whether the head cut the coil itself. Returns the event list, or None
+        when this is not an INDX heater."""
+        ih = getattr(getattr(heater, "control", None), "indx_heater", None)
+        if ih is None or not hasattr(ih, "_process_report_nozzle_temp"):
+            return None
+        st = getattr(ih, "_indx_auto_pa_ov", None)
+        if st is None:
+            st = {"value": None, "events": []}
+            orig = ih._process_report_nozzle_temp
+            reactor = self.reactor
+
+            def wrapped(params, _orig=orig, _st=st):
+                try:
+                    v = int(params["overvoltage"])
+                    if _st["value"] is not None and v != _st["value"]:
+                        _st["events"].append((reactor.monotonic(), _st["value"], v,
+                                              params["power"] / 1e6,
+                                              params["nozzle"] / 100.0 - 273.15))
+                        logging.info("indx_auto_pa: INDX coil overvoltage flag %s -> %s "
+                                     "(power %.2f, nozzle %.1f C)", _st["value"], v,
+                                     params["power"] / 1e6,
+                                     params["nozzle"] / 100.0 - 273.15)
+                    _st["value"] = v
+                except Exception:
+                    pass
+                return _orig(params)
+            ih._process_report_nozzle_temp = wrapped
+            ih._indx_auto_pa_ov = st
+        del st["events"][:]
+        return st
+
     def _flow_heat_check(self, extruder, heater, temp, q):
         """Reason to stop the sweep before level q, or None. Compared with the
         sweep's own temperature: a target dropped to 0 must stop it too."""
@@ -847,6 +881,8 @@ class IndxAutoPA:
 
         heater = extruder.get_heater() if hasattr(extruder, "get_heater") else None
         mcu = self.printer.lookup_object("mcu", None)
+        ov = self._watch_overvoltage(heater)
+        sweep_start = self.reactor.monotonic()
         hist = []
 
         def _heater_cb(eventtime):
@@ -934,6 +970,18 @@ class IndxAutoPA:
             "tare_window": [tare_end - t0 - 1.2, tare_end - t0 - 0.2],
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        ov_note = None
+        if ov is not None:
+            evs = [e for e in ov["events"] if e[0] >= sweep_start]
+            if evs:
+                e = evs[0]
+                ov_note = ("la tête a signalé une surtension de sa bobine de chauffe "
+                           "%.1f s après le début (indicateur %s -> %s, puissance %.0f %%, "
+                           "buse %.0f °C), %d changement(s) en tout"
+                           % (e[0] - sweep_start, e[1], e[2], 100 * e[3], e[4], len(evs)))
+            meta["overvoltage_events"] = [[round(e[0] - sweep_start, 2), e[1], e[2],
+                                           round(e[3], 3), round(e[4], 1)] for e in evs]
+            meta["overvoltage_flag"] = ov["value"]
         gcmd.respond_info("INDX_MAX_FLOW : mesure terminée, analyse en cours...")
         self._set_busy("analysis")
         out = {}
@@ -950,6 +998,8 @@ class IndxAutoPA:
                     temp_drop=self.flow_temp_drop)
                 if aborted:
                     res.notes.insert(0, aborted)
+                if ov_note:
+                    res.notes.insert(0, ov_note)
                 out["res"] = res
                 out["html"] = rp.build_flow_html(res, meta, t_rel, force)
                 out["curves"] = rp.flow_curves(res, meta, t_rel, force, h)

@@ -111,6 +111,47 @@ def test_module_stops_when_heater_cuts(tmp_path, cut):
     assert max(seen) < 18.0, max(seen)
 
 
+def test_module_reports_coil_overvoltage(tmp_path):
+    printer, mod = _setup(tmp_path)
+    ext = printer.toolhead.extruder
+    reports = []
+
+    class FakeIndxHeater:
+        def _process_report_nozzle_temp(self, params):
+            reports.append(params)
+
+    ih = FakeIndxHeater()
+
+    class Ctl:
+        indx_heater = ih
+    heater = ext.get_heater()
+    heater.control = Ctl()
+    ext.get_heater = lambda: heater
+
+    def report(ov, power):
+        ih._process_report_nozzle_temp({"overvoltage": ov, "power": int(power * 1e6),
+                                        "nozzle": int((ext.temp + 273.15) * 100)})
+    report(0, 0.5)
+    gcode = printer.gcode
+    run = gcode.run_script_from_command
+    state = {"n": 0}
+
+    def spy(script):
+        run(script)
+        if mod._activity.get("state") == "flow" and script.startswith("G1"):
+            state["n"] += 1
+            report(1 if state["n"] > 6 else 0, 0.0 if state["n"] > 6 else 0.5)
+    gcode.run_script_from_command = spy
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 245, "FILAMENT": "ABS"}))
+    out = "\n".join(gcode.responses)
+    assert "surtension de sa bobine" in out and "0 -> 1" in out
+    assert len(reports) > 6     # Kalico's own handler still gets every report
+    js = [f for f in os.listdir(os.path.join(str(tmp_path), "indx_auto_pa"))
+          if f.startswith("flow_") and f.endswith(".json")][0]
+    data = json.load(open(os.path.join(str(tmp_path), "indx_auto_pa", js)))
+    assert data["overvoltage_events"] and data["overvoltage_events"][0][1:3] == [0, 1]
+
+
 def test_power_law_fit():
     q = np.linspace(4, 20, 12)
     f = 55.0 * q ** 0.62 + 30.0
