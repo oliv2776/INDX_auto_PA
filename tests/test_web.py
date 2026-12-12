@@ -100,6 +100,39 @@ def test_launch_from_the_page(server, browser):
     pg.wait_for_selector("#run:not([hidden])", timeout=5000)
     pg.wait_for_selector("#tab-results:not([hidden])", timeout=60000)
     pg.wait_for_function("document.querySelector('.res-item[aria-current=true]') && "
-                         "document.querySelector('.res-item[aria-current=true]').innerText.includes('ASA_web')",
+                         "document.querySelector('.res-item[aria-current=true]').innerText.includes('ASA_WEB')",
                          timeout=10000)
+    assert not errors, errors
+
+
+def test_profiles_tab(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#prof-list table", timeout=10000)
+    rows = pg.inner_text("#prof-list")
+    assert "PLA" in rows and "PETG" in rows          # made by the seeded measurements
+    assert "ABS" in pg.inner_text("#prof-loaded")    # INDX's loaded filament
+    # a new profile from the dialog
+    pg.click("#btn-new-profile")
+    pg.fill("#dlg input[name=NAME]", "abs")
+    pg.fill("#dlg input[name=K]", "0.052")
+    pg.fill("#dlg input[name=NOTE]", "noir mat")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('0.0520')",
+                         timeout=10000)
+    assert "noir mat" in pg.inner_text("#prof-list")
+    assert "chargé" in pg.inner_text("#prof-list")   # ABS is the loaded filament
+    # the measure form now knows it
+    pg.click("#tab-btn-measure")
+    assert "Profil ABS : K 0.0520" in pg.inner_text("[data-hint=pa]")
+    assert not errors, errors
+
+
+def test_measurement_hint_uses_presets(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.fill("#form-pa input[name=FILAMENT]", "tpu")
+    hint = pg.inner_text("[data-hint=pa]")
+    assert "Pas encore de profil TPU" in hint
     assert not errors, errors

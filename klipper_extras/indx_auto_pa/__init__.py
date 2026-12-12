@@ -36,9 +36,11 @@ import time
 
 from . import analysis as an
 from . import flow as fl
+from . import profiles as pf
 from . import report as rp
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
+_RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<time>
 
 
 def _slug(s):
@@ -112,6 +114,7 @@ class IndxAutoPA:
         rel = os.path.relpath(os.path.realpath(self.results_dir),
                               os.path.realpath(config_dir))
         self._results_path = None if rel.startswith("..") else rel.replace(os.sep, "/")
+        self.profiles = pf.ProfileStore(self.results_dir)
         self._load_cell = None
         self._last = {}
         self._activity = {"state": "idle"}
@@ -127,6 +130,10 @@ class IndxAutoPA:
                                     desc=self.cmd_INDX_AUTO_PA_RESULT_help)
         self.gcode.register_command("INDX_MAX_FLOW", self.cmd_INDX_MAX_FLOW,
                                     desc=self.cmd_INDX_MAX_FLOW_help)
+        self.gcode.register_command("INDX_AUTO_PA_PROFILE", self.cmd_INDX_AUTO_PA_PROFILE,
+                                    desc=self.cmd_INDX_AUTO_PA_PROFILE_help)
+        self.gcode.register_command("INDX_AUTO_PA_USE", self.cmd_INDX_AUTO_PA_USE,
+                                    desc=self.cmd_INDX_AUTO_PA_USE_help)
         self._last_flow = {}
 
     # -- load cell -----------------------------------------------------------
@@ -201,15 +208,89 @@ class IndxAutoPA:
         save_variables (active_tool, -1 = empty)."""
         indx = (self.printer.lookup_object("gcode_macro TOOL_POSITIONS", None) is not None
                 or self.printer.lookup_object("indx", None) is not None)
-        # INDX Suite reads indx_vars first when it exists, save_variables otherwise
-        svv = (self._status("indx_vars").get("variables")
-               or self._status("save_variables").get("variables") or {})
-        act = svv.get("active_tool", None)
+        act = self._svv().get("active_tool", None)
         try:
             act = int(act) if act is not None else None
         except (TypeError, ValueError):
             act = None
         return indx, act
+
+    def _svv(self):
+        # INDX Suite reads indx_vars first when it exists, save_variables otherwise
+        return (self._status("indx_vars").get("variables")
+                or self._status("save_variables").get("variables") or {})
+
+    def _indx_presets(self):
+        """INDX's filament presets (variable_filament_presets of LOAD_FILAMENT):
+        {"PLA": {"temp": 210, ...}, ...}, or {} without the INDX Suite."""
+        pre = self._status("gcode_macro LOAD_FILAMENT").get("filament_presets")
+        return pre if isinstance(pre, dict) else {}
+
+    def _loaded(self):
+        """What INDX records for the tool on the head: t<n>_material (empty =
+        unloaded), t<n>_temp (its load temperature), t<n>_nozzle, t<n>_name."""
+        _, act = self._indx_tool()
+        if act is None or act < 0:
+            return {}
+        svv = self._svv()
+        out = {"tool": act}
+        mat = pf.clean_name(str(svv.get("t%d_material" % act) or ""))
+        if mat:
+            out["material"] = mat
+        for key in ("temp", "nozzle"):
+            try:
+                v = float(svv.get("t%d_%s" % (act, key)) or 0.0)
+            except (TypeError, ValueError):
+                v = 0.0
+            if v > 0.0:
+                out[key] = v
+        for key in ("name", "color"):
+            v = svv.get("t%d_%s" % (act, key))
+            if v:
+                out[key] = str(v)
+        return out
+
+    def _resolve_filament(self, gcmd, cmd):
+        """The filament, profile and temperature of a measurement, completed
+        with what INDX knows: the material loaded in the tool on the head,
+        its load temperature, the profile's temperature, INDX's preset."""
+        notes = []
+        loaded = self._loaded()
+        raw = gcmd.get("FILAMENT", "").strip()
+        filament = pf.clean_name(raw) if raw else None
+        if raw and not filament:
+            raise gcmd.error("%s : FILAMENT=%s : un mot, lettres, chiffres, _ - + . "
+                             "(40 au plus)" % (cmd, raw))
+        if not filament and loaded.get("material"):
+            filament = loaded["material"]
+            notes.append("filament chargé dans T%d : %s" % (loaded["tool"], filament))
+        raw_prof = gcmd.get("PROFILE", "").strip()
+        profile = pf.clean_name(raw_prof) if raw_prof else filament
+        if raw_prof and not profile:
+            raise gcmd.error("%s : PROFILE=%s n'est pas un nom de profil" % (cmd, raw_prof))
+        prof = self.profiles.get(profile) if profile else None
+        material = (prof or {}).get("material") or filament
+        target = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        if target is None:
+            ext = self.printer.lookup_object("toolhead").get_extruder()
+            if not ext.get_status(self.reactor.monotonic()).get("target"):
+                presets = self._indx_presets()
+                pre = presets.get(material) if material else None
+                if prof and prof.get("temp"):
+                    target, why = float(prof["temp"]), "profil %s" % profile
+                elif loaded.get("temp") and loaded.get("material") == material:
+                    target, why = loaded["temp"], "température de chargement de T%d" % loaded["tool"]
+                elif isinstance(pre, dict) and pre.get("temp"):
+                    target, why = float(pre["temp"]), "préréglage INDX %s" % material
+                else:
+                    why = None
+                if why:
+                    notes.append("TEMP=%.0f (%s)" % (target, why))
+        if notes:
+            gcmd.respond_info("%s : %s" % (cmd, ", ".join(notes)))
+        # the nozzle of the tool on the head: the one the measurement uses
+        return {"filament": filament or "", "profile": profile, "material": material,
+                "temp": target, "nozzle": loaded.get("nozzle")}
 
     def _preflight(self, gcmd, cmd):
         if self._status("print_stats").get("state") == "printing":
@@ -292,8 +373,9 @@ class IndxAutoPA:
 
         active = self._preflight(gcmd, "INDX_AUTO_PA")
 
-        filament = gcmd.get("FILAMENT", "").strip()
-        target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        fil = self._resolve_filament(gcmd, "INDX_AUTO_PA")
+        filament, target_temp = fil["filament"], fil["temp"]
+        save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
         vfr = gcmd.get_float("VFR", self.vfr, above=0.0)
         vfr_low = gcmd.get_float("VFR_LOW", self.vfr_low, above=0.0)
         tslow = gcmd.get_float("TSLOW", self.tslow, above=0.1, maxval=10.0)
@@ -461,6 +543,8 @@ class IndxAutoPA:
         self._set_busy("analysis")
         meta = {
             "filament": filament, "temp": temp, "tool": active,
+            "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
+            "save_profile": save_profile,
             "vfr": vfr, "vfr_low": vfr_low, "tslow": tslow, "tfast": tfast,
             "cycles": cycles, "ks": ks, "kstep": kstep, "wobble": wobble,
             "wobble_axis": self.wobble_axis, "smooth_time": smooth,
@@ -565,6 +649,7 @@ class IndxAutoPA:
                              "slicer le remplace par celui du profil filament)")
         lines.append("  Mets %.4f dans le profil filament de ton slicer." % k
                      if k is not None else "")
+        lines.append(self._save_pa_profile(res, meta, result_id))
         if result_id:
             lines.append("  Rapport : %s/%s.html" % (
                 os.path.basename(self.results_dir.rstrip("/")), result_id))
@@ -577,6 +662,25 @@ class IndxAutoPA:
             "applied": applied, "orig_pa": orig_pa, "notes": list(res.notes),
             "created": meta["created"],
         }
+
+    def _save_pa_profile(self, res, meta, result_id):
+        """Keep the K in the filament's profile; the line to print."""
+        name = meta.get("profile")
+        k = res.k_opt
+        if not meta.get("save_profile") or not name or k is None:
+            return ""
+        ks, edge = meta["ks"], 0.5 * meta["kstep"]
+        if k <= ks[0] + edge or k >= ks[-1] - edge:
+            return ("  Profil %s non mis à jour : K au bord de la plage (relance avec "
+                    "une plage plus large)" % name)
+        try:
+            self.profiles.record_pa(name, k, temp=meta.get("temp"), material=meta.get("material"),
+                                    nozzle=meta.get("nozzle"), vfr=meta.get("vfr"),
+                                    result=result_id, spread=res.k_spread)
+        except (ValueError, OSError) as e:
+            return "  Profil %s non enregistré : %s" % (name, e)
+        return "  Profil %s : K %.4f enregistré (INDX_AUTO_PA_USE NAME=%s l'applique)" % (
+            name, k, name)
 
     cmd_INDX_AUTO_PA_APPLY_help = ("Applique le K du dernier INDX_AUTO_PA (ou K=) "
                                    "avec SET_PRESSURE_ADVANCE")
@@ -633,6 +737,10 @@ class IndxAutoPA:
             "last": self._last,
             "last_flow": self._last_flow,
             "defaults": self._defaults(),
+            "profiles": self.profiles.status(),
+            "loaded": self._loaded(),
+            "presets": {k: v.get("temp") for k, v in self._indx_presets().items()
+                        if isinstance(v, dict)},
             "results_path": self._results_path,
         }
 
@@ -649,8 +757,9 @@ class IndxAutoPA:
         toolhead = self.printer.lookup_object("toolhead")
         active = self._preflight(gcmd, "INDX_MAX_FLOW")
 
-        filament = gcmd.get("FILAMENT", "").strip()
-        target_temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        fil = self._resolve_filament(gcmd, "INDX_MAX_FLOW")
+        filament, target_temp = fil["filament"], fil["temp"]
+        save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
         qmin = gcmd.get_float("MIN", self.flow_min, above=0.0)
         qmax = gcmd.get_float("MAX", self._setting("flow_max", self.flow_max), above=0.0)
         qstep = gcmd.get_float("STEP", self._setting("flow_step", self.flow_step), above=0.0)
@@ -784,6 +893,8 @@ class IndxAutoPA:
             h[:, 0] -= t0       # heater times relative to the sweep origin
         meta = {
             "kind": "max_flow", "filament": filament, "temp": temp, "tool": active,
+            "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
+            "save_profile": save_profile,
             "flows": [lv.flow for lv in levels], "step": qstep, "dwell": dwell,
             "settle": settle, "warmup": warmup, "derate": derate, "fan_pct": fan_pct,
             "sensor_delay": sensor_delay, "filament_mm": total_mm,
@@ -849,6 +960,20 @@ class IndxAutoPA:
                          "filament du slicer." % res.recommended_max_flow)
         for note in res.notes:
             lines.append("  note : %s" % note)
+        name = meta.get("profile")
+        if meta.get("save_profile") and name and res.recommended_max_flow is not None:
+            if res.above_range:
+                lines.append("  Profil %s non mis à jour : aucune limite atteinte" % name)
+            else:
+                try:
+                    self.profiles.record_flow(
+                        name, res.recommended_max_flow, temp=meta.get("temp"),
+                        material=meta.get("material"), nozzle=meta.get("nozzle"),
+                        limit=res.limit_flow, fan=meta.get("fan_pct"), result=rid)
+                    lines.append("  Profil %s : débit max %.1f mm³/s enregistré"
+                                 % (name, res.recommended_max_flow))
+                except (ValueError, OSError) as e:
+                    lines.append("  Profil %s non enregistré : %s" % (name, e))
         if rid:
             lines.append("  Rapport : %s/%s.html" % (
                 os.path.basename(self.results_dir.rstrip("/")), rid))
@@ -898,6 +1023,98 @@ class IndxAutoPA:
         self._prune()
         return rid
 
+    # -- filament profiles ---------------------------------------------------
+    cmd_INDX_AUTO_PA_PROFILE_help = (
+        "Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
+        "[MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie, "
+        "NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW efface une valeur")
+
+    def cmd_INDX_AUTO_PA_PROFILE(self, gcmd):
+        raw = gcmd.get("NAME", "").strip()
+        if not raw:
+            gcmd.respond_info(self._profiles_text())
+            return
+        name = pf.clean_name(raw)
+        if not name:
+            raise gcmd.error("INDX_AUTO_PA_PROFILE : NAME=%s : un mot, lettres, chiffres, "
+                             "_ - + . (40 au plus)" % raw)
+        if gcmd.get_int("DELETE", 0, minval=0, maxval=1):
+            if not self.profiles.delete(name):
+                raise gcmd.error("INDX_AUTO_PA_PROFILE : pas de profil %s" % name)
+            gcmd.respond_info("INDX_AUTO_PA : profil %s supprimé" % name)
+            return
+        clear = gcmd.get("CLEAR", "").strip().upper()
+        if clear not in ("", "PA", "FLOW", "ALL"):
+            raise gcmd.error("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW ou ALL")
+        note = gcmd.get("NOTE", None)
+        try:
+            p = self.profiles.edit(
+                name, material=gcmd.get("MATERIAL", None),
+                temp=gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0),
+                nozzle=gcmd.get_float("NOZZLE", None, minval=0.1, maxval=2.0),
+                note=note,
+                k=gcmd.get_float("K", None, minval=0.0, maxval=2.0),
+                max_flow=gcmd.get_float("MAX_FLOW", None, above=0.0, maxval=200.0),
+                clear_pa=clear in ("PA", "ALL"), clear_flow=clear in ("FLOW", "ALL"))
+        except ValueError as e:
+            raise gcmd.error("INDX_AUTO_PA_PROFILE : %s" % e)
+        gcmd.respond_info("INDX_AUTO_PA : profil " + self._profile_line(p))
+
+    cmd_INDX_AUTO_PA_USE_help = (
+        "Applique le K du profil du filament (NAME=, sinon le filament chargé dans "
+        "l'outil sur la tête) avec SET_PRESSURE_ADVANCE. QUIET=1 : sans profil, "
+        "ne rien changer sans erreur")
+
+    def cmd_INDX_AUTO_PA_USE(self, gcmd):
+        raw = gcmd.get("NAME", "").strip()
+        quiet = gcmd.get_int("QUIET", 0, minval=0, maxval=1)
+        loaded = self._loaded()
+        name = pf.clean_name(raw) if raw else None
+        material = None if raw else loaded.get("material")
+        p = self.profiles.find(name=name, material=material)
+        what = name or (material and "%s (chargé dans T%d)" % (material, loaded["tool"]))
+        k = (p.get("pa") or {}).get("k") if p else None
+        if k is None:
+            msg = ("INDX_AUTO_PA_USE : %s" % (
+                "pas de profil avec un K pour %s" % what if what else
+                "pas de filament chargé connu de l'INDX : donne NAME="))
+            if quiet:
+                gcmd.respond_info(msg + ", rien changé")
+                return
+            raise gcmd.error(msg)
+        k = float(k)
+        self.gcode.run_script_from_command("SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
+        gcmd.respond_info("INDX_AUTO_PA : profil %s, SET_PRESSURE_ADVANCE ADVANCE=%.4f"
+                          % (p["name"], k))
+
+    def _profile_line(self, p):
+        parts = [p["name"]]
+        if p.get("material") and p["material"] != p["name"]:
+            parts.append("(%s)" % p["material"])
+        if p.get("nozzle"):
+            parts.append("buse %.2g" % p["nozzle"])
+        if p.get("temp"):
+            parts.append("%.0f °C" % p["temp"])
+        pa = p.get("pa") or {}
+        if pa.get("k") is not None:
+            parts.append("K %.4f%s" % (pa["k"], " à %.0f °C" % pa["temp"] if pa.get("temp") else ""))
+        fl_ = p.get("flow") or {}
+        if fl_.get("max_flow") is not None:
+            parts.append("débit max %.1f mm³/s" % fl_["max_flow"])
+        if p.get("note"):
+            parts.append("— %s" % p["note"])
+        return " ".join(parts)
+
+    def _profiles_text(self):
+        profs = self.profiles.status()
+        if not profs:
+            return ("INDX_AUTO_PA : aucun profil. Une mesure avec FILAMENT= (ou le "
+                    "filament chargé connu de l'INDX) en crée un.")
+        lines = ["INDX_AUTO_PA : %d profil%s" % (len(profs), "s" if len(profs) > 1 else "")]
+        for key in sorted(profs):
+            lines.append("  " + self._profile_line(profs[key]))
+        return "\n".join(lines)
+
     # -- files ---------------------------------------------------------------
     def _save(self, res, meta, t_rel, force, plans, html, curves=None):
         import numpy as np
@@ -946,7 +1163,8 @@ class IndxAutoPA:
             names = os.listdir(self.results_dir)
         except OSError:
             return
-        ids = sorted({n.rsplit(".", 1)[0] for n in names if n.endswith(".json")},
+        ids = sorted({n.rsplit(".", 1)[0] for n in names
+                      if n.endswith(".json") and _RESULT_ID_RE.search(n[:-5])},
                      key=lambda n: n.rsplit("_", 1)[-1], reverse=True)
         for old in ids[self.keep_results:]:
             for ext in (".json", ".csv", ".html", ".npz"):

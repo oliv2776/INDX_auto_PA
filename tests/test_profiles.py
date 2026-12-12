@@ -1,0 +1,146 @@
+"""Filament profiles: kept after a measurement, filled from what INDX knows,
+applied with INDX_AUTO_PA_USE, edited with INDX_AUTO_PA_PROFILE."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "klipper_extras"))
+
+from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter, FakeStatusObj  # noqa: E402
+import indx_auto_pa  # noqa: E402
+from indx_auto_pa import profiles as pf  # noqa: E402
+
+PRESETS = {"PLA": {"temp": 210, "density": 1.24}, "PETG": {"temp": 240, "density": 1.27},
+           "ABS": {"temp": 245, "density": 1.04}}
+
+
+def _setup(tmp_path, loaded=None, sim=None, flow=False):
+    kw = dict(flow=True, q_melt=22.0, q_skip=29.0, seed=4) if flow else dict(k_true=0.04, seed=3)
+    kw.update(sim or {})
+    printer = FakePrinter(str(tmp_path), kw, 0)
+    svv = {"active_tool": 0}
+    for k, v in (loaded or {}).items():
+        svv["t0_" + k] = v
+    printer.objects["save_variables"] = FakeStatusObj({"variables": svv})
+    printer.objects["gcode_macro LOAD_FILAMENT"] = FakeStatusObj({"filament_presets": PRESETS})
+    mod = indx_auto_pa.load_config(FakeConfig(printer))
+    printer.handlers["klippy:ready"]()
+    return printer, mod
+
+
+def test_clean_name():
+    assert pf.clean_name("pla silk") == "PLA_SILK"
+    assert pf.clean_name("PETG-CF+") == "PETG-CF+"
+    assert pf.clean_name("a/b") is None and pf.clean_name("") is None
+
+
+def test_measurement_fills_in_from_indx_and_saves_the_profile(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245, "nozzle": 0.4})
+    # no FILAMENT, no TEMP: the loaded material and its load temperature
+    mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"APPLY": 0}))
+    assert printer.toolhead.extruder.target == 245
+    p = mod.profiles.get("ABS")
+    assert p and abs(p["pa"]["k"] - 0.04) < 0.007 and p["pa"]["temp"] == 245
+    assert p["nozzle"] == 0.4 and p["material"] == "ABS"
+    out = "\n".join(printer.gcode.responses)
+    assert "filament chargé dans T0 : ABS" in out and "Profil ABS : K" in out
+    # kept on disk, read back by a new module (a restart)
+    data = json.load(open(os.path.join(str(tmp_path), "indx_auto_pa", "profiles.json")))
+    assert "ABS" in data["profiles"]
+    printer2, mod2 = _setup(tmp_path)
+    assert mod2.profiles.get("abs")["pa"]["k"] == p["pa"]["k"]
+
+
+def test_preset_temperature_when_nothing_is_loaded(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "petg", "APPLY": 0, "SAVE_PROFILE": 0}))
+    assert printer.toolhead.extruder.target == 240
+    assert "préréglage INDX PETG" in "\n".join(printer.gcode.responses)
+    assert mod.profiles.get("PETG") is None          # SAVE_PROFILE=0
+
+
+def test_profile_temperature_wins_over_the_preset(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA_SILK", "MATERIAL": "PLA",
+                                                    "TEMP": 225}))
+    mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "PLA_SILK", "APPLY": 0}))
+    assert printer.toolhead.extruder.target == 225
+    assert mod.profiles.get("PLA_SILK")["pa"]["k"] > 0
+
+
+def test_max_flow_goes_into_the_same_profile(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "PETG", "temp": 240}, flow=True)
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {}))
+    p = mod.profiles.get("PETG")
+    assert p["flow"]["max_flow"] == pytest.approx(mod._last_flow["max_flow"], abs=0.05)
+    assert p["flow"]["temp"] == 240 and "pa" not in p
+
+
+def test_use_applies_the_loaded_filaments_profile(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS"})
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS", "K": 0.052}))
+    mod.cmd_INDX_AUTO_PA_USE(FakeGcmd(printer, {}))
+    assert printer.applied[-1] == pytest.approx(0.052)
+    # by material: a profile of another name made of ABS
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS", "DELETE": 1}))
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS_GF", "MATERIAL": "ABS",
+                                                    "K": 0.03}))
+    mod.cmd_INDX_AUTO_PA_USE(FakeGcmd(printer, {}))
+    assert printer.applied[-1] == pytest.approx(0.03)
+
+
+def test_use_without_a_profile(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "PC"})
+    with pytest.raises(CmdError):
+        mod.cmd_INDX_AUTO_PA_USE(FakeGcmd(printer, {}))
+    mod.cmd_INDX_AUTO_PA_USE(FakeGcmd(printer, {"QUIET": 1}))
+    assert not printer.applied and "rien changé" in printer.gcode.responses[-1]
+
+
+def test_profile_command_list_edit_clear_delete(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {}))
+    assert "aucun profil" in printer.gcode.responses[-1]
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "pla", "K": 0.045, "MAX_FLOW": 18,
+                                                    "NOTE": "rouge"}))
+    p = mod.profiles.get("PLA")
+    assert p["pa"]["source"] == "manuel" and p["flow"]["max_flow"] == 18 and p["note"] == "rouge"
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {}))
+    assert "PLA" in printer.gcode.responses[-1] and "K 0.0450" in printer.gcode.responses[-1]
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "CLEAR": "FLOW"}))
+    assert "flow" not in mod.profiles.get("PLA")
+    with pytest.raises(CmdError):
+        mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "a/b"}))
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "DELETE": 1}))
+    assert mod.profiles.get("PLA") is None
+
+
+def test_status_for_macros_and_the_page(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245, "name": "Noir"})
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS", "K": 0.05}))
+    st = mod.get_status(0.0)
+    assert st["profiles"]["ABS"]["pa"]["k"] == 0.05
+    assert st["loaded"] == {"tool": 0, "material": "ABS", "temp": 245.0, "name": "Noir"}
+    assert st["presets"] == {"PLA": 210, "PETG": 240, "ABS": 245}
+
+
+def test_prune_keeps_the_profiles(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.keep_results = 1
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "K": 0.04}))
+    for i in range(2):
+        mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "PETG", "APPLY": 0}))
+    files = os.listdir(os.path.join(str(tmp_path), "indx_auto_pa"))
+    assert "profiles.json" in files
+    assert len([f for f in files if f.endswith(".json") and f != "profiles.json"]) == 1
+
+
+def test_unreadable_file_is_set_aside(tmp_path):
+    d = os.path.join(str(tmp_path), "indx_auto_pa")
+    os.makedirs(d)
+    open(os.path.join(d, "profiles.json"), "w").write("{oops")
+    store = pf.ProfileStore(d)
+    assert store.profiles == {} and os.path.exists(os.path.join(d, "profiles.json.bad"))

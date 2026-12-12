@@ -22,6 +22,7 @@
 
 <nav class="tabs" role="tablist">
   <button role="tab" id="tab-btn-measure" aria-selected="true" aria-controls="tab-measure">Mesurer</button>
+  <button role="tab" id="tab-btn-profiles" aria-selected="false" aria-controls="tab-profiles">Profils <span id="prof-count" class="count"></span></button>
   <button role="tab" id="tab-btn-results" aria-selected="false" aria-controls="tab-results">Résultats <span id="res-count" class="count"></span></button>
 </nav>
 
@@ -46,8 +47,8 @@
         <h2>Pressure advance</h2>
         <p class="muted">Extrusion dans l'air en créneaux lent / rapide pour une série de K. Le K qui donne la réponse la plus nette est appliqué.</p>
         <div class="fields">
-          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1" required></label>
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" placeholder="ex. PLA"></label>
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
+          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
           <label>K de départ<input name="KSTART" type="number" min="0" max="2" step="0.001"></label>
           <label>K max<input name="KEND" type="number" min="0.01" max="2" step="0.001"></label>
           <label>Pas de K<input name="KSTEP" type="number" min="0.001" max="0.1" step="0.001"></label>
@@ -71,7 +72,9 @@
             </label>
           </div>
         </details>
+        <p class="muted small fil-hint" data-hint="pa"></p>
         <label class="check"><input name="APPLY" type="checkbox" checked> Appliquer le K trouvé</label>
+        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
         <div class="form-foot">
           <span class="muted estimate" data-est="pa"></span>
           <button type="submit" class="primary">Lancer la mesure</button>
@@ -82,8 +85,8 @@
         <h2>Débit max</h2>
         <p class="muted">Extrusion dans l'air par paliers de débit croissants. La limite est le débit où la hotend ne fond plus assez vite.</p>
         <div class="fields">
-          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1" required></label>
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" placeholder="ex. PLA"></label>
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
+          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
           <label>Débit mini (mm³/s)<input name="MIN" type="number" min="0.5" max="100" step="0.5"></label>
           <label>Débit maxi (mm³/s)<input name="MAX" type="number" min="5" max="100" step="0.5"></label>
           <label>Pas (mm³/s)<input name="STEP" type="number" min="0.25" max="10" step="0.25"></label>
@@ -96,6 +99,8 @@
             <label>Marge (%)<input name="DERATE_PCT" type="number" min="0" max="50" step="1"></label>
           </div>
         </details>
+        <p class="muted small fil-hint" data-hint="flow"></p>
+        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
         <div class="form-foot">
           <span class="muted estimate" data-est="flow"></span>
           <button type="submit" class="primary">Lancer la mesure</button>
@@ -103,6 +108,20 @@
       </form>
     </div>
     <p class="muted small">Avant de lancer : un outil sur la tête, rien sur le plateau sous la buse, le filament chargé. La tête prend l'origine si besoin, monte à Z 50 au centre du plateau puis extrude dans le vide. Ne lance pas pendant une impression.</p>
+  </section>
+
+  <section id="tab-profiles" role="tabpanel" hidden>
+    <div class="card">
+      <div class="detail-head">
+        <div>
+          <h2>Profils de filament</h2>
+          <p class="muted small" style="margin:0">Le K et le débit max de chaque filament, enregistrés après chaque mesure ou saisis à la main. Les noms suivent les matériaux de l'INDX. <code>INDX_AUTO_PA_USE</code> applique le K du filament chargé (par exemple dans ton PRINT_START).</p>
+        </div>
+        <div class="actions"><button type="button" id="btn-new-profile" class="primary">Nouveau profil</button></div>
+      </div>
+      <p id="prof-loaded" class="small"></p>
+      <div id="prof-list" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-results" role="tabpanel" hidden>
@@ -117,12 +136,14 @@
   INDX_auto_PA · d'après <a href="https://github.com/CNCKitchen/PrusaPATuner" target="_blank" rel="noopener">PrusaPATuner</a> (Stefan Hermann, CNC Kitchen) et <a href="https://github.com/vzagranichnyy/KAPAT" target="_blank" rel="noopener">KAPAT</a> · AGPL-3.0 · <a href="https://github.com/oliv2776/INDX_auto_PA" target="_blank" rel="noopener">source</a> · pas un module Bondtech
 </footer>
 
+<datalist id="fil-list"></datalist>
+
 <dialog id="dlg">
   <form method="dialog">
     <h3 id="dlg-title"></h3>
     <div id="dlg-body"></div>
     <div class="dlg-foot">
-      <button value="cancel" type="submit">Annuler</button>
+      <button value="cancel" type="submit" formnovalidate>Annuler</button>
       <button value="ok" type="submit" id="dlg-ok" class="primary">OK</button>
     </div>
   </form>

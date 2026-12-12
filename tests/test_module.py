@@ -39,9 +39,9 @@ def test_end_to_end_sweep(tmp_path):
     assert th.max_accel == 3200.0
     files = os.listdir(os.path.join(str(tmp_path), "indx_auto_pa"))
     assert {f.rsplit(".", 1)[1] for f in files} == {"json", "csv", "html", "npz"}
-    js = [f for f in files if f.endswith(".json")][0]
+    js = [f for f in files if f.endswith(".json") and f != "profiles.json"][0]
     data = json.load(open(os.path.join(str(tmp_path), "indx_auto_pa", js)))
-    assert data["filament"] == "PLA test"
+    assert data["filament"] == "PLA_TEST"
     out = "\n".join(printer.gcode.responses)
     assert "K recommandé" in out
 
@@ -71,7 +71,7 @@ def test_result_json_has_curves_for_the_interface(tmp_path):
     printer, mod = _setup(tmp_path)
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"TEMP": 220, "FILAMENT": "PLA", "APPLY": 0}))
     d = os.path.join(str(tmp_path), "indx_auto_pa")
-    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json")][0])))
+    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json") and f != "profiles.json"][0])))
     c = data["curves"]
     assert data["kind"] == "pressure_advance"
     assert len(c["ks"]) == len(c["bd_cost"]) == len(c["cycles"]) == len(data["ks"])
@@ -87,7 +87,7 @@ def test_suite_settings_card_overrides_defaults(tmp_path):
         {"kend": 0.05, "kstep": 0.01, "cycles": 5, "sensor_delay_ms": 2.0})
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"TEMP": 220, "APPLY": 0}))
     d = os.path.join(str(tmp_path), "indx_auto_pa")
-    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json")][0])))
+    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json") and f != "profiles.json"][0])))
     assert data["ks"][-1] == pytest.approx(0.05) and len(data["ks"]) == 6
     assert data["cycles"] == 5 and data["sensor_delay"] == pytest.approx(0.002)
     st = mod.get_status(0.0)

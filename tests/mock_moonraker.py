@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import json
 import os
+import shlex
 import shutil
 import sys
 import threading
@@ -29,7 +30,13 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "klipper_extras"))
 
-from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter  # noqa: E402
+from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter, FakeStatusObj  # noqa: E402
+
+# what the fake INDX Suite reports: ABS loaded in T0, and its presets
+LOADED = {"active_tool": 0, "t0_material": "ABS", "t0_temp": 245, "t0_nozzle": 0.4,
+          "t0_name": "Noir"}
+PRESETS = {"PLA": {"temp": 210}, "PETG": {"temp": 240}, "ABS": {"temp": 245},
+           "ASA": {"temp": 250}, "TPU": {"temp": 230}}
 import indx_auto_pa  # noqa: E402
 
 
@@ -51,6 +58,8 @@ class Sim:
         self.printer = FakePrinter(self.config_dir, sim_kw, 0)
         self.printer.toolhead.extruder.temp = self.temp
         self.printer.toolhead.extruder.target = self.target
+        self.printer.objects["save_variables"] = FakeStatusObj({"variables": dict(LOADED)})
+        self.printer.objects["gcode_macro LOAD_FILAMENT"] = FakeStatusObj({"filament_presets": PRESETS})
         self.mod = indx_auto_pa.load_config(FakeConfig(self.printer))
         self.printer.handlers["klippy:ready"]()
         self.mod._last, self.mod._last_flow = self.last, self.last_flow
@@ -65,7 +74,7 @@ class Sim:
         }
 
     def run(self, script):
-        words = script.split()
+        words = shlex.split(script)
         cmd = words[0].upper()
         params = dict(w.split("=", 1) for w in words[1:] if "=" in w)
         if cmd == "INDX_MAX_FLOW":
@@ -74,7 +83,9 @@ class Sim:
             self._build(dict(k_true=0.035 + (int(time.time()) % 5) * 0.004, seed=int(time.time()) % 50))
         gcmd = FakeGcmd(self.printer, params)
         fn = {"INDX_AUTO_PA": self.mod.cmd_INDX_AUTO_PA, "INDX_MAX_FLOW": self.mod.cmd_INDX_MAX_FLOW,
-              "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY}.get(cmd)
+              "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY,
+              "INDX_AUTO_PA_PROFILE": self.mod.cmd_INDX_AUTO_PA_PROFILE,
+              "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return

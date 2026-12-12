@@ -60,7 +60,9 @@
     $('dlg-title').textContent = title;
     var b = $('dlg-body');
     b.innerHTML = '';
-    (Array.isArray(body) ? body : [body]).forEach(function (p) { b.appendChild(h('p', { text: p })); });
+    (Array.isArray(body) ? body : [body]).forEach(function (p) {
+      b.appendChild(typeof p === 'string' ? h('p', { text: p }) : p);
+    });
     var ok = $('dlg-ok');
     ok.textContent = okLabel || 'OK';
     ok.className = danger ? 'danger' : 'primary';
@@ -73,14 +75,16 @@
 
   // ------------------------------------------------------------------ tabs
   function showTab(name) {
-    ['measure', 'results'].forEach(function (t) {
+    ['measure', 'profiles', 'results'].forEach(function (t) {
       $('tab-' + t).hidden = t !== name;
       $('tab-btn-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
     });
     if (name === 'results') renderDetail();
+    if (name === 'profiles') renderProfiles();
   }
   $('tab-btn-measure').onclick = function () { showTab('measure'); };
   $('tab-btn-results').onclick = function () { showTab('results'); };
+  $('tab-btn-profiles').onclick = function () { showTab('profiles'); };
 
   // ------------------------------------------------------- printer status
   function subscribe() {
@@ -178,6 +182,7 @@
       $('run-state').textContent = label;
     }
     fillDefaults();
+    refreshProfiles();
     updateEstimates();
   }
 
@@ -197,8 +202,6 @@
     ph(fl.MIN, d.flow_min); ph(fl.MAX, d.flow_max); ph(fl.STEP, d.flow_step);
     ph(fl.DWELL, d.flow_dwell); ph(fl.FAN, Math.round(d.flow_fan || 0));
     ph(fl.DERATE_PCT, Math.round(100 * (d.flow_derate || 0)));
-    var tgt = st.extruder && st.extruder.target;
-    [pa.TEMP, fl.TEMP].forEach(function (i) { if (!i.value && tgt > 0) i.value = Math.round(tgt); });
   }
 
   function val(form, name) {
@@ -262,6 +265,7 @@
     var fil = val(f, 'FILAMENT');
     if (fil) parts.push('FILAMENT=' + fil.replace(/[^A-Za-z0-9_+.-]+/g, '_'));
     if (kind === 'pa') parts.push('APPLY=' + (f.elements.APPLY.checked ? 1 : 0));
+    if (!f.elements.SAVE_PROFILE.checked) parts.push('SAVE_PROFILE=0');
     if (kind === 'flow') {
       var dp = val(f, 'DERATE_PCT');
       if (dp != null && isFinite(parseFloat(dp))) parts.push('DERATE=' + (parseFloat(dp) / 100).toFixed(3));
@@ -329,7 +333,8 @@
     var path = 'config/' + resultsPath();
     return mr.call('server.files.get_directory', { path: path, extended: false }).then(function (res) {
       var files = (res.files || []).filter(function (f) {
-        return /\.json$/.test(f.filename) && !/_replay\.json$/.test(f.filename);
+        // measurements only: <filament>_<temp>C_<date>-<time>.json
+        return /_\d{8}-\d{6}\.json$/.test(f.filename);
       });
       return Promise.all(files.map(function (f) {
         var c = cache[f.filename];
@@ -496,7 +501,7 @@
         h('div', { 'class': 'hero' }, [r.k_opt != null ? 'K ' + num(r.k_opt, 4) : 'Pas de K fiable']),
         h('div', { 'class': 'muted small', text: (r.k_opt_source || '') + (r.k_spread != null ? ' · écart ' + num(r.k_spread, 4) : '') })
       ]),
-      h('div', { 'class': 'actions' }, [applyBtn, fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
+      h('div', { 'class': 'actions' }, [applyBtn, profileButton(r, 'K', r.k_opt), fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
         h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
     ]));
     if (warnings.length) {
@@ -636,7 +641,7 @@
           ? 'Aucune limite atteinte : la hotend suit encore au dernier palier. Relance avec un débit maxi plus haut.'
           : (r.limit_flow != null ? 'limite ' + num(r.limit_flow, 1) + ' mm³/s (' + (r.limit_source || '') + ') moins ' + Math.round(100 * (r.derate || 0)) + ' % de marge' : '') })
       ]),
-      h('div', { 'class': 'actions' }, [fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
+      h('div', { 'class': 'actions' }, [profileButton(r, 'MAX_FLOW', r.above_range ? null : r.max_flow), fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
         h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
     ]));
     var t = h('table', {}, [h('tr', {}, [h('th', { text: 'Signe de limite' }), h('th', { text: 'débit' })])]);
@@ -697,6 +702,222 @@
     });
     grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: 'Par palier' }), h('div', { 'class': 'table-wrap' }, [tb])]));
   }
+
+
+  // -------------------------------------------------------------- profiles
+  function profiles() { return (st.indx_auto_pa && st.indx_auto_pa.profiles) || {}; }
+  function loaded() { return (st.indx_auto_pa && st.indx_auto_pa.loaded) || {}; }
+  function presets() { return (st.indx_auto_pa && st.indx_auto_pa.presets) || {}; }
+  function cleanName(v) {
+    var n = String(v || '').trim().replace(/\s+/g, '_').toUpperCase();
+    return /^[A-Z0-9_+.\-]{1,40}$/.test(n) ? n : null;
+  }
+  function dateShort(c) {
+    var m = String(c || '').match(/^(\d{4})-(\d\d)-(\d\d)/);
+    return m ? m[3] + '/' + m[2] + '/' + m[1].slice(2) : '';
+  }
+
+  // the temperature a measurement of this filament heats to when TEMP= is empty
+  function autoTemp(name) {
+    var p = name ? profiles()[name] : null;
+    var mat = (p && p.material) || name;
+    var l = loaded();
+    if (p && p.temp) return [p.temp, 'profil'];
+    if (l.temp && l.material && l.material === mat) return [l.temp, 'chargé dans T' + l.tool];
+    if (mat && presets()[mat]) return [presets()[mat], 'préréglage INDX'];
+    return null;
+  }
+
+  function filHint(form) {
+    var raw = val(form, 'FILAMENT');
+    var name = raw ? cleanName(raw) : (loaded().material || null);
+    var l = loaded();
+    var hint = '';
+    if (raw && !name) hint = 'Nom invalide : un mot, lettres, chiffres, _ - + .';
+    else if (!raw && name) hint = 'Sans filament indiqué : celui chargé dans T' + l.tool + ', ' + name + '.';
+    else if (!raw) hint = "Indique le filament : l'INDX ne connaît pas de filament chargé.";
+    var p = name ? profiles()[name] : null;
+    if (name && p) {
+      var bits = [];
+      if (p.pa && p.pa.k != null) bits.push('K ' + num(p.pa.k, 4));
+      if (p.flow && p.flow.max_flow != null) bits.push('débit max ' + num(p.flow.max_flow, 1) + ' mm³/s');
+      hint += (hint ? ' ' : '') + 'Profil ' + name + (bits.length ? ' : ' + bits.join(', ') : '') + '.';
+    } else if (name) {
+      hint += (hint ? ' ' : '') + 'Pas encore de profil ' + name + ' : la mesure le crée.';
+    }
+    var t = autoTemp(name);
+    var temp = form.elements.TEMP;
+    temp.placeholder = t ? String(Math.round(t[0])) : '';
+    var tgt = st.extruder && st.extruder.target;
+    if (val(form, 'TEMP')) {
+      // given: nothing to add
+    } else if (tgt > 0) {
+      temp.placeholder = String(Math.round(tgt));
+      hint += ' Température : celle de la buse, ' + Math.round(tgt) + ' °C.';
+    } else {
+      hint += t ? ' Température : ' + Math.round(t[0]) + ' °C (' + t[1] + ').'
+                : ' Indique la température.';
+    }
+    return hint;
+  }
+  function updateHints() {
+    [['pa', 'form-pa'], ['flow', 'form-flow']].forEach(function (x) {
+      var el = document.querySelector('[data-hint="' + x[0] + '"]');
+      if (el) el.textContent = filHint($(x[1]));
+    });
+  }
+  ['form-pa', 'form-flow'].forEach(function (id) { $(id).addEventListener('input', updateHints); });
+
+  var profilesKey = null;
+  function refreshProfiles() {
+    var key = JSON.stringify([profiles(), loaded(), presets()]);
+    if (key === profilesKey) return;
+    profilesKey = key;
+    var names = {};
+    Object.keys(profiles()).forEach(function (n) { names[n] = 'profil'; });
+    Object.keys(presets()).forEach(function (n) { if (!names[n]) names[n] = 'préréglage INDX'; });
+    var dl = $('fil-list');
+    dl.innerHTML = '';
+    Object.keys(names).sort().forEach(function (n) { dl.appendChild(h('option', { value: n, label: names[n] })); });
+    var n = Object.keys(profiles()).length;
+    $('prof-count').textContent = n ? '(' + n + ')' : '';
+    updateHints();
+    if (!$('tab-profiles').hidden) renderProfiles();
+  }
+
+  function measureWith(kind, name) {
+    var f = $(kind === 'pa' ? 'form-pa' : 'form-flow');
+    f.elements.FILAMENT.value = name;
+    f.elements.TEMP.value = '';
+    showTab('measure');
+    updateHints();
+    updateEstimates();
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderProfiles() {
+    var box = $('prof-list');
+    box.innerHTML = '';
+    var l = loaded();
+    var pl = $('prof-loaded');
+    pl.textContent = l.material
+      ? 'Chargé dans T' + l.tool + ' : ' + l.material + (l.temp ? ', ' + Math.round(l.temp) + ' °C' : '') +
+        (l.name ? ' (' + l.name + ')' : '') + (profiles()[l.material] ? '' : ' : pas encore de profil.')
+      : (l.tool != null ? "L'INDX ne connaît pas de filament chargé dans T" + l.tool + '.' : '');
+    var names = Object.keys(profiles()).sort();
+    if (!names.length) {
+      box.appendChild(h('div', { 'class': 'empty', text: "Aucun profil pour l'instant. Chaque mesure en crée ou en met un à jour, au nom du filament." }));
+      return;
+    }
+    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
+    names.forEach(function (n) {
+      var p = profiles()[n];
+      var pa = p.pa || {}, fl = p.flow || {};
+      var isLoaded = l.material && (l.material === n || l.material === p.material);
+      var kCell = pa.k != null
+        ? h('td', { title: (pa.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (pa.temp ? ' à ' + Math.round(pa.temp) + ' °C' : '') + (pa.date ? ', le ' + dateShort(pa.date) : '') },
+            [h('b', { text: num(pa.k, 4) }), h('span', { 'class': 'muted', text: ' ' + dateShort(pa.date) + (pa.source === 'manuel' ? ' (main)' : '') })])
+        : h('td', { text: '–' });
+      var fCell = fl.max_flow != null
+        ? h('td', { title: (fl.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (fl.temp ? ' à ' + Math.round(fl.temp) + ' °C' : '') },
+            [h('b', { text: num(fl.max_flow, 1) }), h('span', { 'class': 'muted', text: ' mm³/s ' + dateShort(fl.date) })])
+        : h('td', { text: '–' });
+      var useBtn = h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'Appliquer K',
+        onclick: function () { useProfile(n); } });
+      if (pa.k == null) useBtn.disabled = true;
+      t.appendChild(h('tr', {}, [
+        h('td', {}, [h('b', { text: n }), p.material && p.material !== n ? h('span', { 'class': 'muted', text: ' ' + p.material }) : null,
+          isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: 'chargé' }) : null]),
+        h('td', { text: p.nozzle ? String(p.nozzle) : '–' }),
+        p.temp ? h('td', { text: Math.round(p.temp) + ' °C' }) : h('td', { 'class': 'muted', text: '–' }),
+        kCell, fCell,
+        h('td', { 'class': 'muted', text: p.note || '' }),
+        h('td', {}, [h('div', { 'class': 'actions', style: 'justify-content:flex-end' }, [
+          useBtn,
+          h('button', { type: 'button', 'class': 'small', text: 'Mesurer PA', onclick: function () { measureWith('pa', n); } }),
+          h('button', { type: 'button', 'class': 'small', text: 'Mesurer débit', onclick: function () { measureWith('flow', n); } }),
+          h('button', { type: 'button', 'class': 'small', text: 'Modifier', onclick: function () { editProfile(n); } }),
+          h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteProfile(n); } })
+        ])])
+      ]));
+    });
+    box.appendChild(t);
+    updateStatus();
+  }
+
+  function field(label, name, value, attrs) {
+    var input = h('input', Object.assign({ name: name, value: value == null ? '' : value }, attrs || {}));
+    return h('label', {}, [label, input]);
+  }
+
+  function editProfile(name) {
+    var p = name ? profiles()[name] : null;
+    var form = h('div', { 'class': 'fields', style: 'grid-template-columns:1fr 1fr' }, [
+      name ? null : field('Nom', 'NAME', '', { maxlength: 40, list: 'fil-list', required: 'required' }),
+      field('Matériau INDX', 'MATERIAL', p ? p.material : '', { maxlength: 40, list: 'fil-list' }),
+      field('Température (°C)', 'TEMP', p && p.temp ? p.temp : '', { type: 'number', min: 150, max: 350, step: 1 }),
+      field('Buse (mm)', 'NOZZLE', p && p.nozzle ? p.nozzle : '', { type: 'number', min: 0.1, max: 2, step: 0.05 }),
+      field('K', 'K', p && p.pa ? p.pa.k : '', { type: 'number', min: 0, max: 2, step: 0.0005 }),
+      field('Débit max (mm³/s)', 'MAX_FLOW', p && p.flow ? p.flow.max_flow : '', { type: 'number', min: 0, max: 200, step: 0.1 }),
+      field('Note', 'NOTE', p ? p.note : '', { maxlength: 60 })
+    ]);
+    var hint = h('p', { 'class': 'muted small', text: 'Un K ou un débit max changé ici est noté « saisi à la main ». Vider un champ ne l\'efface pas : utilise Supprimer.' });
+    ask(name ? 'Profil ' + name : 'Nouveau profil', [form, hint], 'Enregistrer').then(function (ok) {
+      if (!ok) return;
+      function v(n) { var e = form.querySelector('[name=' + n + ']'); return e ? String(e.value || '').trim() : ''; }
+      var nm = name || cleanName(v('NAME'));
+      if (!nm) { toast('Nom de profil invalide : un mot, lettres, chiffres, _ - + .', true); return; }
+      var parts = ['INDX_AUTO_PA_PROFILE', 'NAME=' + nm];
+      var mat = cleanName(v('MATERIAL'));
+      if (mat && (!p || mat !== p.material)) parts.push('MATERIAL=' + mat);
+      [['TEMP', p && p.temp], ['NOZZLE', p && p.nozzle], ['K', p && p.pa && p.pa.k], ['MAX_FLOW', p && p.flow && p.flow.max_flow]].forEach(function (x) {
+        var s_ = v(x[0]);
+        if (s_ !== '' && isFinite(parseFloat(s_)) && parseFloat(s_) !== x[1]) parts.push(x[0] + '=' + parseFloat(s_));
+      });
+      var note = v('NOTE').replace(/["\;#]/g, '');
+      if (note !== ((p && p.note) || '') ) parts.push('NOTE="' + note + '"');
+      mr.gcode(parts.join(' ')).then(function () { toast('Profil ' + nm + ' enregistré'); })
+        .catch(function (e) { toast(e.message, true); });
+    });
+  }
+
+  function deleteProfile(name) {
+    ask('Supprimer le profil ' + name + ' ?', ['Son K et son débit max sont oubliés. Les mesures enregistrées restent dans Résultats.'], 'Supprimer', true)
+      .then(function (ok) {
+        if (!ok) return;
+        mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' DELETE=1').then(function () { toast('Profil ' + name + ' supprimé'); })
+          .catch(function (e) { toast(e.message, true); });
+      });
+  }
+
+  function useProfile(name) {
+    var p = profiles()[name];
+    ask('Appliquer le K du profil ' + name + ' ?', ['SET_PRESSURE_ADVANCE ADVANCE=' + num(p.pa.k, 4) + '. Le slicer le remplace par le sien à chaque impression, sauf si tu appelles INDX_AUTO_PA_USE après lui.'], 'Appliquer')
+      .then(function (ok) {
+        if (!ok) return;
+        mr.gcode('INDX_AUTO_PA_USE NAME=' + name).then(function () { toast('K ' + num(p.pa.k, 4) + ' appliqué'); })
+          .catch(function (e) { toast(e.message, true); });
+      });
+  }
+
+  // "save into the profile" on a saved measurement
+  function profileButton(r, what, value) {
+    var name = cleanName(r.profile || r.filament);
+    if (!name || value == null) return null;
+    var label = what === 'K' ? 'K ' + num(value, 4) : num(value, 1) + ' mm³/s';
+    return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'Mettre dans le profil ' + name,
+      onclick: function () {
+        ask('Mettre ' + label + ' dans le profil ' + name + ' ?', ['Remplace la valeur du profil par celle de cette mesure.'], 'Enregistrer')
+          .then(function (ok) {
+            if (!ok) return;
+            mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' ' + what + '=' + (what === 'K' ? num(value, 5) : num(value, 2)) +
+                     (r.temp ? ' TEMP=' + Math.round(r.temp) : ''))
+              .then(function () { toast('Profil ' + name + ' : ' + label); })
+              .catch(function (e) { toast(e.message, true); });
+          });
+      } });
+  }
+  $('btn-new-profile').onclick = function () { editProfile(null); };
 
   // ------------------------------------------------------------------ start
   updateStatus();

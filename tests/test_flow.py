@@ -96,7 +96,7 @@ def test_module_end_to_end(tmp_path):
     assert printer.fan.status["speed"] == pytest.approx(0.5, abs=0.01)
     files = os.listdir(os.path.join(str(tmp_path), "indx_auto_pa"))
     assert {f.rsplit(".", 1)[1] for f in files} == {"json", "csv", "html", "npz"}
-    js = [f for f in files if f.endswith(".json")][0]
+    js = [f for f in files if f.endswith(".json") and f != "profiles.json"][0]
     data = json.load(open(os.path.join(str(tmp_path), "indx_auto_pa", js)))
     assert data["kind"] == "max_flow" and data["filament"] == "PETG"
     out = "\n".join(printer.gcode.responses)
@@ -121,7 +121,7 @@ def test_flow_json_has_curves(tmp_path):
     printer, mod = _setup(tmp_path)
     mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"TEMP": 230, "APPLY": 0}))
     d = os.path.join(str(tmp_path), "indx_auto_pa")
-    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json")][0])))
+    data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json") and f != "profiles.json"][0])))
     c = data["curves"]
     assert len(c["flow"]) == len(c["force_mean"]) == len(c["fit"])
     assert 100 < len(c["capture_t"]) <= 1600

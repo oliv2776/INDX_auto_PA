@@ -36,19 +36,26 @@
    - [Lancer une mesure de débit max](#lancer-une-mesure-de-débit-max)
    - [Paramètres de INDX_MAX_FLOW](#paramètres-de-indx_max_flow)
    - [À savoir sur le débit max](#à-savoir-sur-le-débit-max)
+6. [Profils de filament](#profils-de-filament)
+   - [Ce que l'INDX fournit](#ce-que-lindx-fournit)
+   - [Un profil se remplit tout seul](#un-profil-se-remplit-tout-seul)
+   - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
+   - [Appliquer le K d'un profil](#appliquer-le-k-dun-profil)
+   - [Gérer les profils](#gérer-les-profils)
 
 **Partie 4 : Interface**
 
-6. [Interface web](#interface-web)
+7. [Interface web](#interface-web)
    - [Ouvrir l'interface](#ouvrir-linterface)
    - [Onglet Mesurer](#onglet-mesurer)
+   - [Onglet Profils](#onglet-profils)
    - [Onglet Résultats](#onglet-résultats)
    - [Comment elle fonctionne](#comment-elle-fonctionne)
-7. [Avec l'INDX Suite](#avec-lindx-suite)
+8. [Avec l'INDX Suite](#avec-lindx-suite)
 
 **Partie 5 : Ventilateur de l'outil**
 
-8. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
+9. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
    - [Ce que fait Kalico](#ce-que-fait-kalico)
    - [Activer le greffon](#activer-le-greffon)
    - [Baisser la vitesse](#baisser-la-vitesse)
@@ -58,14 +65,14 @@
 
 **Partie 6 : Référence**
 
-9. [Référence](#référence)
+10. [Référence](#référence)
    - [Commandes](#commandes)
    - [Section [indx_auto_pa]](#section-indx_auto_pa)
    - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
    - [Ordre de priorité](#ordre-de-priorité)
    - [Moonraker](#moonraker)
    - [État lisible dans les macros](#état-lisible-dans-les-macros)
-10. [Résultats et fichiers](#résultats-et-fichiers)
+11. [Résultats et fichiers](#résultats-et-fichiers)
     - [Où sont les résultats](#où-sont-les-résultats)
     - [Les fichiers d'une mesure](#les-fichiers-dune-mesure)
     - [Lire un résultat de pressure advance](#lire-un-résultat-de-pressure-advance)
@@ -74,20 +81,20 @@
 
 **Partie 7 : Dépannage et développement**
 
-11. [Dépannage](#dépannage)
+12. [Dépannage](#dépannage)
     - [Unknown command](#unknown-command)
     - [L'interface affiche une erreur 404](#linterface-affiche-une-erreur-404)
     - [Klipper ne démarre plus après l'installation](#klipper-ne-démarre-plus-après-linstallation)
     - [La mesure refuse de démarrer](#la-mesure-refuse-de-démarrer)
     - [INDX Heatsink fan block detected](#indx-heatsink-fan-block-detected)
-12. [Limites connues](#limites-connues)
+13. [Limites connues](#limites-connues)
     - [À vérifier lors des premiers essais](#à-vérifier-lors-des-premiers-essais)
-13. [Développement et tests](#développement-et-tests)
+14. [Développement et tests](#développement-et-tests)
     - [Organisation du dépôt](#organisation-du-dépôt)
     - [Lancer les tests](#lancer-les-tests)
     - [Ce que vérifient les tests](#ce-que-vérifient-les-tests)
     - [Essayer l'interface sans imprimante](#essayer-linterface-sans-imprimante)
-14. [Licence et crédits](#licence-et-crédits)
+15. [Licence et crédits](#licence-et-crédits)
 
 ---
 
@@ -104,6 +111,9 @@ charge de la Smart Head du **Bondtech INDX** :
   l'applique ;
 * **débit volumique max** : `INDX_MAX_FLOW` trouve le débit où la hotend
   ne fond plus assez vite ;
+* des **profils de filament** : le K et le débit max de chaque filament,
+  enregistrés après chaque mesure, avec les noms de matériaux de l'INDX ;
+  `INDX_AUTO_PA_USE` applique le K du filament chargé ;
 * une **interface web**, « Auto PA » dans Mainsail, pour lancer les
   mesures, les suivre, parcourir et comparer les courbes ;
 * en option, la **vitesse et le seuil du ventilateur de l'outil**
@@ -367,8 +377,10 @@ priorité](#ordre-de-priorité)).
 
 | paramètre | défaut | rôle |
 |---|---|---|
-| `TEMP=` | – | température de buse (M109), obligatoire si la buse est froide |
-| `FILAMENT=` | – | nom, utilisé pour les fichiers de résultat |
+| `FILAMENT=` | le filament chargé (INDX) | nom du filament : le profil et les fichiers de résultat |
+| `TEMP=` | voir [Filament et température d'une mesure](#filament-et-température-dune-mesure) | température de buse (M109) |
+| `PROFILE=` | `FILAMENT` | profil où enregistrer le résultat |
+| `SAVE_PROFILE=` | 1 | 0 : ne pas enregistrer dans le profil |
 | `KSTART=` `KEND=` `KSTEP=` | 0 / 0,08 / 0,005 | plage de K balayée |
 | `CYCLES=` | 8 | cycles lent/rapide par valeur de K |
 | `VFR=` `VFR_LOW=` | 19,24 / 1,92 | débits rapide / lent (mm³/s) |
@@ -384,8 +396,10 @@ profil.
 
 ### Après la mesure de PA
 
-* Reporte le K dans le **profil filament du slicer** : le G-code du slicer
-  remplace la valeur à chaque impression.
+* Le K est enregistré dans le [profil du filament](#profils-de-filament).
+  Reporte-le aussi dans le **profil filament du slicer**, ou appelle
+  `INDX_AUTO_PA_USE` après le G-code du slicer : le slicer remplace la
+  valeur à chaque impression.
 * `INDX_AUTO_PA_APPLY` réapplique le dernier résultat, ou une autre
   valeur avec `K=0.045`.
 * `INDX_AUTO_PA_RESULT` affiche les derniers résultats.
@@ -453,8 +467,10 @@ Exemples :
 
 | paramètre | défaut | rôle |
 |---|---|---|
-| `TEMP=` | – | température de buse, obligatoire si la buse est froide |
-| `FILAMENT=` | – | nom, utilisé pour les fichiers de résultat |
+| `FILAMENT=` | le filament chargé (INDX) | nom du filament : le profil et les fichiers de résultat |
+| `TEMP=` | voir [Filament et température d'une mesure](#filament-et-température-dune-mesure) | température de buse |
+| `PROFILE=` | `FILAMENT` | profil où enregistrer le résultat |
+| `SAVE_PROFILE=` | 1 | 0 : ne pas enregistrer dans le profil |
 | `MIN=` `MAX=` `STEP=` | 5 / 35 / 1,5 | paliers de débit (mm³/s) |
 | `DWELL=` | 2 | durée d'un palier (s) |
 | `SETTLE=` | 0,5 | part du début de chaque palier ignorée (mise en pression) |
@@ -487,6 +503,115 @@ Exemples :
 
 ---
 
+## Profils de filament
+
+Un profil garde, pour un filament, le **K** et le **débit max** mesurés (ou
+saisis à la main), avec la température et la buse de la mesure. Les profils
+sont dans `~/printer_data/config/indx_auto_pa/profiles.json`.
+
+### Ce que l'INDX fournit
+
+Auto PA se sert de ce que l'INDX Suite sait déjà :
+
+* **les noms de matériaux** : ceux des préréglages de l'INDX
+  (`filament_presets` de `LOAD_FILAMENT` : PLA, PETG, ABS, ASA, PA, PC,
+  TPU, et ceux que tu as ajoutés), avec leur température de chargement ;
+* **le filament chargé** dans l'outil sur la tête : son matériau, sa
+  température de chargement, sa buse et son nom (`t<n>_material`,
+  `t<n>_temp`, `t<n>_nozzle`, `t<n>_name`, enregistrés par `LOAD_FILAMENT` et
+  `INDX_SET_MATERIAL`).
+
+Le K et le débit max ne sont pas rangés dans les préréglages de l'INDX : quand
+on modifie un préréglage, `INDX_FILAMENT_PRESET` le reconstruit avec ses
+seuls champs à lui, et une valeur ajoutée serait perdue. Kalico n'a pas de
+profils de filament.
+
+Sans l'INDX Suite, tout marche aussi : il faut seulement donner `FILAMENT=`
+et `TEMP=`.
+
+### Un profil se remplit tout seul
+
+Chaque mesure enregistre son résultat dans le profil du filament (le nom de
+`FILAMENT=`, ou `PROFILE=`), et le crée s'il n'existe pas :
+
+* `INDX_AUTO_PA` y met le K, avec la température, le débit rapide, la date
+  et la mesure d'où il vient ;
+* `INDX_MAX_FLOW` y met le débit max conseillé, avec la limite trouvée, la
+  température et le ventilateur ;
+* la première mesure donne aussi au profil sa température ; chaque mesure
+  y note la buse de l'outil, quand l'INDX la connaît.
+
+Le profil n'est **pas** mis à jour quand le résultat n'est pas sûr : K au bord
+de la plage balayée, aucune limite de débit atteinte. `SAVE_PROFILE=0` (ou la
+case de l'interface) mesure sans toucher au profil.
+
+Les noms sont en majuscules, un seul mot : `pla silk` devient `PLA_SILK`. Un
+profil peut porter un autre nom que son matériau (`PETG_CF` en PETG) : il
+garde alors le matériau INDX à part.
+
+### Filament et température d'une mesure
+
+Sans `FILAMENT=`, la mesure prend le **filament chargé** dans l'outil sur la
+tête, s'il est connu de l'INDX. Sans `TEMP=`, et si la buse n'a pas déjà une
+consigne, elle chauffe à la première température trouvée dans cet ordre :
+
+1. la température du **profil** ;
+2. la température de chargement de l'outil, si c'est ce filament qui est
+   chargé ;
+3. la température du **préréglage INDX** du matériau.
+
+La console dit ce qui a été pris (« filament chargé dans T0 : ABS »,
+« TEMP=245 (préréglage INDX ABS) »). Avec une buse déjà en chauffe, la
+mesure garde sa consigne. Sinon, sans rien de tout ça, `TEMP=` est demandé.
+
+```
+INDX_AUTO_PA                      # le filament chargé, à sa température
+INDX_MAX_FLOW FILAMENT=PETG       # 240 °C, celle du préréglage INDX
+INDX_AUTO_PA FILAMENT=PLA_SILK    # la température de son profil
+```
+
+### Appliquer le K d'un profil
+
+```
+INDX_AUTO_PA_USE                  # le profil du filament chargé
+INDX_AUTO_PA_USE NAME=PETG_CF     # un profil donné
+INDX_AUTO_PA_USE QUIET=1          # sans profil : ne rien changer, sans erreur
+```
+
+Sans `NAME=`, la commande cherche le profil au nom du filament chargé, puis un
+profil de ce matériau. Elle passe par `SET_PRESSURE_ADVANCE ADVANCE=…`, que
+l'INDX Suite garde comme valeur voulue pour les impressions.
+
+Le slicer envoie souvent son propre `SET_PRESSURE_ADVANCE` en début
+d'impression ou à chaque changement de filament. Pour que le profil gagne,
+appelle `INDX_AUTO_PA_USE QUIET=1` **après** lui : à la fin de ton
+`PRINT_START`, ou dans le G-code de début du filament du slicer.
+
+Le débit max ne s'applique pas dans Klipper : c'est un réglage du slicer
+(débit volumique max du profil filament).
+
+### Gérer les profils
+
+Dans l'onglet **Profils** de l'interface, ou dans la console :
+
+```
+INDX_AUTO_PA_PROFILE                                  # la liste
+INDX_AUTO_PA_PROFILE NAME=PETG_CF MATERIAL=PETG TEMP=250 NOTE="noir, 1 kg"
+INDX_AUTO_PA_PROFILE NAME=PLA K=0.045 MAX_FLOW=18     # saisi à la main
+INDX_AUTO_PA_PROFILE NAME=PLA CLEAR=FLOW              # efface le débit max (PA, FLOW ou ALL)
+INDX_AUTO_PA_PROFILE NAME=PLA DELETE=1                # supprime le profil
+```
+
+Une valeur saisie à la main est marquée « manuel » ; une mesure suivante la
+remplace. Dans l'onglet Résultats, **Mettre dans le profil** remplace la
+valeur du profil par celle d'une mesure plus ancienne.
+
+Dans une macro : `printer.indx_auto_pa.profiles["PLA"].pa.k`,
+`printer.indx_auto_pa.profiles["PLA"].flow.max_flow`,
+`printer.indx_auto_pa.loaded.material`.
+
+---
+
 **Partie 4 : Interface**
 
 ---
@@ -508,8 +633,12 @@ cours.
 
 * **Deux formulaires**, un pour le pressure advance, un pour le débit max.
   Les champs vides prennent les valeurs par défaut, affichées en gris
-  (celles de l'INDX Suite ou de `[indx_auto_pa]`). La température reprend
-  la consigne de la buse si elle en a une.
+  (celles de l'INDX Suite ou de `[indx_auto_pa]`).
+* **Filament** : le champ propose les profils et les préréglages de l'INDX.
+  Vide, c'est le filament chargé. Une ligne sous le formulaire dit quel
+  filament et quelle température la mesure prendra, et ce que contient déjà
+  son profil. La case **Enregistrer dans le profil du filament** est cochée
+  par défaut.
 * **Avant de lancer** : une estimation de la durée et du filament, puis une
   confirmation qui affiche la commande exacte.
 * **Pendant la mesure** : l'étape (origine, chauffe, balayage, analyse),
@@ -518,6 +647,16 @@ cours.
 * À la fin, la page ouvre la nouvelle mesure dans l'onglet Résultats.
 
 Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
+
+### Onglet Profils
+
+* le filament chargé dans l'outil sur la tête, d'après l'INDX ;
+* un tableau des profils : buse, température, K et débit max avec leur date
+  (« main » pour une valeur saisie), note, et le badge **chargé** sur le
+  profil du filament chargé ;
+* par profil : **Appliquer K**, **Mesurer PA** et **Mesurer débit** (le
+  formulaire pré-rempli avec ce filament), **Modifier**, **Supprimer** ;
+* **Nouveau profil**, pour un filament pas encore mesuré.
 
 ### Onglet Résultats
 
@@ -543,8 +682,9 @@ droite, la mesure choisie.
 * un clic sur une série de la légende la masque ;
 * **comparer** : coche une ou deux autres mesures du même type pour
   superposer leurs courbes (deux filaments, deux températures…) ;
-* boutons : appliquer le K, télécharger le rapport HTML ou le CSV,
-  supprimer la mesure.
+* boutons : appliquer le K, **mettre dans le profil** (remplace la valeur
+  du profil par celle de cette mesure), télécharger le rapport HTML ou le
+  CSV, supprimer la mesure.
 
 Thème clair ou sombre selon le système.
 
@@ -713,6 +853,8 @@ les mêmes règles et ce seuil.
 | `INDX_AUTO_PA_APPLY [K=]` | applique le dernier K mesuré, ou celui donné, avec `SET_PRESSURE_ADVANCE` |
 | `INDX_AUTO_PA_RESULT` | affiche les derniers résultats (PA et débit max) |
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
+| `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
+| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils)) |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
@@ -803,6 +945,9 @@ Pour une valeur de mesure, du plus fort au plus faible :
 | `defaults` | valeurs utilisées quand un paramètre manque |
 | `has_load_cell` | cellule de charge trouvée |
 | `results_path` | dossier des résultats, relatif au dossier de config |
+| `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…) |
+| `loaded` | le filament chargé dans l'outil sur la tête, d'après l'INDX : `tool`, `material`, `temp`, `nozzle`, `name` |
+| `presets` | les préréglages de l'INDX : nom et température |
 
 `printer.indx_heatsink_speed` : `speed`, `min_speed`, `on_temp`, `fans`.
 
@@ -811,6 +956,8 @@ Exemple, dans une macro :
 ```
 {% set k = printer.indx_auto_pa.last.k_opt %}
 {% if k %}RESPOND MSG="Dernier K mesuré : {k}"{% endif %}
+{% set p = printer.indx_auto_pa.profiles["PLA"] %}
+{% if p and p.flow %}RESPOND MSG="Débit max du PLA : {p.flow.max_flow} mm3/s"{% endif %}
 ```
 
 ---
@@ -838,6 +985,11 @@ pour un débit max.
 | `.csv` | mesures par K (PA) ou par palier (débit max), séparées par des `;` |
 | `.json` | résumé, réglages de la mesure et courbes, lus par l'interface |
 | `.npz` | capture brute de la cellule de charge (numpy), pour réanalyser |
+
+`profiles.json`, dans le même dossier, contient les [profils de
+filament](#profils-de-filament). Il n'est jamais supprimé avec les anciennes
+mesures. S'il devient illisible, il est mis de côté en `profiles.json.bad`
+et les profils repartent de zéro.
 
 ### Lire un résultat de pressure advance
 
@@ -931,7 +1083,8 @@ que la page n'est pas enregistrée chez lui :
 | message | quoi faire |
 |---|---|
 | aucun outil sur la tête | prends un outil, ou `INDX_SEAT_TOOL_BY_HAND TOOL=0` en mode un outil |
-| buse trop froide | ajoute `TEMP=` |
+| buse trop froide | ajoute `TEMP=`, ou un `FILAMENT=` qui a un profil ou un préréglage INDX |
+| FILAMENT=… : un mot, lettres, chiffres… | un seul mot : `PLA_SILK` plutôt que `PLA silk` |
 | impossible pendant une impression | attends la fin de l'impression |
 | aucune cellule de charge trouvée | vérifie `[load_cell_probe]` |
 | extruderait … mm de filament (> MAXFILAMENT) | réduis la plage, les cycles ou le débit, ou monte `MAXFILAMENT=` |
@@ -985,7 +1138,7 @@ certains ventilateurs ne démarrent pas.
 
 | chemin | contenu |
 |---|---|
-| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), rapports HTML et courbes (`report.py`) |
+| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), profils (`profiles.py`), rapports HTML et courbes (`report.py`) |
 | `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
 | `moonraker_extras/indx_auto_pa.py` | composant Moonraker qui sert l'interface |
 | `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css` |
@@ -1016,16 +1169,18 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_analysis.py` | le K retrouvé est à ±0,006 du vrai K (0,02 à 0,07, plusieurs graines de bruit), le sens de la force, les cas limites |
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
+| `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglet Profils |
 | `test_docs.py` | chaque lien de ce README mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante
 
 `tests/mock_moonraker.py` est un faux Moonraker. Il fait tourner le vrai
 module sur le faux Klippy, donc une mesure lancée depuis la page écrit de
-vrais fichiers de résultat.
+vrais fichiers de résultat. Il fait comme si de l'ABS était chargé dans T0,
+avec les préréglages de l'INDX.
 
 ```bash
 pip install aiohttp numpy
