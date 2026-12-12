@@ -1,13 +1,111 @@
 # INDX auto PA
 
-Calibrations faites par la cellule de charge du **Bondtech INDX**, pour
-**Kalico** (et Klipper) :
+> Pressure advance et débit max mesurés par la cellule de charge du Bondtech INDX, pour Kalico (et Klipper), avec une interface web pour lancer, suivre et comparer les mesures.
 
-* **pressure advance** : `INDX_AUTO_PA` mesure le K dans l'air et l'applique ;
-* **débit volumique max** : `INDX_MAX_FLOW` trouve le débit où la hotend ne
-  fond plus assez vite ;
-* une **interface web** (« Auto PA » dans Mainsail) pour lancer les mesures,
-  les suivre, parcourir et comparer les courbes ;
+---
+
+## Table des matières
+
+**Partie 1 : Présentation**
+
+1. [Qu'est-ce que INDX auto PA ?](#quest-ce-que-indx-auto-pa-)
+2. [Démarrage rapide](#démarrage-rapide)
+
+**Partie 2 : Installation**
+
+3. [Installation](#installation)
+   - [Prérequis](#prérequis)
+   - [Installer](#installer)
+   - [Ce que fait install.sh](#ce-que-fait-installsh)
+   - [Activer dans printer.cfg](#activer-dans-printercfg)
+   - [Mettre à jour](#mettre-à-jour)
+   - [Désinstaller](#désinstaller)
+
+**Partie 3 : Les mesures**
+
+4. [Pressure advance (INDX_AUTO_PA)](#pressure-advance-indx_auto_pa)
+   - [Principe du pressure advance](#principe-du-pressure-advance)
+   - [Les cinq estimateurs](#les-cinq-estimateurs)
+   - [Ce qui est propre à l'INDX](#ce-qui-est-propre-à-lindx)
+   - [Lancer une mesure de PA](#lancer-une-mesure-de-pa)
+   - [Paramètres de INDX_AUTO_PA](#paramètres-de-indx_auto_pa)
+   - [Après la mesure de PA](#après-la-mesure-de-pa)
+5. [Débit max (INDX_MAX_FLOW)](#débit-max-indx_max_flow)
+   - [Principe du débit max](#principe-du-débit-max)
+   - [Les quatre signes de limite](#les-quatre-signes-de-limite)
+   - [Lancer une mesure de débit max](#lancer-une-mesure-de-débit-max)
+   - [Paramètres de INDX_MAX_FLOW](#paramètres-de-indx_max_flow)
+   - [À savoir sur le débit max](#à-savoir-sur-le-débit-max)
+
+**Partie 4 : Interface**
+
+6. [Interface web](#interface-web)
+   - [Ouvrir l'interface](#ouvrir-linterface)
+   - [Onglet Mesurer](#onglet-mesurer)
+   - [Onglet Résultats](#onglet-résultats)
+   - [Comment elle fonctionne](#comment-elle-fonctionne)
+7. [Avec l'INDX Suite](#avec-lindx-suite)
+
+**Partie 5 : Ventilateur de l'outil**
+
+8. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
+   - [Ce que fait Kalico](#ce-que-fait-kalico)
+   - [Activer le greffon](#activer-le-greffon)
+   - [Baisser la vitesse](#baisser-la-vitesse)
+   - [Changer le seuil de température](#changer-le-seuil-de-température)
+   - [Ce qui ne change pas](#ce-qui-ne-change-pas)
+   - [Précautions](#précautions)
+
+**Partie 6 : Référence**
+
+9. [Référence](#référence)
+   - [Commandes](#commandes)
+   - [Section [indx_auto_pa]](#section-indx_auto_pa)
+   - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
+   - [Ordre de priorité](#ordre-de-priorité)
+   - [Moonraker](#moonraker)
+   - [État lisible dans les macros](#état-lisible-dans-les-macros)
+10. [Résultats et fichiers](#résultats-et-fichiers)
+    - [Où sont les résultats](#où-sont-les-résultats)
+    - [Les fichiers d'une mesure](#les-fichiers-dune-mesure)
+    - [Lire un résultat de pressure advance](#lire-un-résultat-de-pressure-advance)
+    - [Lire un résultat de débit max](#lire-un-résultat-de-débit-max)
+    - [Réanalyser une capture](#réanalyser-une-capture)
+
+**Partie 7 : Dépannage et développement**
+
+11. [Dépannage](#dépannage)
+    - [Unknown command](#unknown-command)
+    - [L'interface affiche une erreur 404](#linterface-affiche-une-erreur-404)
+    - [Klipper ne démarre plus après l'installation](#klipper-ne-démarre-plus-après-linstallation)
+    - [La mesure refuse de démarrer](#la-mesure-refuse-de-démarrer)
+    - [INDX Heatsink fan block detected](#indx-heatsink-fan-block-detected)
+12. [Limites connues](#limites-connues)
+    - [À vérifier lors des premiers essais](#à-vérifier-lors-des-premiers-essais)
+13. [Développement et tests](#développement-et-tests)
+    - [Organisation du dépôt](#organisation-du-dépôt)
+    - [Lancer les tests](#lancer-les-tests)
+    - [Ce que vérifient les tests](#ce-que-vérifient-les-tests)
+    - [Essayer l'interface sans imprimante](#essayer-linterface-sans-imprimante)
+14. [Licence et crédits](#licence-et-crédits)
+
+---
+
+**Partie 1 : Présentation**
+
+---
+
+## Qu'est-ce que INDX auto PA ?
+
+INDX auto PA ajoute à Kalico des calibrations faites par la cellule de
+charge de la Smart Head du **Bondtech INDX** :
+
+* **pressure advance** : `INDX_AUTO_PA` mesure le K dans l'air et
+  l'applique ;
+* **débit volumique max** : `INDX_MAX_FLOW` trouve le débit où la hotend
+  ne fond plus assez vite ;
+* une **interface web**, « Auto PA » dans Mainsail, pour lancer les
+  mesures, les suivre, parcourir et comparer les courbes ;
 * en option, la **vitesse et le seuil du ventilateur de l'outil**
   (`indx_heatsink_speed`), que Kalico fixe à 100 % et 40 °C.
 
@@ -16,10 +114,14 @@ C'est l'adaptation à l'INDX de l'outil de Stefan Hermann (CNC Kitchen),
 mesures sur les Prusa à cellule de charge. La mesure dans Klippy reprend la
 méthode de [KAPAT](https://github.com/vzagranichnyy/KAPAT).
 
-> **Statut : expérimental.** Tout a été testé hors machine (simulateur, faux
-> Klippy, faux Moonraker, navigateur), pas encore sur une vraie INDX. Reste
-> devant l'imprimante pendant les premières mesures, et compare le résultat
-> à un test imprimé.
+> **Statut : expérimental.** Tout a été testé hors machine (simulateur,
+> faux Klippy, faux Moonraker, navigateur), pas encore sur une vraie INDX.
+> Reste devant l'imprimante pendant les premières mesures, et compare le
+> résultat à un test imprimé.
+
+Ce projet n'est pas un module Bondtech.
+
+---
 
 ## Démarrage rapide
 
@@ -46,17 +148,895 @@ INDX_AUTO_PA TEMP=215 FILAMENT=PLA
 INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 ```
 
-## Documentation
+---
 
-1. [Installation, mise à jour, désinstallation](docs/01-installation.md)
-2. [Pressure advance (`INDX_AUTO_PA`)](docs/02-pressure-advance.md)
-3. [Débit max (`INDX_MAX_FLOW`)](docs/03-debit-max.md)
-4. [Interface web et INDX Suite](docs/04-interface.md)
-5. [Ventilateur de l'outil (`indx_heatsink_speed`)](docs/05-ventilateur-outil.md)
-6. [Référence : commandes, options, macros](docs/06-reference.md)
-7. [Résultats et fichiers](docs/07-resultats.md)
-8. [Dépannage et limites connues](docs/08-depannage.md)
-9. [Développement et tests](docs/09-developpement.md)
+**Partie 2 : Installation**
+
+---
+
+## Installation
+
+### Prérequis
+
+* **Kalico** (ou Klipper) avec la cellule de charge de l'INDX configurée en
+  `[load_cell_probe]`. Calibrée de préférence : la mesure lit alors la force
+  en grammes, sinon elle travaille sur les valeurs brutes du capteur.
+* Le **module INDX de Kalico** (section `[indx]`), pour le ventilateur de
+  l'outil.
+* **numpy** dans l'environnement de Klippy (`~/klippy-env`). Kalico l'a
+  déjà, `install.sh` l'installe sinon.
+* **Moonraker** pour l'interface web, avec Mainsail ou Fluidd.
+* L'**INDX Suite** n'est pas obligatoire. Avec son installation complète,
+  `indx_auto_pa_suite.cfg` ajoute des réglages dans l'interface de la Suite
+  (voir [Avec l'INDX Suite](#avec-lindx-suite)).
+
+### Installer
+
+En SSH, avec ton utilisateur (pas en `sudo`) :
+
+```bash
+cd ~
+git clone https://github.com/oliv2776/INDX_auto_PA.git
+cd INDX_auto_PA
+./install.sh
+```
+
+Des dossiers différents se passent en variables :
+`KLIPPER_DIR=… MOONRAKER_DIR=… CONFIG_DIR=… KLIPPY_ENV=… ./install.sh`
+(par défaut `~/klipper`, `~/moonraker`, `~/printer_data/config`,
+`~/klippy-env`).
+
+### Ce que fait install.sh
+
+Il ne refait que ce qui manque, et peut être relancé autant de fois que
+nécessaire.
+
+| quoi | où |
+|---|---|
+| lien du module de mesure | `~/klipper/klippy/plugins/indx_auto_pa` (Klipper : `klippy/extras`, exclu de son dépôt git) |
+| lien du greffon du ventilateur | `~/klipper/klippy/plugins/indx_heatsink_speed.py` |
+| numpy | vérifié, installé dans `~/klippy-env` s'il manque |
+| `indx_auto_pa.cfg`, `indx_heatsink_speed.cfg` | copiés dans `~/printer_data/config/` s'ils n'y sont pas (jamais écrasés) |
+| `indx_auto_pa_suite.cfg` | copié, et **mis à jour** s'il a changé (l'ancien gardé en `.bak`) : il n'est pas fait pour être modifié à la main |
+| lien du composant Moonraker (interface) | `~/moonraker/moonraker/components/indx_auto_pa.py`, exclu du dépôt git de Moonraker |
+| `[indx_auto_pa]` et `[update_manager indx_auto_pa]` | ajoutés à `moonraker.conf` s'ils manquent |
+| entrée **Auto PA** de la barre latérale | ajoutée à `~/printer_data/config/.theme/navi.json`, en gardant tes entrées |
+| dossier des résultats | `~/printer_data/config/indx_auto_pa/` |
+
+Sous Kalico, le dossier `klippy/plugins/` est ignoré par son dépôt git :
+Moonraker ne voit pas Kalico comme modifié.
+
+### Activer dans printer.cfg
+
+Après les includes de l'INDX Suite :
+
+```ini
+[include indx_auto_pa.cfg]           # mesures, macros AUTO_PA et MAX_FLOW
+[include indx_auto_pa_suite.cfg]     # seulement avec l'INDX Suite (installation complète)
+[include indx_heatsink_speed.cfg]    # facultatif : ventilateur de l'outil
+```
+
+`indx_auto_pa_suite.cfg` contient une section `[indx_extension]` que seule
+l'INDX Suite connaît : sans elle, Klipper refuserait de démarrer.
+
+Puis redémarre les deux services. `RESTART` ne relance que Klipper, et
+Moonraker ne charge ses composants qu'à son démarrage :
+
+```bash
+sudo systemctl restart klipper moonraker
+```
+
+### Mettre à jour
+
+* Depuis Mainsail : Machine, Mise à jour, **indx_auto_pa**. Moonraker fait
+  le `git pull` et redémarre Klipper et Moonraker.
+* Ou en SSH : `cd ~/INDX_auto_PA && git pull`, puis
+  `sudo systemctl restart klipper moonraker`.
+
+Après une mise à jour qui ajoute des fichiers (une nouvelle config, un
+nouveau greffon), relance `./install.sh` une fois. Il ne réécrit pas tes
+fichiers `indx_auto_pa.cfg` et `indx_heatsink_speed.cfg` : une nouvelle
+option s'y ajoute à la main, à partir des fichiers du dossier `config/` du
+dépôt.
+
+Si tu as ajouté `[update_manager indx_auto_pa]` à la main avant
+`install.sh`, vérifie que sa ligne `managed_services` contient
+`klipper moonraker`.
+
+### Désinstaller
+
+```bash
+cd ~/INDX_auto_PA && ./uninstall.sh
+```
+
+Il retire les liens, l'entrée de la barre latérale et `[indx_auto_pa]` de
+`moonraker.conf`. Retire ensuite toi-même les includes de `printer.cfg` (et
+`[update_manager indx_auto_pa]` si tu veux), puis
+`sudo systemctl restart klipper moonraker`. Les résultats restent dans
+`~/printer_data/config/indx_auto_pa/`.
+
+---
+
+**Partie 3 : Les mesures**
+
+---
+
+## Pressure advance (INDX_AUTO_PA)
+
+### Principe du pressure advance
+
+La buse chauffée extrude **dans le vide**, Z 50 au-dessus du centre du
+plateau. Elle alterne un débit lent (1,92 mm³/s, une seconde) et un débit
+rapide (19,24 mm³/s, un quart de seconde), et répète ce cycle pour une
+série de valeurs de K : de 0 à 0,08 par pas de 0,005, 8 cycles chacune. La
+cellule de charge de la Smart Head mesure pendant ce temps la poussée du
+filament dans la buse :
+
+* **K trop bas** : la force monte et redescend lentement, la pression suit
+  avec du retard ;
+* **K trop haut** : pic au démarrage, creux à l'arrêt ;
+* **bon K** : la force suit le créneau de la commande.
+
+Un petit mouvement en Y (« wobble », environ 0,2 mm) accompagne chaque
+extrusion : Klipper n'applique le pressure advance qu'aux mouvements qui
+ont du XY.
+
+Avec les réglages par défaut, une mesure prend environ 3 minutes et 400 mm
+de filament.
+
+Par rapport à PrusaPATuner :
+* la mesure se fait dans Klippy : pas de G-code à imprimer, ni de
+  télémétrie réseau ;
+* pas de scipy : la corrélation passe par une FFT numpy ;
+* les aires sont mesurées par rapport à la réponse idéale **lissée** par le
+  `pressure_advance_smooth_time` de Klipper (fenêtre triangulaire centrée).
+  Sans cette correction, le résultat serait trop haut d'environ
+  smooth_time/2 ;
+* le retard du filtre de la cellule de charge est compensé
+  (`sensor_delay`, 3 ms par défaut).
+
+### Les cinq estimateurs
+
+| estimateur | ce qu'il mesure | bon K |
+|---|---|---|
+| `bd` | coût composite bd_pressure : dépassement, retards, stabilisation… | le minimum |
+| `fall` | aire signée de la descente, par rapport à la réponse idéale | passage à zéro |
+| `segments` | K + aire de descente / amplitude, cycle par cycle | médiane |
+| `integral` | aire intégrale U1 | passage à zéro |
+| `phase` | déphasage force/commande, par corrélation croisée | passage à zéro |
+
+Le K retenu est la **médiane** des estimateurs qui tombent dans la plage
+balayée. `ESTIMATOR=` en choisit un seul. L'écart entre les estimateurs
+est affiché : plus de trois pas de K d'écart veut dire qu'il faut regarder
+les courbes avant de faire confiance au résultat.
+
+### Ce qui est propre à l'INDX
+
+* **Cellule de charge** : celle de `[load_cell_probe]`, que Kalico garde
+  dans cet objet. Sur l'INDX, l'extrusion fait **baisser** la force
+  mesurée : le sens est détecté tout seul.
+* **INDX Suite et le PA** : la Suite n'applique le PA que pendant
+  l'impression d'un fichier, et le laisse à 0 le reste du temps. Pendant
+  la mesure, le module règle donc le K directement sur l'extrudeur, puis
+  remet la valeur d'avant. Le résultat passe par
+  `SET_PRESSURE_ADVANCE ADVANCE=…` (sans `EXTRUDER=`), que la Suite garde
+  comme valeur voulue pour les impressions.
+* **Jamais de K = 0 pendant le balayage** (minimum `k_floor`, 0,001) : un
+  passage de 0 à un K au milieu d'une extrusion force Kalico à vider toute
+  la génération de pas. Ce passage n'a lieu qu'au début, machine à l'arrêt.
+* **Un outil doit être sur la tête.** En mode un seul outil sans dock,
+  mets-le avec `INDX_SEAT_TOOL_BY_HAND TOOL=0`.
+* **`max_extrude_cross_section: 50`** de la Suite peut rester : le wobble
+  est calculé pour respecter cette limite.
+* Le **ventilateur de pièce** (la CPAP) est coupé pendant la mesure, puis
+  remis à sa vitesse.
+* **À lancer depuis la console ou l'interface**, jamais dans un fichier
+  d'impression : la commande refuse de démarrer pendant une impression.
+
+### Lancer une mesure de PA
+
+1. Charge le filament. L'outil est sur la tête, et rien ne traîne sur le
+   plateau sous la buse.
+2. Lance la mesure depuis l'onglet **Mesurer** de l'[interface
+   web](#interface-web), ou dans la console :
+
+   ```
+   INDX_AUTO_PA TEMP=215 FILAMENT=PLA
+   ```
+
+   La macro `AUTO_PA` fait la même chose depuis le panneau des macros de
+   Mainsail.
+3. La machine prend l'origine si besoin, monte à Z 50 au centre, chauffe,
+   puis extrude. Le filament tombe sur le plateau : retire-le ensuite.
+4. Le résultat s'affiche dans la console, le K est appliqué et la mesure
+   est enregistrée (voir [Résultats et fichiers](#résultats-et-fichiers)).
+
+Exemples :
+
+* PETG : `INDX_AUTO_PA TEMP=240 FILAMENT=PETG`
+* TPU, plage plus haute et débits plus bas :
+  `INDX_AUTO_PA TEMP=225 FILAMENT=TPU KEND=0.3 KSTEP=0.02 VFR=6 VFR_LOW=0.8`
+* plus rapide, moins précis : `INDX_AUTO_PA TEMP=215 CYCLES=5 KSTEP=0.01`
+* sans appliquer le résultat : `INDX_AUTO_PA TEMP=215 APPLY=0`
+
+### Paramètres de INDX_AUTO_PA
+
+Tous facultatifs. Sans paramètre, la commande prend les réglages de
+l'INDX Suite s'il y en a, sinon ceux de `[indx_auto_pa]` (voir [Ordre de
+priorité](#ordre-de-priorité)).
+
+| paramètre | défaut | rôle |
+|---|---|---|
+| `TEMP=` | – | température de buse (M109), obligatoire si la buse est froide |
+| `FILAMENT=` | – | nom, utilisé pour les fichiers de résultat |
+| `KSTART=` `KEND=` `KSTEP=` | 0 / 0,08 / 0,005 | plage de K balayée |
+| `CYCLES=` | 8 | cycles lent/rapide par valeur de K |
+| `VFR=` `VFR_LOW=` | 19,24 / 1,92 | débits rapide / lent (mm³/s) |
+| `TSLOW=` `TFAST=` | 1,0 / 0,25 | durée d'un palier lent / rapide (s) |
+| `WARMUP=` | 4 | durée du premier palier lent, en nombre de paliers |
+| `APPLY=` | 1 | 0 : ne pas appliquer le résultat |
+| `ESTIMATOR=` | median | `median`, `bd`, `fall`, `segments`, `integral` ou `phase` |
+| `MAXFILAMENT=` | 600 | refuse un balayage plus long (mm de filament) |
+
+Le bon K dépend du débit : il baisse quand le débit monte. Pour te
+rapprocher de tes impressions, mets dans `VFR=` le débit volumique de ton
+profil.
+
+### Après la mesure de PA
+
+* Reporte le K dans le **profil filament du slicer** : le G-code du slicer
+  remplace la valeur à chaque impression.
+* `INDX_AUTO_PA_APPLY` réapplique le dernier résultat, ou une autre
+  valeur avec `K=0.045`.
+* `INDX_AUTO_PA_RESULT` affiche les derniers résultats.
+* La mesure se fait dans l'air : elle ne voit pas la contre-pression de la
+  couche précédente. C'est une bonne valeur de départ, à confirmer sur une
+  impression.
+* Elle vaut pour l'outil sur la tête et pour ce filament : refais-la pour
+  chaque outil et chaque filament.
+
+---
+
+## Débit max (INDX_MAX_FLOW)
+
+### Principe du débit max
+
+La buse extrude dans l'air, sans mouvement XY, par **paliers de débit
+croissants** : de 5 à 35 mm³/s par pas de 1,5, deux secondes par palier.
+Le test dure environ 45 s et consomme environ 350 mm de filament. Pour
+chaque palier, le module relève la force de poussée une fois stabilisée,
+ainsi que la température de buse et la puissance de chauffe.
+
+Tant que la hotend fond assez vite, la force suit une courbe régulière qui
+monte de moins en moins vite (F = a·Qᵇ + c, avec b < 1 : le plastique
+fondu se fluidifie quand on le pousse plus fort). Quand la fusion ne suit
+plus, le cœur du filament reste à moitié solide et la force décroche vers
+le haut.
+
+C'est le module Max Flow de PrusaPATuner, porté sans scipy. Le signe de
+chauffe est un ajout.
+
+### Les quatre signes de limite
+
+| signe | ce qui se passe |
+|---|---|
+| force au-dessus de la courbe | la force dépasse nettement la courbe ajustée sur les bas débits : le cœur du filament ne fond plus |
+| force instable | l'écart-type de la force dépasse 3 fois celui des bas débits, souvent avant le décrochage |
+| chauffe | la buse passe 3 °C sous la consigne, ou la chauffe est à fond : elle ne suit plus |
+| effondrement | la force chute après son maximum : l'extrudeur saute des pas |
+
+La **limite** est le premier des trois premiers signes. L'effondrement ne
+sert que si aucun autre n'est apparu. Le **débit max conseillé** est la
+limite moins 15 %, comme le fait PrusaPATuner. Mets-le en débit volumique
+max dans le profil filament du slicer.
+
+### Lancer une mesure de débit max
+
+Depuis l'onglet **Mesurer** de l'interface, ou dans la console :
+
+```
+INDX_MAX_FLOW TEMP=230 FILAMENT=PETG
+```
+
+La macro `MAX_FLOW` fait la même chose depuis Mainsail. Si ton
+`indx_auto_pa.cfg` date d'avant ce test, recopie la macro `MAX_FLOW`
+depuis `config/indx_auto_pa.cfg` du dépôt : `install.sh` n'écrase pas ta
+copie.
+
+Exemples :
+
+* hotend qui suit encore à 35 mm³/s : `INDX_MAX_FLOW TEMP=230 MAX=50 STEP=2`
+* avec la CPAP à 60 %, plus proche de l'impression :
+  `INDX_MAX_FLOW TEMP=230 FAN=60`
+
+### Paramètres de INDX_MAX_FLOW
+
+| paramètre | défaut | rôle |
+|---|---|---|
+| `TEMP=` | – | température de buse, obligatoire si la buse est froide |
+| `FILAMENT=` | – | nom, utilisé pour les fichiers de résultat |
+| `MIN=` `MAX=` `STEP=` | 5 / 35 / 1,5 | paliers de débit (mm³/s) |
+| `DWELL=` | 2 | durée d'un palier (s) |
+| `SETTLE=` | 0,5 | part du début de chaque palier ignorée (mise en pression) |
+| `WARMUP=` | 3 | extrusion au débit mini avant la mesure (s) |
+| `DERATE=` | 0,15 | marge retirée de la limite |
+| `FAN=` | 0 | ventilateur de pièce pendant le test (%) |
+| `MAXFILAMENT=` | 600 | refuse un test plus long (mm de filament) |
+
+### À savoir sur le débit max
+
+* **Les derniers paliers peuvent faire sauter l'extrudeur.** C'est voulu :
+  c'est le signe le plus tardif. Le test s'arrête de lui-même si la buse
+  passe 15 °C sous la consigne (`flow_abort_drop`).
+* **`max_extrude_only_velocity`** de `[extruder]` doit autoriser le palier
+  le plus haut : 35 mm³/s font 14,6 mm/s de filament en 1,75. Sinon la
+  commande refuse de démarrer et indique le MAX possible.
+* **« Aucune limite atteinte »** : la hotend suit encore au dernier palier.
+  Relance avec un MAX plus haut.
+* **Ventilateur** : coupé par défaut. Un ventilateur qui souffle refroidit
+  la buse et donne une limite plus basse, plus proche de l'impression.
+* La détection de bouchon de l'INDX (`indx_clog`) ne compte pas les
+  extrusions sans mouvement XY : elle ne se déclenche pas pendant ce test.
+* Le chiffre est la limite de **fusion** dans l'air. En impression, la
+  qualité (refroidissement des couches, contre-pression) peut demander
+  moins.
+* Les seuils viennent de PrusaPATuner, que son auteur présente comme une
+  première version à régler sur des données réelles.
+* À refaire pour chaque outil, filament et température : la limite monte
+  avec la température.
+
+---
+
+**Partie 4 : Interface**
+
+---
+
+## Interface web
+
+### Ouvrir l'interface
+
+* **Auto PA** dans la barre latérale de Mainsail, à côté de « INDX » ;
+* ou `http://<adresse-de-l-imprimante>/server/indx_auto_pa/web/`, qui
+  marche aussi avec Fluidd et sur téléphone.
+
+Le bandeau du haut montre la température de buse et l'état de la connexion
+à Moonraker. Un message jaune s'affiche si Klipper n'est pas prêt, si
+`[indx_auto_pa]` manque dans `printer.cfg` ou si une impression est en
+cours.
+
+### Onglet Mesurer
+
+* **Deux formulaires**, un pour le pressure advance, un pour le débit max.
+  Les champs vides prennent les valeurs par défaut, affichées en gris
+  (celles de l'INDX Suite ou de `[indx_auto_pa]`). La température reprend
+  la consigne de la buse si elle en a une.
+* **Avant de lancer** : une estimation de la durée et du filament, puis une
+  confirmation qui affiche la commande exacte.
+* **Pendant la mesure** : l'étape (origine, chauffe, balayage, analyse),
+  une barre de progression, les messages de Klipper et un bouton d'**arrêt
+  d'urgence** (M112).
+* À la fin, la page ouvre la nouvelle mesure dans l'onglet Résultats.
+
+Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
+
+### Onglet Résultats
+
+À gauche, toutes les mesures enregistrées, les plus récentes en haut. À
+droite, la mesure choisie.
+
+**Pressure advance :**
+* le K, sa provenance et l'écart entre estimateurs, avec les mises en garde
+  (K au bord de la plage, estimateurs en désaccord) ;
+* les cinq estimateurs, chacun avec un bouton **appliquer** ;
+* le **cycle médian**, avec un curseur pour parcourir les K et la case
+  « tous les K » pour les voir tous en gris ;
+* les courbes des cinq estimateurs, et le tableau par K.
+
+**Débit max :**
+* le débit conseillé, la limite et le signe qui l'a donnée ;
+* la force selon le débit avec la courbe des bas débits, l'écart-type, la
+  température et la puissance de chauffe, la capture complète, et le
+  tableau par palier.
+
+**Partout :**
+* au survol, une infobulle donne les valeurs ;
+* un clic sur une série de la légende la masque ;
+* **comparer** : coche une ou deux autres mesures du même type pour
+  superposer leurs courbes (deux filaments, deux températures…) ;
+* boutons : appliquer le K, télécharger le rapport HTML ou le CSV,
+  supprimer la mesure.
+
+Thème clair ou sombre selon le système.
+
+### Comment elle fonctionne
+
+Comme celle de l'INDX Suite, la page est servie par Moonraker, sur
+`/server/indx_auto_pa/web/`. Les configurations nginx standard de Mainsail
+et Fluidd lui passent déjà `/server/` : nginx n'a pas besoin d'être modifié.
+
+Le composant Moonraker (`moonraker_extras/indx_auto_pa.py`, chargé par la
+section `[indx_auto_pa]` de `moonraker.conf`) ne fait que servir les
+fichiers du dossier `web/`. La page n'utilise ensuite que l'API standard de
+Moonraker :
+* le websocket, pour lancer les commandes, suivre l'état de Klipper et
+  recevoir ses messages ;
+* le gestionnaire de fichiers, pour lire et supprimer les résultats dans
+  `config/indx_auto_pa/`.
+
+Aucune bibliothèque externe : elle marche sans accès à Internet.
+
+---
+
+## Avec l'INDX Suite
+
+Avec l'installation complète de l'INDX Suite, ajoute
+`[include indx_auto_pa_suite.cfg]`. Le module est alors déclaré comme
+extension INDX :
+
+* il apparaît dans `INDX_STATUS` et dans le journal de support ;
+* ses principaux réglages sont dans l'interface de la Suite, sous
+  Réglages, Extensions, **Auto PA** :
+
+| réglage | défaut |
+|---|---|
+| K le plus haut du balayage PA | 0,08 |
+| pas de K | 0,005 |
+| cycles par K | 8 |
+| retard du filtre de la cellule de charge | 3 ms |
+| débit le plus haut du test de débit max | 35 mm³/s |
+| pas de débit | 1,5 mm³/s |
+| marge retirée du débit max | 15 % |
+| ventilateur de pièce pendant le test de débit | 0 % |
+
+Les valeurs réglées là passent avant celles de `[indx_auto_pa]`, et un
+paramètre tapé dans la commande passe avant les deux. Elles sont gardées
+par la Suite, comme ses propres réglages.
+
+---
+
+**Partie 5 : Ventilateur de l'outil**
+
+---
+
+## Ventilateur de l'outil (indx_heatsink_speed)
+
+### Ce que fait Kalico
+
+Le ventilateur qui refroidit le dissipateur de l'outil n'a pas de section
+dans `printer.cfg`. C'est le module INDX de Kalico qui le crée et le pilote
+lui-même (`klippy/extras/indx/heatsink_fan.py`), et Mainsail l'affiche sous
+le nom « Indx Heatsink ». Il tourne **à 100 %** dès que :
+
+* une chauffe de la carte INDX a une consigne, même basse ;
+* ou la buse est à **40 °C** ou plus ;
+* ou un moteur de la carte INDX, celui de l'extrudeur, est activé, même
+  buse froide. `M84` le coupe.
+
+La vitesse et le seuil sont écrits en dur dans le code de Kalico : aucune
+option ne les change. Le greffon `indx_heatsink_speed` les rend réglables
+sans modifier Kalico.
+
+### Activer le greffon
+
+`install.sh` le met en place et copie `indx_heatsink_speed.cfg` dans
+`~/printer_data/config/`. Dans `printer.cfg` :
+
+```ini
+[include indx_heatsink_speed.cfg]
+```
+
+puis `RESTART`. Le fichier contient :
+
+```ini
+[indx_heatsink_speed]
+speed: 0.7
+#min_speed: 0.4
+#on_temp: 40
+```
+
+Si `SET_INDX_HEATSINK_SPEED` répond « Unknown command », voir [Unknown
+command](#unknown-command).
+
+### Baisser la vitesse
+
+`speed:` plafonne la vitesse quand le ventilateur tourne (1.0 = 100 %).
+Pour essayer sans redémarrer :
+
+```
+SET_INDX_HEATSINK_SPEED SPEED=0.6
+```
+
+La commande s'applique tout de suite et affiche les tours par minute. Sans
+paramètre, elle affiche juste l'état. La valeur tient jusqu'au prochain
+redémarrage : reporte celle que tu gardes dans `speed:`.
+
+Le plancher est 0,4 (`min_speed`) : sous 1000 tr/min pendant 5 s, Kalico
+croit le ventilateur bloqué et arrête l'imprimante. À fond, le ventilateur
+de l'INDX fait plus de 19 000 tr/min, ce qui laisse de la marge.
+
+### Changer le seuil de température
+
+`on_temp:` (de 25 à 60 °C) remplace le seuil de 40 °C : le ventilateur
+démarre quand la buse l'atteint, et s'arrête quand elle redescend en
+dessous. Ça joue surtout sur le refroidissement après une impression.
+
+```ini
+[indx_heatsink_speed]
+speed: 0.7
+on_temp: 45
+```
+
+Avec `on_temp:` dans la config, `SET_INDX_HEATSINK_SPEED ON_TEMP=50`
+l'essaie en direct. Sans `on_temp:`, c'est la vérification de Kalico qui
+tourne, avec 40 °C, et `ON_TEMP=` est refusé.
+
+### Ce qui ne change pas
+
+* Une consigne de chauffe ou le moteur de l'extrudeur activé allument
+  toujours le ventilateur, comme dans Kalico.
+* Il repasse à 100 % si Klipper s'arrête (vitesse d'arrêt réglée sur la
+  carte).
+* La détection de blocage de Kalico reste active.
+
+Avec `on_temp:`, le greffon fait lui-même la vérification de Kalico, avec
+les mêmes règles et ce seuil.
+
+### Précautions
+
+* **Heat creep** : moins d'air sur le dissipateur, c'est plus de risque de
+  bouchon, surtout en PLA dans une enceinte chaude. Descends la vitesse par
+  paliers de 0,1, et valide chaque palier sur une longue impression (plus
+  d'une heure). Les signes : sous-extrusion qui apparaît au bout d'un
+  moment, extrudeur qui claque, filament dur à retirer.
+* **Seuil haut** : au-dessus de 40 °C, la chaleur de la buse remonte dans
+  le dissipateur après l'arrêt d'une impression. Avec du PLA chargé, reste
+  vers 45–50 °C au plus.
+* **Mises à jour de Kalico** : le greffon s'appuie sur l'intérieur du
+  module INDX. Après une mise à jour de Kalico, regarde les tours par
+  minute dans Mainsail. Si le module a changé, soit `RESTART` affiche une
+  erreur qui le dit, soit le plafond ne s'applique plus. Dans les deux cas,
+  retire l'include.
+
+---
+
+**Partie 6 : Référence**
+
+---
+
+## Référence
+
+### Commandes
+
+| commande | rôle |
+|---|---|
+| `INDX_AUTO_PA` | mesure le pressure advance ([paramètres](#paramètres-de-indx_auto_pa)) |
+| `INDX_AUTO_PA_APPLY [K=]` | applique le dernier K mesuré, ou celui donné, avec `SET_PRESSURE_ADVANCE` |
+| `INDX_AUTO_PA_RESULT` | affiche les derniers résultats (PA et débit max) |
+| `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
+| `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
+
+Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
+Mainsail : `AUTO_PA` (= `INDX_AUTO_PA`) et `MAX_FLOW` (= `INDX_MAX_FLOW`),
+avec les mêmes paramètres.
+
+### Section [indx_auto_pa]
+
+Toutes les options sont facultatives. Les valeurs indiquées sont celles par
+défaut.
+
+**Pressure advance**
+
+| option | défaut | rôle |
+|---|---|---|
+| `vfr` | 19.24 | débit rapide (mm³/s) |
+| `vfr_low` | 1.92 | débit lent (mm³/s) |
+| `tslow` / `tfast` | 1.0 / 0.25 | durée d'un palier lent / rapide (s) |
+| `cycles` | 8 | cycles lent/rapide par valeur de K |
+| `kstart` / `kend` / `kstep` | 0.0 / 0.08 / 0.005 | plage de K |
+| `k_floor` | 0.001 | K minimum pendant le balayage (jamais 0) |
+| `warmup` | 4 | premier palier lent, en nombre de paliers |
+| `maxfilament` | 600 | refuse une mesure plus longue (mm de filament) |
+| `wobble` | auto | mouvement XY par segment (mm). `auto` : le plus petit que `max_extrude_cross_section` accepte |
+| `wobble_axis` | Y | axe du wobble (X ou Y) |
+| `accel` | 1000 | accélération pendant la mesure (mm/s²) |
+| `apply` | True | appliquer le résultat |
+| `fan_off` | True | couper le ventilateur de pièce pendant la mesure |
+| `sensor_delay` | 0.003 | retard du filtre de la cellule de charge (s) |
+| `estimator` | median | `median`, `bd`, `fall`, `segments`, `integral` ou `phase` |
+
+**Débit max**
+
+| option | défaut | rôle |
+|---|---|---|
+| `flow_min` / `flow_max` / `flow_step` | 5 / 35 / 1.5 | paliers de débit (mm³/s) |
+| `flow_dwell` | 2.0 | durée d'un palier (s) |
+| `flow_settle` | 0.5 | part du début de palier ignorée |
+| `flow_warmup` | 3.0 | extrusion au débit mini avant la mesure (s) |
+| `flow_derate` | 0.15 | marge retirée de la limite |
+| `flow_temp_drop` | 3.0 | buse plus basse que la consigne de tant de °C : signe de chauffe |
+| `flow_abort_drop` | 15.0 | buse plus basse que la consigne de tant de °C : arrêt du test |
+
+**Commun**
+
+| option | défaut | rôle |
+|---|---|---|
+| `park_x` / `park_y` | centre du plateau | position de la mesure |
+| `park_z` | 50 | hauteur de la mesure (mm) |
+| `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
+| `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
+
+### Section [indx_heatsink_speed]
+
+| option | défaut | rôle |
+|---|---|---|
+| `speed` | 1.0 | vitesse maximale du ventilateur de l'outil (0,4 à 1,0) |
+| `min_speed` | 0.4 | plancher de `speed` et de `SPEED=` (0,2 à 1,0) |
+| `on_temp` | – (Kalico : 40) | seuil de démarrage, de 25 à 60 °C |
+
+### Ordre de priorité
+
+Pour une valeur de mesure, du plus fort au plus faible :
+
+1. le paramètre de la commande (`KEND=0.1`), ou le champ rempli dans
+   l'interface ;
+2. le réglage de l'INDX Suite (Réglages, Extensions, Auto PA), avec
+   `indx_auto_pa_suite.cfg` ;
+3. l'option de `[indx_auto_pa]` ;
+4. la valeur par défaut du module.
+
+### Moonraker
+
+| section de `moonraker.conf` | rôle |
+|---|---|
+| `[indx_auto_pa]` | charge le composant qui sert l'interface. Option : `web_path` (par défaut le dossier `web/` du dépôt) |
+| `[update_manager indx_auto_pa]` | mises à jour depuis Mainsail |
+
+### État lisible dans les macros
+
+`printer.indx_auto_pa` :
+
+| champ | contenu |
+|---|---|
+| `last` | dernier PA : `k_opt`, `estimates`, `filament`, `temp`, `tool`, `applied`, `notes`… |
+| `last_flow` | dernier débit max : `max_flow`, `limit_flow`, `limit_source`, `above_range`, `markers`… |
+| `activity` | `state` (`idle`, `homing`, `heating`, `sweep`, `flow`, `analysis`…), `eta_s`, `elapsed_s` |
+| `defaults` | valeurs utilisées quand un paramètre manque |
+| `has_load_cell` | cellule de charge trouvée |
+| `results_path` | dossier des résultats, relatif au dossier de config |
+
+`printer.indx_heatsink_speed` : `speed`, `min_speed`, `on_temp`, `fans`.
+
+Exemple, dans une macro :
+
+```
+{% set k = printer.indx_auto_pa.last.k_opt %}
+{% if k %}RESPOND MSG="Dernier K mesuré : {k}"{% endif %}
+```
+
+---
+
+## Résultats et fichiers
+
+### Où sont les résultats
+
+Dans `~/printer_data/config/indx_auto_pa/`, donc aussi visibles dans
+l'onglet *Machine* de Mainsail. Le plus simple est de les parcourir dans
+l'onglet **Résultats** de l'[interface web](#interface-web).
+
+Les 10 derniers résultats sont gardés, PA et débit max confondus
+(`keep_results`).
+
+### Les fichiers d'une mesure
+
+Le nom contient le filament, la température et la date :
+`PLA_215C_20261211-162242` pour un PA, `flow_PETG_230C_20261211-164415`
+pour un débit max.
+
+| fichier | contenu |
+|---|---|
+| `.html` | rapport autonome avec ses graphiques, lisible dans un navigateur |
+| `.csv` | mesures par K (PA) ou par palier (débit max), séparées par des `;` |
+| `.json` | résumé, réglages de la mesure et courbes, lus par l'interface |
+| `.npz` | capture brute de la cellule de charge (numpy), pour réanalyser |
+
+### Lire un résultat de pressure advance
+
+* **K au bord de la plage** (message ATTENTION) : le vrai K est peut-être
+  dehors. Relance avec la plage proposée.
+* **Gros écart entre estimateurs** (plus de 3 pas de K) : regarde le cycle
+  médian et les courbes. Causes possibles : signal trop faible, câbles qui
+  tirent sur la tête, filament qui touche le plateau.
+* **Signal faible** (moins de ~100 g entre débit lent et rapide) :
+  augmente `VFR`.
+* **Cycle médian** : au bon K, la force suit le créneau. Plus bas, elle
+  traîne. Plus haut, elle fait un pic au départ et un creux à l'arrêt.
+
+### Lire un résultat de débit max
+
+* **Force selon le débit** : tant que les points suivent la courbe des bas
+  débits, la hotend suit. La limite est là où ils décrochent vers le haut.
+* **Écart-type** : une montée nette avant le décrochage est souvent le
+  premier signe.
+* **Température et chauffe** : une buse qui passe sous sa consigne, ou une
+  chauffe à 100 %, veut dire que la chauffe ne suit plus.
+* **« Aucune limite atteinte »** : relance avec un MAX plus haut.
+
+### Réanalyser une capture
+
+`scripts/replay.py` refait l'analyse d'une mesure enregistrée sur un PC,
+par exemple avec un autre retard capteur, un autre estimateur ou une autre
+marge, et écrit un nouveau rapport HTML. Il lui faut le `.json` et le
+`.npz` de la mesure, côte à côte.
+
+```bash
+pip install numpy
+python3 scripts/replay.py PLA_215C_20261211-162242.json --sensor-delay 0.002
+python3 scripts/replay.py PLA_215C_20261211-162242.json --estimator fall
+python3 scripts/replay.py flow_PETG_230C_20261211-164415.json --derate 0.10
+```
+
+---
+
+**Partie 7 : Dépannage et développement**
+
+---
+
+## Dépannage
+
+### Unknown command
+
+Klipper n'a pas chargé la section de la commande. Si la section était bien
+dans la config mais que son module manquait, Klipper refuserait carrément
+de démarrer. Vérifie dans l'ordre :
+
+1. le code est à jour et installé :
+   `cd ~/INDX_auto_PA && git pull && ./install.sh` ;
+2. le lien existe :
+   `ls -l ~/klipper/klippy/plugins/` doit montrer `indx_auto_pa` et
+   `indx_heatsink_speed.py` ;
+3. l'include est dans `printer.cfg`, et pas en commentaire :
+   `indx_auto_pa.cfg` pour `INDX_AUTO_PA` et `INDX_MAX_FLOW`,
+   `indx_heatsink_speed.cfg` pour `SET_INDX_HEATSINK_SPEED` ;
+4. Klipper a redémarré (`RESTART`) après l'ajout de l'include.
+
+### L'interface affiche une erreur 404
+
+Une réponse 404 de Moonraker (`"code":404,"message":"Not Found"`) veut dire
+que la page n'est pas enregistrée chez lui :
+
+1. redémarre Moonraker : `sudo systemctl restart moonraker`. `RESTART` ne
+   relance que Klipper ;
+2. `ls -l ~/moonraker/moonraker/components/indx_auto_pa.py` doit montrer un
+   lien vers le dépôt (sinon relance `./install.sh`) ;
+3. `grep -n "indx_auto_pa" ~/printer_data/config/moonraker.conf` doit
+   trouver une ligne `[indx_auto_pa]` toute seule ;
+4. `grep -n "indx_auto_pa" ~/printer_data/logs/moonraker.log | tail -20`
+   doit montrer `indx_auto_pa: interface at /server/indx_auto_pa/web/`. Un
+   `Unable to load component` ou `could not serve the interface` est suivi
+   de la raison.
+
+### Klipper ne démarre plus après l'installation
+
+* **`Section 'indx_extension indx_auto_pa' is not a valid config section`** :
+  `indx_auto_pa_suite.cfg` est inclus sans l'INDX Suite. Retire son include.
+* **`Error loading template 'gcode_macro _INDX_AUTO_PA:gcode'`** : ancienne
+  version de `indx_auto_pa_suite.cfg` (avant le 11/12/2026). `git pull`
+  puis `./install.sh`, qui la remplace, puis `RESTART`.
+* **`Option '…' is not valid in section 'indx_auto_pa'`** : une option mal
+  écrite. Compare avec la [section [indx_auto_pa]](#section-indx_auto_pa).
+* En attendant, retirer l'include fautif suffit à faire redémarrer Klipper.
+
+### La mesure refuse de démarrer
+
+| message | quoi faire |
+|---|---|
+| aucun outil sur la tête | prends un outil, ou `INDX_SEAT_TOOL_BY_HAND TOOL=0` en mode un outil |
+| buse trop froide | ajoute `TEMP=` |
+| impossible pendant une impression | attends la fin de l'impression |
+| aucune cellule de charge trouvée | vérifie `[load_cell_probe]` |
+| extruderait … mm de filament (> MAXFILAMENT) | réduis la plage, les cycles ou le débit, ou monte `MAXFILAMENT=` |
+| plus que max_extrude_only_velocity | monte `max_extrude_only_velocity` dans `[extruder]`, ou baisse `MAX=` |
+| max_extrude_cross_section trop bas | baisse `VFR` ou `WARMUP`, ou monte `max_extrude_cross_section` |
+| presque aucun échantillon de la cellule de charge | la cellule de charge n'envoie rien pendant la mesure : vérifie qu'un `PROBE` fonctionne |
+
+### INDX Heatsink fan block detected
+
+C'est la détection de Kalico : le ventilateur de l'outil est resté sous
+1000 tr/min pendant 5 s alors qu'il devait tourner. Vérifie qu'il n'est
+pas bloqué. Avec `indx_heatsink_speed`, remonte `speed:` : à basse vitesse,
+certains ventilateurs ne démarrent pas.
+
+---
+
+## Limites connues
+
+* **Jamais testé sur une vraie INDX** : tout a été vérifié sur simulateur,
+  faux Klippy, faux Moonraker et navigateur.
+* Le **retard du filtre** de la cellule de charge (`sensor_delay: 0.003`)
+  est estimé, pas mesuré. Un retard non compensé surestime le K, d'environ
+  0,005 pour 4 ms.
+* Sur le simulateur, il reste un biais de +0,003 à +0,005 à très bas K
+  (0,02).
+* La mesure de PA se fait dans l'air : elle ne voit pas la contre-pression
+  de la couche précédente.
+* Le bon K dépend du débit et de la température : une seule valeur par
+  filament est un compromis.
+* Débit max : les seuils (4 σ, 10 %, 3× l'écart-type, 3 °C) n'ont jamais vu
+  de vraie courbe d'INDX. L'ondulation des crans de l'engrenage
+  d'extrusion pourrait faire réagir le signe « force instable » trop tôt :
+  regarde le graphique.
+* Le greffon du ventilateur de l'outil dépend de l'intérieur du module INDX
+  de Kalico (voir [Précautions](#précautions)).
+
+### À vérifier lors des premiers essais
+
+1. La mesure démarre : la commande trouve la cellule de charge et reçoit
+   des échantillons.
+2. Pas d'erreur `Timer too close` ni de stepcompress sur la carte de l'INDX
+   quand le PA est actif hors impression.
+3. La force varie de plusieurs centaines de grammes entre les deux débits.
+4. Le K trouvé est proche d'un test de PA imprimé à la même vitesse.
+
+---
+
+## Développement et tests
+
+### Organisation du dépôt
+
+| chemin | contenu |
+|---|---|
+| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), rapports HTML et courbes (`report.py`) |
+| `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
+| `moonraker_extras/indx_auto_pa.py` | composant Moonraker qui sert l'interface |
+| `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css` |
+| `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg` |
+| `scripts/replay.py` | réanalyse d'une capture |
+| `tests/` | simulateurs, faux Klippy et faux Moonraker, tests |
+| `install.sh`, `uninstall.sh` | installation |
+
+### Lancer les tests
+
+```bash
+pip install numpy pytest jinja2
+python3 -m pytest tests
+```
+
+Les tests de l'interface demandent en plus `aiohttp` et Playwright avec
+Chromium. Ils sont sautés s'ils manquent :
+
+```bash
+pip install aiohttp playwright && python3 -m playwright install chromium
+```
+
+### Ce que vérifient les tests
+
+| fichier | ce qu'il vérifie |
+|---|---|
+| `tests/sim.py` | simulateurs : buse du premier ordre (constante de temps = K vrai), lissage PA triangulaire de Klipper, bruit, dérive, retard capteur, force inversée de l'INDX ; hotend qui décroche pour le débit max |
+| `test_analysis.py` | le K retrouvé est à ±0,006 du vrai K (0,02 à 0,07, plusieurs graines de bruit), le sens de la force, les cas limites |
+| `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
+| `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
+| `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
+| `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page |
+| `test_docs.py` | chaque lien de ce README mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
+
+### Essayer l'interface sans imprimante
+
+`tests/mock_moonraker.py` est un faux Moonraker. Il fait tourner le vrai
+module sur le faux Klippy, donc une mesure lancée depuis la page écrit de
+vrais fichiers de résultat.
+
+```bash
+pip install aiohttp numpy
+python3 tests/mock_moonraker.py --seed
+```
+
+puis ouvre `http://localhost:7125/server/indx_auto_pa/web/`. `--seed` fait
+d'abord deux mesures de PA et une de débit max, `--fresh` vide le dossier
+de config (par défaut `/tmp/iap_config`), `--port` change le port.
+
+---
 
 ## Licence et crédits
 
@@ -73,5 +1053,3 @@ AGPL-3.0, comme les projets dont ce module dérive (voir [LICENSE](LICENSE) et
   PrusaPATuner et KAPAT ;
 * l'INDX Suite ([BondtechAB/INDX](https://github.com/BondtechAB/INDX)) :
   la façon de servir une page par Moonraker.
-
-Ce projet n'est pas un module Bondtech.

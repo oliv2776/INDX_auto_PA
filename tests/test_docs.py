@@ -1,15 +1,12 @@
-"""Every relative link of the documentation leads to a file that exists,
-and every #anchor to a heading of that file (GitHub's anchor rules)."""
+"""The README is the whole documentation, on one page: every link leads to
+a section (GitHub's anchor rules) or a file that exists, no two sections
+share a name, and every section is in the table of contents."""
 import os
 import re
 import unicodedata
 
-import pytest
-
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-DOCS = ["README.md"] + ["docs/" + f for f in sorted(os.listdir(os.path.join(ROOT, "docs")))
-                        if f.endswith(".md")]
-LINK = re.compile(r"\]\(([^)\s]+)\)")
+README = os.path.join(ROOT, "README.md")
 
 
 def slug(heading):
@@ -18,28 +15,38 @@ def slug(heading):
     return s.replace(" ", "-")
 
 
-def anchors(path):
-    text = open(path, encoding="utf-8").read()
-    text = re.sub(r"```.*?```", "", text, flags=re.S)
-    return {slug(m.group(1)) for m in re.finditer(r"^#{1,6} (.+)$", text, flags=re.M)}
+def _text():
+    text = open(README, encoding="utf-8").read()
+    return re.sub(r"```.*?```", "", text, flags=re.S)
 
 
-@pytest.mark.parametrize("doc", DOCS)
-def test_links(doc):
-    base = os.path.dirname(os.path.join(ROOT, doc))
-    text = open(os.path.join(ROOT, doc), encoding="utf-8").read()
-    text = re.sub(r"```.*?```", "", text, flags=re.S)
-    for target in LINK.findall(text):
+def _headings():
+    return [(len(m.group(1)), m.group(2))
+            for m in re.finditer(r"^(#{1,6}) (.+)$", _text(), flags=re.M)]
+
+
+def test_links_lead_somewhere():
+    anchors = {slug(h) for _, h in _headings()}
+    for target in re.findall(r"\]\(([^)\s]+)\)", _text()):
         if re.match(r"[a-z]+://", target):
             continue
         path, _, anchor = target.partition("#")
-        full = os.path.normpath(os.path.join(base, path)) if path else os.path.join(ROOT, doc)
-        assert os.path.exists(full), (doc, target)
+        if path:
+            assert os.path.exists(os.path.join(ROOT, path)), target
         if anchor:
-            assert anchor in anchors(full), (doc, target, sorted(anchors(full)))
+            assert anchor in anchors, target
 
 
-def test_every_chapter_is_in_the_summary():
-    readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-    for d in DOCS[1:]:
-        assert "(" + d + ")" in readme, d
+def test_section_names_are_unique():
+    slugs = [slug(h) for _, h in _headings()]
+    dupes = {s for s in slugs if slugs.count(s) > 1}
+    assert not dupes, dupes
+
+
+def test_every_section_is_in_the_table_of_contents():
+    text = _text()
+    toc = text.split("## Table des matières", 1)[1].split("\n---", 1)[0]
+    listed = set(re.findall(r"\]\(#([^)]+)\)", toc))
+    for level, h in _headings():
+        if level in (2, 3) and h != "Table des matières":
+            assert slug(h) in listed, h
