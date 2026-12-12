@@ -1,0 +1,241 @@
+# INDX eddy check - see why PROBE_EDDY_CURRENT_CALIBRATE refuses
+#
+# Copyright (C) 2026 INDX_auto_PA contributors
+#
+# Kalico's PROBE_EDDY_CURRENT_CALIBRATE reads the scanner every 0.04 mm from
+# 0 to 4 mm above the accepted height and stops with "Failed calibration -
+# frequency not increasing each step" without saying where. This command
+# makes the same moves and readings (same steps, same timing), from a height
+# you choose and with nothing to accept, and says at which heights the
+# frequency does not increase, and why it likely does not.
+#
+#   [indx_eddy_check]
+#
+#   INDX_EDDY_CHECK CHIP=scanner [X=175] [Y=175] [START=0.3] [SPEED=5]
+#
+# X, Y: where the scanner is read (the head moves so that the scanner, not
+# the nozzle, is over that point, as the calibration does). START: the
+# nozzle height of the lowest step, above Z0 (from G28): keep it above 0 so
+# the nozzle, which is beside the scanner, cannot touch the bed.
+# Every step goes to a CSV next to the Auto PA results
+# (config/indx_auto_pa/eddy_check_<date>.csv).
+#
+# This file may be distributed under the terms of the GNU AGPLv3 (or later).
+import logging
+import math
+import os
+import time
+
+MAX_Z = 4.0          # as Kalico's EddyCalibration.do_calibration_moves
+SAMP_DIST = 0.040
+
+
+def analyse(steps):
+    """steps: list of (z, [freqs]) in any order. Returns a dict for report()."""
+    rows = []
+    for z, freqs in sorted(steps):
+        n = len(freqs)
+        avg = sum(freqs) / n if n else float("nan")
+        std = (math.sqrt(sum((f - avg) ** 2 for f in freqs) / n) if n else float("nan"))
+        rows.append({"z": z, "n": n, "freq": avg, "std": std})
+    # Kalico checks from the top down: each lower step must read higher
+    bad = []
+    last = 0.0
+    for i in range(len(rows) - 1, -1, -1):
+        r = rows[i]
+        if not r["n"]:
+            continue
+        if r["freq"] <= last:
+            bad.append(r)
+        last = r["freq"]
+    for i, r in enumerate(rows):
+        r["delta"] = (r["freq"] - rows[i - 1]["freq"]) if i else float("nan")
+    stds = sorted(r["std"] for r in rows if r["n"] > 1)
+    noise = stds[len(stds) // 2] if stds else float("nan")
+    missing = [r["z"] for r in rows if not r["n"]]
+    return {"rows": rows, "bad": sorted(bad, key=lambda r: r["z"]), "noise": noise,
+            "missing": missing}
+
+
+def verdict(res, start):
+    rows, bad = res["rows"], res["bad"]
+    if res["missing"]:
+        return ("%d hauteurs sans mesure : le scanner a cessé d'envoyer des données "
+                "(câble, connecteur) : Kalico refuse alors avec « incomplete sensor data »."
+                % len(res["missing"]))
+    if not bad:
+        return ("La fréquence augmente à chaque pas de %.2f à %.2f mm : le scanner répond "
+                "bien ici. Si la calibration échoue quand même, c'est la hauteur acceptée : "
+                "la buse touche le plateau sur ses premiers pas. Accepte plus haut (avec un "
+                "papier épais), le zéro de Z vient de la cellule de charge de toute façon."
+                % (rows[0]["z"], rows[-1]["z"]))
+    zs = [r["z"] for r in bad]
+    lo = rows[0]["z"]
+    low_part = [z for z in zs if z < lo + 0.5]
+    high_part = [z for z in zs if z > lo + 1.5]
+    if len(low_part) == len(zs):
+        return ("Les pas en défaut sont tous en bas (%.2f à %.2f mm) : la buse touche ou "
+                "frotte le plateau là-bas. Relance avec un START plus haut, et à la "
+                "calibration accepte plus haut." % (min(zs), max(zs)))
+    if len(high_part) == len(zs):
+        return ("Les pas en défaut sont tous en haut (%.2f à %.2f mm) : loin du plateau la "
+                "fréquence change moins d'un pas à l'autre que le bruit (%.1f Hz). Le "
+                "signal est trop faible à cette distance : scanner trop haut par rapport à "
+                "la buse, ou plaque peu conductrice. Kalico exige pourtant une hausse "
+                "jusqu'à 4 mm au-dessus de la hauteur acceptée."
+                % (min(zs), max(zs), res["noise"]))
+    return ("Pas en défaut répartis de %.2f à %.2f mm (%d sur %d) : la mesure est bruitée "
+            "partout (bruit %.1f Hz par pas). Cherche une perturbation : chauffe de la "
+            "buse active, ventilateurs ou moteurs près du câble, câble ou connecteur du "
+            "scanner." % (min(zs), max(zs), len(zs), len(rows), res["noise"]))
+
+
+class IndxEddyCheck:
+    def __init__(self, config):
+        self.printer = config.get_printer()
+        self.reactor = self.printer.get_reactor()
+        try:
+            cfg = self.printer.get_start_args().get("config_file", "")
+            self.out_dir = os.path.join(os.path.dirname(cfg), "indx_auto_pa")
+        except Exception:
+            self.out_dir = None
+        gcode = self.printer.lookup_object("gcode")
+        gcode.register_command("INDX_EDDY_CHECK", self.cmd_INDX_EDDY_CHECK,
+                               desc=self.cmd_INDX_EDDY_CHECK_help)
+
+    cmd_INDX_EDDY_CHECK_help = ("Refait les mesures de PROBE_EDDY_CURRENT_CALIBRATE et dit "
+                                "où la fréquence n'augmente pas. CHIP= X= Y= START= SPEED=")
+
+    def _sample(self, eddy, start_pos, speed):
+        """Same moves, timing and pairing as Kalico's do_calibration_moves."""
+        toolhead = self.printer.lookup_object("toolhead")
+        kin = toolhead.get_kinematics()
+        move = toolhead.manual_move
+        msgs = []
+        state = {"done": False}
+
+        def handle_batch(msg):
+            if state["done"]:
+                return False
+            msgs.append(msg)
+            return True
+        eddy.add_client(handle_batch)
+        toolhead.dwell(1.0)
+        req = [i * SAMP_DIST for i in range(int(MAX_Z / SAMP_DIST) + 1)]
+        times = []
+        try:
+            for zpos in req:
+                hop = list(start_pos)
+                hop[2] += zpos + 0.500
+                move(hop, speed)
+                nxt = list(start_pos)
+                nxt[2] += zpos
+                move(nxt, speed)
+                t0 = toolhead.get_last_move_time() + 0.050
+                t1 = t0 + 0.100
+                toolhead.dwell(0.200)
+                toolhead.flush_step_generation()
+                spos = {s.get_name(): s.get_commanded_position() for s in kin.get_steppers()}
+                times.append((t0, t1, kin.calc_position(spos)[2]))
+            toolhead.dwell(1.0)
+            toolhead.wait_moves()
+        finally:
+            state["done"] = True
+        cal = {z: [] for _, _, z in times}
+        step = 0
+        for msg in msgs:
+            for query_time, freq, _old_z in msg["data"]:
+                while step < len(times) and query_time > times[step][1]:
+                    step += 1
+                if step < len(times) and query_time >= times[step][0]:
+                    cal[times[step][2]].append(freq)
+        return list(cal.items())
+
+    def cmd_INDX_EDDY_CHECK(self, gcmd):
+        chip = gcmd.get("CHIP", "scanner")
+        eddy = self.printer.lookup_object("probe_eddy_current " + chip, None)
+        if eddy is None or not hasattr(eddy, "add_client"):
+            raise gcmd.error("INDX_EDDY_CHECK : pas de [probe_eddy_current %s]" % chip)
+        toolhead = self.printer.lookup_object("toolhead")
+        now = self.reactor.monotonic()
+        homed = toolhead.get_status(now).get("homed_axes", "")
+        if not all(a in homed for a in "xyz"):
+            raise gcmd.error("INDX_EDDY_CHECK : fais G28 d'abord (Z0 de la cellule de charge)")
+        x = gcmd.get_float("X", 175.0)
+        y = gcmd.get_float("Y", 175.0)
+        start = gcmd.get_float("START", 0.3, minval=0.05, maxval=3.0)
+        speed = gcmd.get_float("SPEED", 5.0, above=0.0)
+        notes = []
+        ext = self.printer.lookup_object("extruder", None)
+        if ext is not None:
+            st = ext.get_status(now)
+            if st.get("target"):
+                notes.append("chauffe de la buse active (%.0f °C) : elle perturbe le scanner"
+                             % st["target"])
+        coil = self.printer.lookup_object("temperature_sensor %s_coil" % chip, None)
+        if coil is not None:
+            try:
+                notes.append("bobine du scanner à %.1f °C" % coil.get_status(now)["temperature"])
+            except Exception:
+                pass
+        xo, yo, _zo = eddy.calibration.pprobe.get_offsets() if getattr(
+            getattr(eddy, "calibration", None), "pprobe", None) else (0.0, 0.0, 0.0)
+        pos = toolhead.get_position()
+        # up, over (scanner above X, Y), down to START: as the calibration does
+        pos[2] = max(pos[2], start + 5.0)
+        toolhead.manual_move(pos, speed)
+        pos[0], pos[1] = x - xo, y - yo
+        toolhead.manual_move(pos, 100.0)
+        pos[2] = start
+        toolhead.manual_move(pos, speed)
+        gcmd.respond_info("INDX_EDDY_CHECK : scanner au-dessus de X%.1f Y%.1f (buse en "
+                          "X%.1f Y%.1f), %d pas de %.2f à %.2f mm, environ 2 min..."
+                          % (x, y, pos[0], pos[1], int(MAX_Z / SAMP_DIST) + 1, start,
+                             start + MAX_Z))
+        steps = self._sample(eddy, toolhead.get_position(), speed)
+        res = analyse(steps)
+        path = self._write_csv(chip, res)
+        rows = res["rows"]
+        lines = ["INDX_EDDY_CHECK %s : %d pas, bruit médian %.1f Hz par pas"
+                 % (chip, len(rows), res["noise"])]
+        lines += ["  " + n for n in notes]
+        for target in (start, start + 0.2, start + 1.0, start + 2.0, start + 3.0, start + 4.0):
+            r = min(rows, key=lambda r: abs(r["z"] - target))
+            if r["n"]:
+                lines.append("  z %.2f : %.0f Hz, %+.1f Hz par pas, bruit %.1f Hz"
+                             % (r["z"], r["freq"], r["delta"] if math.isfinite(r["delta"])
+                                else 0.0, r["std"]))
+        bad = res["bad"]
+        if bad:
+            shown = ", ".join("%.2f" % r["z"] for r in bad[:12])
+            lines.append("  %d pas où la fréquence n'augmente pas : %s%s"
+                         % (len(bad), shown, "..." if len(bad) > 12 else ""))
+        lines.append(verdict(res, start))
+        if path:
+            lines.append("Détail : %s" % path)
+        gcmd.respond_info("\n".join(lines))
+        pos = toolhead.get_position()
+        pos[2] = start + 5.0
+        toolhead.manual_move(pos, speed)
+
+    def _write_csv(self, chip, res):
+        if not self.out_dir:
+            return None
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            path = os.path.join(self.out_dir, "eddy_check_%s_%s.csv"
+                                % (chip, time.strftime("%Y%m%d-%H%M%S")))
+            bad = {r["z"] for r in res["bad"]}
+            with open(path, "w") as f:
+                f.write("z_mm;n;freq_hz;std_hz;delta_hz;not_increasing\n")
+                for r in res["rows"]:
+                    f.write("%.4f;%d;%.3f;%.3f;%.3f;%d\n" % (
+                        r["z"], r["n"], r["freq"], r["std"], r["delta"], r["z"] in bad))
+            return path
+        except Exception:
+            logging.exception("indx_eddy_check: csv")
+            return None
+
+
+def load_config(config):
+    return IndxEddyCheck(config)

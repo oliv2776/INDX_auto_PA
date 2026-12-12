@@ -53,7 +53,7 @@
    - [Comment elle fonctionne](#comment-elle-fonctionne)
 8. [Avec l'INDX Suite](#avec-lindx-suite)
 
-**Partie 5 : Ventilateur de l'outil**
+**Partie 5 : Outils pour la tête INDX**
 
 9. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
    - [Ce que fait Kalico](#ce-que-fait-kalico)
@@ -62,17 +62,21 @@
    - [Changer le seuil de température](#changer-le-seuil-de-température)
    - [Ce qui ne change pas](#ce-qui-ne-change-pas)
    - [Précautions](#précautions)
+10. [Vérifier le scanner (indx_eddy_check)](#vérifier-le-scanner-indx_eddy_check)
+    - [Quand s'en servir](#quand-sen-servir)
+    - [Lancer la vérification](#lancer-la-vérification)
+    - [Lire le résultat](#lire-le-résultat)
 
 **Partie 6 : Référence**
 
-10. [Référence](#référence)
+11. [Référence](#référence)
    - [Commandes](#commandes)
    - [Section [indx_auto_pa]](#section-indx_auto_pa)
    - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
    - [Ordre de priorité](#ordre-de-priorité)
    - [Moonraker](#moonraker)
    - [État lisible dans les macros](#état-lisible-dans-les-macros)
-11. [Résultats et fichiers](#résultats-et-fichiers)
+12. [Résultats et fichiers](#résultats-et-fichiers)
     - [Où sont les résultats](#où-sont-les-résultats)
     - [Les fichiers d'une mesure](#les-fichiers-dune-mesure)
     - [Lire un résultat de pressure advance](#lire-un-résultat-de-pressure-advance)
@@ -81,20 +85,20 @@
 
 **Partie 7 : Dépannage et développement**
 
-12. [Dépannage](#dépannage)
+13. [Dépannage](#dépannage)
     - [Unknown command](#unknown-command)
     - [L'interface affiche une erreur 404](#linterface-affiche-une-erreur-404)
     - [Klipper ne démarre plus après l'installation](#klipper-ne-démarre-plus-après-linstallation)
     - [La mesure refuse de démarrer](#la-mesure-refuse-de-démarrer)
     - [INDX Heatsink fan block detected](#indx-heatsink-fan-block-detected)
-13. [Limites connues](#limites-connues)
+14. [Limites connues](#limites-connues)
     - [À vérifier lors des premiers essais](#à-vérifier-lors-des-premiers-essais)
-14. [Développement et tests](#développement-et-tests)
+15. [Développement et tests](#développement-et-tests)
     - [Organisation du dépôt](#organisation-du-dépôt)
     - [Lancer les tests](#lancer-les-tests)
     - [Ce que vérifient les tests](#ce-que-vérifient-les-tests)
     - [Essayer l'interface sans imprimante](#essayer-linterface-sans-imprimante)
-15. [Licence et crédits](#licence-et-crédits)
+16. [Licence et crédits](#licence-et-crédits)
 
 ---
 
@@ -740,7 +744,7 @@ par la Suite, comme ses propres réglages.
 
 ---
 
-**Partie 5 : Ventilateur de l'outil**
+**Partie 5 : Outils pour la tête INDX**
 
 ---
 
@@ -845,6 +849,63 @@ les mêmes règles et ce seuil.
 
 ---
 
+## Vérifier le scanner (indx_eddy_check)
+
+### Quand s'en servir
+
+`PROBE_EDDY_CURRENT_CALIBRATE` lit le scanner tous les 0,04 mm, de 0 à
+4 mm au-dessus de la hauteur acceptée. La fréquence doit augmenter à chaque
+pas en se rapprochant du plateau. Sinon Kalico s'arrête sur « Failed
+calibration - frequency not increasing each step », sans dire où.
+
+`INDX_EDDY_CHECK` refait les mêmes mouvements et les mêmes lectures, à la
+hauteur que tu choisis et sans rien à accepter. Il dit à quelles hauteurs
+la fréquence n'augmente pas, et pourquoi c'est probable.
+
+### Lancer la vérification
+
+Active le greffon dans `printer.cfg` (`install.sh` crée le lien), puis
+redémarre Klipper :
+
+```ini
+[indx_eddy_check]
+```
+
+Buse froide, consigne à 0 (la chauffe à induction perturbe le scanner) :
+
+```
+G28
+INDX_EDDY_CHECK CHIP=scanner
+```
+
+| Paramètre | Rôle | Par défaut |
+|---|---|---|
+| `CHIP=` | le scanner, comme dans `[probe_eddy_current <nom>]` | `scanner` |
+| `X=` `Y=` | le point lu : la tête se place pour que le **scanner**, pas la buse, soit au-dessus | 175, 175 |
+| `START=` | hauteur de la buse au pas le plus bas, au-dessus du Z0 de `G28` | 0,3 mm |
+| `SPEED=` | vitesse des mouvements en Z (mm/s) | 5 |
+
+La buse est à côté du scanner : garde `START` au-dessus de 0 pour qu'elle
+ne touche pas le plateau. La mesure dure environ 2 min.
+
+### Lire le résultat
+
+La console donne le bruit par pas, la fréquence et sa variation par pas à
+quelques hauteurs, les pas en défaut et un diagnostic :
+
+| Pas en défaut | Cause probable |
+|---|---|
+| aucun | le scanner répond bien. Si la calibration échoue quand même, la buse touche le plateau à ses premiers pas : accepte plus haut, avec un papier épais (le zéro de Z vient de la cellule de charge) |
+| tous en bas | la buse touche ou frotte le plateau : relance avec un `START` plus haut |
+| tous en haut | loin du plateau, la fréquence change moins que le bruit : signal trop faible à cette distance |
+| répartis partout | mesure bruitée : chauffe de la buse active, ventilateurs ou moteurs près du câble, câble ou connecteur |
+| hauteurs sans mesure | le scanner n'envoie plus de données : câble, connecteur |
+
+Chaque pas est écrit dans `config/indx_auto_pa/eddy_check_<puce>_<date>.csv`
+(hauteur, nombre de lectures, fréquence, bruit, variation, défaut).
+
+---
+
 **Partie 6 : Référence**
 
 ---
@@ -861,6 +922,7 @@ les mêmes règles et ce seuil.
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils)) |
+| `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=]` | dit pourquoi la calibration du scanner refuse ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
@@ -1159,6 +1221,7 @@ certains ventilateurs ne démarrent pas.
 |---|---|
 | `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), profils (`profiles.py`), rapports HTML et courbes (`report.py`) |
 | `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
+| `klipper_extras/indx_eddy_check.py` | diagnostic de la calibration du scanner |
 | `moonraker_extras/indx_auto_pa.py` | composant Moonraker qui sert l'interface |
 | `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css` |
 | `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg` |
@@ -1189,6 +1252,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
 | `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
+| `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, signal faible loin du plateau, bruit, données manquantes |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
 | `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglet Profils |

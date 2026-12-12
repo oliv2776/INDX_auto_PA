@@ -48,6 +48,18 @@ else
     fi
 fi
 
+# diagnostic du scanner ([indx_eddy_check], facultatif)
+EC="$DEST/indx_eddy_check.py"
+if [ -e "$EC" ] && [ ! -L "$EC" ]; then
+    echo "$EC existe déjà et n'est pas un lien : laissé tel quel."
+else
+    ln -sfn "$SRC_DIR/klipper_extras/indx_eddy_check.py" "$EC"
+    echo "Lien : $EC"
+    if [ "$DEST" = "$KLIPPER_DIR/klippy/extras" ] && ! grep -qs "klippy/extras/indx_eddy_check.py" "$KLIPPER_DIR/.git/info/exclude"; then
+        echo "klippy/extras/indx_eddy_check.py" >> "$KLIPPER_DIR/.git/info/exclude"
+    fi
+fi
+
 PY="$KLIPPY_ENV/bin/python"
 if [ -x "$PY" ]; then
     if ! "$PY" -c "import numpy" 2>/dev/null; then
