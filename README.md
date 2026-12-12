@@ -897,7 +897,8 @@ quelques hauteurs, les pas en défaut et un diagnostic :
 |---|---|
 | aucun | le scanner répond bien. Si la calibration échoue quand même, la buse touche le plateau à ses premiers pas : accepte plus haut, avec un papier épais (le zéro de Z vient de la cellule de charge) |
 | tous en bas | la buse touche ou frotte le plateau : relance avec un `START` plus haut |
-| tous en haut | loin du plateau, la fréquence change moins que le bruit : signal trop faible à cette distance |
+| un ou deux pas, avec un signal qui change bien plus que le bruit autour | la lecture a sauté d'un coup : une perturbation passagère. Relance : si les pas en défaut changent de hauteur, c'est un parasite dans le temps (chauffe du plateau, ventilateur, moteur) ; s'ils restent à la même hauteur, c'est mécanique |
+| tous en haut, avec un signal qui change moins que le bruit | loin du plateau, signal trop faible à cette distance |
 | répartis partout | mesure bruitée : chauffe de la buse active, ventilateurs ou moteurs près du câble, câble ou connecteur |
 | hauteurs sans mesure | le scanner n'envoie plus de données : câble, connecteur |
 

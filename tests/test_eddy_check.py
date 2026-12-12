@@ -52,3 +52,14 @@ def test_missing_data():
     res = ec.analyse(steps)
     assert res["missing"]
     assert "sans mesure" in ec.verdict(res, 0.3)
+
+
+def test_one_off_jump_is_not_a_weak_signal():
+    # strong signal, but the reading jumps for two steps (as on the printer)
+    def f(z):
+        base = good(z)
+        return base + (1500.0 if 3.77 < z < 3.83 else 0.0)
+    res = ec.analyse(_steps(f, noise=12.0))
+    assert res["bad"] and all(3.7 < r["z"] < 3.9 for r in res["bad"])
+    v = ec.verdict(res, 0.3)
+    assert "perturbation passagère" in v and "trop faible" not in v

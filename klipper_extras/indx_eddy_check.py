@@ -77,6 +77,30 @@ def verdict(res, start):
         return ("Les pas en défaut sont tous en bas (%.2f à %.2f mm) : la buse touche ou "
                 "frotte le plateau là-bas. Relance avec un START plus haut, et à la "
                 "calibration accepte plus haut." % (min(zs), max(zs)))
+    # a step change far above the noise around the bad steps: the signal is
+    # fine there, something made the reading jump for a moment
+    idx = {r["z"]: i for i, r in enumerate(rows)}
+    badz = set(zs)
+    near = []
+    for z in zs:
+        i = idx[z]
+        for r in rows[max(1, i - 6):i + 7]:
+            if r["z"] not in badz and math.isfinite(r["delta"]):
+                near.append(abs(r["delta"]))
+    near.sort()
+    local = near[len(near) // 2] if near else float("nan")
+    if math.isfinite(local) and math.isfinite(res["noise"]) and local > 5 * res["noise"]:
+        jumps = [r for r in rows if r["z"] in badz or rows.index(r) + 1 < len(rows)
+                 and rows[rows.index(r) + 1]["z"] in badz]
+        big = max((abs(r["delta"]) for r in jumps if math.isfinite(r["delta"])), default=0.0)
+        return ("Le signal est bon (vers %.2f mm il change de %.0f Hz par pas pour un bruit de "
+                "%.1f Hz), mais la lecture a sauté d'un coup à %s mm (jusqu'à %.0f Hz) : une "
+                "perturbation passagère, pas un manque de signal. Une seule suffit à faire "
+                "refuser la calibration. Relance : si les pas en défaut changent de hauteur, "
+                "c'est un parasite dans le temps (chauffe du plateau qui commute, "
+                "ventilateur, moteur) ; s'ils restent à la même hauteur, c'est mécanique "
+                "(axe Z, plateau)."
+                % (zs[0], local, res["noise"], ", ".join("%.2f" % z for z in zs), big))
     if len(high_part) == len(zs):
         return ("Les pas en défaut sont tous en haut (%.2f à %.2f mm) : loin du plateau la "
                 "fréquence change moins d'un pas à l'autre que le bruit (%.1f Hz). Le "
