@@ -174,3 +174,67 @@ def test_without_on_temp_kalicos_check_is_kept(tmp_path):
     assert "check_event" not in vars(hs)
     with pytest.raises(CmdError):
         mod.cmd_SET_INDX_HEATSINK_SPEED(FakeGcmd(printer, {"ON_TEMP": 45}))
+
+
+class FakeBoard:
+    def __init__(self):
+        self.temperature = 45.0
+
+    def get_status(self, eventtime):
+        return {"temperature": self.temperature}
+
+
+def _setup_board(tmp_path, values):
+    printer, hs, mod = _setup(tmp_path, values)
+    board = FakeBoard()
+    printer.objects["temperature_sensor indx_board"] = board
+    printer.gcode.respond_raw = lambda msg: printer.gcode.responses.append(msg)
+    printer.handlers["klippy:connect"]()
+    return printer, hs, mod, board
+
+
+def test_board_guard_lifts_the_cap(tmp_path):
+    printer, hs, mod, board = _setup_board(tmp_path, {"speed": 0.5})
+    hs.check(True)
+    assert hs.fan.calls[-1] == ("set_speed", 0.5)
+    board.temperature = 72.0
+    mod._board_check(0.0)
+    assert hs.fan.calls[-1] == ("set_speed", 1.0)
+    assert "carte de la tête à 72" in printer.gcode.responses[-1]
+    # Kalico turning it off while the board is hot: stays at full speed
+    hs.check(False)
+    assert hs.fan.calls[-1] == ("set_speed", 1.0)
+    board.temperature = 66.0            # inside the 5 C band: still boosted
+    mod._board_check(2.0)
+    assert "boosted" in mod.get_status(0) and mod.get_status(0)["boosted"]
+    board.temperature = 64.0
+    mod._board_check(4.0)
+    assert hs.fan.calls[-1] == ("set_speed", 0.0)   # Kalico had it off
+    assert not mod.get_status(0)["boosted"]
+
+
+def test_board_guard_back_to_the_cap_when_on(tmp_path):
+    printer, hs, mod, board = _setup_board(tmp_path, {"speed": 0.6})
+    hs.check(True)
+    board.temperature = 80.0
+    mod._board_check(0.0)
+    board.temperature = 50.0
+    mod._board_check(2.0)
+    assert hs.fan.calls[-1] == ("set_speed", 0.6)   # wrapped: 1.0 capped again
+
+
+def test_board_guard_idle_head_in_hot_enclosure(tmp_path):
+    printer, hs, mod, board = _setup_board(tmp_path, {"speed": 0.5})
+    assert not hs.is_active
+    board.temperature = 75.0
+    mod._board_check(0.0)
+    assert hs.fan.calls[-1] == ("set_speed", 1.0)
+    mod.cmd_SET_INDX_HEATSINK_SPEED(FakeGcmd(printer, {}))
+    assert "PLEIN RÉGIME" in printer.gcode.responses[-1] and "carte à 75" in printer.gcode.responses[-1]
+
+
+def test_board_guard_off(tmp_path):
+    printer, hs, mod, board = _setup_board(tmp_path, {"speed": 0.5, "board_temp": 0})
+    board.temperature = 90.0
+    mod._board_check(0.0)
+    assert not hs.fan.calls

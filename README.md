@@ -63,6 +63,7 @@
    - [Changer le seuil de température](#changer-le-seuil-de-température)
    - [Ce qui ne change pas](#ce-qui-ne-change-pas)
    - [Précautions](#précautions)
+   - [Protection de la carte de la tête](#protection-de-la-carte-de-la-tête)
 10. [Vérifier le scanner (indx_eddy_check)](#vérifier-le-scanner-indx_eddy_check)
     - [Quand s'en servir](#quand-sen-servir)
     - [Lancer la vérification](#lancer-la-vérification)
@@ -873,6 +874,24 @@ les mêmes règles et ce seuil.
   erreur qui le dit, soit le plafond ne s'applique plus. Dans les deux cas,
   retire l'include.
 
+### Protection de la carte de la tête
+
+Ce ventilateur refroidit aussi la carte de la Smart Head. Kalico arrête
+l'imprimante quand elle dépasse 100 °C :
+
+```
+MCU 'indxmcu' shutdown: ADC out of range
+Sensor 'temperature_sensor indx_board' temperature 100.009 not in range -273.150:100.000
+```
+
+Un ventilateur plafonné, dans une enceinte chaude (ABS, plateau à 110 °C),
+peut y mener. Le greffon surveille donc la carte : à `board_temp` (70 °C par
+défaut), il lève le plafond et met le ventilateur à 100 %, même quand Kalico
+l'a arrêté (tête au repos dans une enceinte chaude), jusqu'à ce que la carte
+redescende 5 °C plus bas. La console le dit, et `SET_INDX_HEATSINK_SPEED`
+sans paramètre donne la température de la carte. `board_temp: 0` coupe la
+protection.
+
 ---
 
 ## Vérifier le scanner (indx_eddy_check)
@@ -1035,6 +1054,7 @@ défaut.
 | `speed` | 1.0 | vitesse maximale du ventilateur de l'outil (0,4 à 1,0) |
 | `min_speed` | 0.4 | plancher de `speed` et de `SPEED=` (0,2 à 1,0) |
 | `on_temp` | – (Kalico : 40) | seuil de démarrage, de 25 à 60 °C |
+| `board_temp` | 70 | température de la carte de la tête où le ventilateur passe à 100 % malgré le plafond (40 à 95 °C, 0 : jamais) |
 
 ### Ordre de priorité
 
