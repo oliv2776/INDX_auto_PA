@@ -38,6 +38,7 @@ from . import analysis as an
 from . import flow as fl
 from . import profiles as pf
 from . import report as rp
+from . import retract as rt
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
 _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<time>
@@ -142,7 +143,13 @@ class IndxAutoPA:
                                     desc=self.cmd_INDX_AUTO_PA_PROFILE_help)
         self.gcode.register_command("INDX_AUTO_PA_USE", self.cmd_INDX_AUTO_PA_USE,
                                     desc=self.cmd_INDX_AUTO_PA_USE_help)
+        self.gcode.register_command("INDX_FLOW_TEMPS", self.cmd_INDX_FLOW_TEMPS,
+                                    desc=self.cmd_INDX_FLOW_TEMPS_help)
+        self.gcode.register_command("INDX_RETRACT_TEST", self.cmd_INDX_RETRACT_TEST,
+                                    desc=self.cmd_INDX_RETRACT_TEST_help)
         self._last_flow = {}
+        self._last_temps = {}
+        self._last_retract = {}
 
     # -- load cell -----------------------------------------------------------
     def _handle_ready(self):
@@ -744,6 +751,8 @@ class IndxAutoPA:
             "activity": self._activity_status(eventtime),
             "last": self._last,
             "last_flow": self._last_flow,
+            "last_temps": self._last_temps,
+            "last_retract": self._last_retract,
             "defaults": self._defaults(),
             "profiles": self.profiles.status(),
             "loaded": self._loaded(),
@@ -1045,6 +1054,7 @@ class IndxAutoPA:
         except Exception:
             logging.exception("indx_auto_pa: failed to save the flow results")
         self._report_flow(gcmd, res, meta, rid)
+        return res, meta, rid
 
     def _report_flow(self, gcmd, res, meta, rid):
         lines = ["INDX_MAX_FLOW %s%s, %.0f C%s" % (
@@ -1128,6 +1138,283 @@ class IndxAutoPA:
         self._prune()
         return rid
 
+
+    # -- INDX_FLOW_TEMPS -----------------------------------------------------
+    cmd_INDX_FLOW_TEMPS_help = (
+        "Mesure le débit max à plusieurs températures et propose la plus basse qui "
+        "donne le débit voulu. TEMPS=240,245,250 FILAMENT= TARGET=<mm³/s> APPLY=0|1 "
+        "PA=0|1, plus les paramètres d'INDX_MAX_FLOW (MIN= MAX= STEP= ...)")
+
+    def cmd_INDX_FLOW_TEMPS(self, gcmd):
+        self._preflight(gcmd, "INDX_FLOW_TEMPS")
+        fil = self._resolve_filament(gcmd, "INDX_FLOW_TEMPS")
+        raw = gcmd.get("TEMPS", "").strip()
+        if raw:
+            try:
+                temps = sorted({float(x) for x in raw.replace(";", ",").split(",") if x.strip()})
+            except ValueError:
+                raise gcmd.error("INDX_FLOW_TEMPS : TEMPS=240,245,250 (des nombres séparés "
+                                 "par des virgules)")
+        else:
+            base = fil["temp"]
+            if not base:
+                raise gcmd.error("INDX_FLOW_TEMPS : donne TEMPS=240,245,250 (ou TEMP= pour "
+                                 "tester de TEMP-10 à TEMP+10)")
+            temps = [base + d for d in (-10.0, -5.0, 0.0, 5.0, 10.0)]
+        if len(temps) < 2 or len(temps) > 8:
+            raise gcmd.error("INDX_FLOW_TEMPS : de 2 à 8 températures")
+        if temps[0] < 150.0 or temps[-1] > 350.0:
+            raise gcmd.error("INDX_FLOW_TEMPS : températures entre 150 et 350 °C")
+        target = gcmd.get_float("TARGET", None, above=0.0)
+        apply_ = bool(gcmd.get_int("APPLY", 1, minval=0, maxval=1))
+        run_pa = bool(gcmd.get_int("PA", 0, minval=0, maxval=1))
+        save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
+        gcmd.respond_info(
+            "INDX_FLOW_TEMPS : débit max à %s °C, %d mesures d'environ 1 min (plus la "
+            "chauffe), autant de fois le filament d'INDX_MAX_FLOW."
+            % (", ".join("%.0f" % t for t in temps), len(temps)))
+        over = {"SAVE_PROFILE": 0}
+        if fil["filament"]:
+            over["FILAMENT"] = fil["filament"]
+        if fil["profile"]:
+            over["PROFILE"] = fil["profile"]
+        rows = []
+        for temp in temps:
+            over["TEMP"] = temp
+            row = {"temp": temp}
+            try:
+                res, meta, rid = self.cmd_INDX_MAX_FLOW(_Params(gcmd, over))
+                row.update({"max_flow": res.recommended_max_flow, "limit": res.limit_flow,
+                            "source": res.limit_source, "above_range": bool(res.above_range),
+                            "result": rid, "notes": list(res.notes)})
+            except Exception as e:
+                try:
+                    expected = isinstance(e, gcmd.error)
+                except TypeError:
+                    expected = False
+                if not expected:
+                    logging.exception("indx_auto_pa: INDX_FLOW_TEMPS at %s C", temp)
+                row["error"] = str(e)
+                gcmd.respond_info("INDX_FLOW_TEMPS : %.0f °C non mesuré (%s)" % (temp, e))
+            rows.append(row)
+        chosen, why = choose_temp(rows, target)
+        lines = ["INDX_FLOW_TEMPS %s : débit max par température" % (fil["filament"] or "")]
+        for r in rows:
+            if r.get("error"):
+                lines.append("  %3.0f °C : non mesuré" % r["temp"])
+                continue
+            lines.append("  %3.0f °C : %s%s" % (
+                r["temp"], ("> %.1f" if r["above_range"] else "%.1f") % r["max_flow"]
+                + " mm³/s conseillés" if r.get("max_flow") is not None else "-",
+                " (limite %.1f, %s)" % (r["limit"], r["source"]) if r.get("limit") else ""))
+        if chosen is None:
+            lines.append("  => aucune température mesurée")
+        else:
+            lines.append("  => %.0f °C : %s" % (chosen["temp"], why))
+            lines.append("  Ce choix ne regarde que la fusion : à vérifier sur une pièce (tenue "
+                         "entre couches, surplombs, brillance). Le K se mesure à la température "
+                         "retenue.")
+        name = fil["profile"]
+        if save_profile and name and chosen is not None:
+            try:
+                self.profiles.record_temps(name, rows, chosen["temp"], target=target,
+                                           material=fil["material"], apply=apply_)
+                if apply_ and chosen.get("max_flow") is not None and not chosen["above_range"]:
+                    self.profiles.record_flow(name, chosen["max_flow"], temp=chosen["temp"],
+                                              material=fil["material"], nozzle=fil["nozzle"],
+                                              limit=chosen.get("limit"), result=chosen.get("result"))
+                lines.append("  Profil %s : %s" % (
+                    name, ("température %.0f °C et débit max enregistrés" % chosen["temp"])
+                    if apply_ else "mesures enregistrées, température inchangée (APPLY=0)"))
+            except (ValueError, OSError) as e:
+                lines.append("  Profil %s non enregistré : %s" % (name, e))
+        gcmd.respond_info("\n".join(lines))
+        self._last_temps = {"filament": fil["filament"], "rows": rows, "target": target,
+                            "chosen": chosen["temp"] if chosen else None,
+                            "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if run_pa and chosen is not None:
+            self.gcode.run_script_from_command(
+                "INDX_AUTO_PA%s TEMP=%.0f" % (
+                    (" FILAMENT=%s" % fil["filament"]) if fil["filament"] else "", chosen["temp"]))
+
+    # -- INDX_RETRACT_TEST ---------------------------------------------------
+    cmd_INDX_RETRACT_TEST_help = (
+        "Mesure avec la cellule de charge la rétraction qui fait tomber la pression "
+        "dans la buse. TEMP= FILAMENT= FLOW=<mm³/s> LENGTHS=0,0.2,0.4,... SPEED=<mm/s> "
+        "HOLD=<s> THRESHOLD=<%>")
+
+    def cmd_INDX_RETRACT_TEST(self, gcmd):
+        import numpy as np
+
+        lc = self._get_load_cell(gcmd)
+        sensor_delay = self._sensor_delay()
+        toolhead = self.printer.lookup_object("toolhead")
+        active = self._preflight(gcmd, "INDX_RETRACT_TEST")
+        fil = self._resolve_filament(gcmd, "INDX_RETRACT_TEST")
+        flow = gcmd.get_float("FLOW", 10.0, above=0.5, maxval=40.0)
+        raw = gcmd.get("LENGTHS", "0,0.2,0.4,0.6,0.8,1.0,1.2,1.6,2.0")
+        try:
+            lengths = sorted({round(float(x), 3) for x in raw.replace(";", ",").split(",")
+                              if x.strip()})
+        except ValueError:
+            raise gcmd.error("INDX_RETRACT_TEST : LENGTHS=0,0.2,0.4 (des mm séparés par des "
+                             "virgules)")
+        if len(lengths) < 3 or lengths[0] < 0.0 or lengths[-1] > 8.0:
+            raise gcmd.error("INDX_RETRACT_TEST : au moins 3 longueurs, de 0 à 8 mm")
+        speed = gcmd.get_float("SPEED", 35.0, minval=5.0, maxval=120.0)
+        hold = gcmd.get_float("HOLD", 1.0, minval=0.5, maxval=5.0)
+        ext = gcmd.get_float("EXTRUDE", 2.5, minval=1.5, maxval=10.0)
+        threshold = gcmd.get_float("THRESHOLD", 5.0, minval=1.0, maxval=50.0)
+        save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
+        extruder = toolhead.get_extruder()
+        area = getattr(extruder, "filament_area", math.pi * 0.875 ** 2)
+        feed = flow / area
+        warmup = 3.0
+        total_mm = feed * (warmup + ext * len(lengths))
+        if total_mm > self.maxfilament:
+            raise gcmd.error("INDX_RETRACT_TEST : %.0f mm de filament (> maxfilament)" % total_mm)
+        duration = 1.5 + warmup + len(lengths) * (ext + hold + 2 * lengths[-1] / speed)
+        temp, _amin, _amax = self._prepare(gcmd, fil["temp"], "INDX_RETRACT_TEST")
+        gcmd.respond_info(
+            "INDX_RETRACT_TEST : %d longueurs de %.2f à %.2f mm à %.0f mm/s, extrusion à "
+            "%.1f mm³/s, environ %.0f s et %.0f mm de filament." % (
+                len(lengths), lengths[0], lengths[-1], speed, flow, duration, total_mm))
+        fan_speed = None
+        if self.printer.lookup_object("fan", None) is not None:
+            fan_speed = float(self._status("fan").get("speed", 0.0))
+            self.gcode.run_script_from_command("M106 S0")
+        max_chunk = max(1.0, 0.95 * getattr(extruder, "max_e_dist", 50.0))
+
+        def _extrude(dur):
+            mm = feed * dur
+            parts = max(1, int(math.ceil(mm / max_chunk)))
+            for _ in range(parts):
+                self.gcode.run_script_from_command("G1 E%.5f F%.3f" % (mm / parts, feed * 60.0))
+
+        cycles = []
+        self._set_busy("retract", duration)
+        collector = lc.get_collector()
+        samples, errs = [], 0
+        try:
+            self.gcode.run_script_from_command("M83")
+            toolhead.wait_moves()
+            t0 = toolhead.get_last_move_time()
+            collector.start_collecting(min_time=t0)
+            # no-flow tare: the hot nozzle at rest, before any push
+            toolhead.dwell(1.5)
+            tare_end = toolhead.get_last_move_time()
+            _extrude(warmup)
+            for length in lengths:
+                c = rt.RetractCycle(length=length)
+                toolhead.register_lookahead_callback(
+                    lambda pt, c=c: setattr(c, "ext_start", pt - t0))
+                _extrude(ext)
+                toolhead.register_lookahead_callback(
+                    lambda pt, c=c: setattr(c, "ret_start", pt - t0))
+                if length > 0:
+                    self.gcode.run_script_from_command("G1 E-%.4f F%.1f" % (length, speed * 60.0))
+                toolhead.register_lookahead_callback(
+                    lambda pt, c=c: setattr(c, "hold_start", pt - t0))
+                toolhead.dwell(hold)
+                toolhead.register_lookahead_callback(
+                    lambda pt, c=c: setattr(c, "deret_start", pt - t0))
+                if length > 0:
+                    self.gcode.run_script_from_command("G1 E%.4f F%.1f" % (length, speed * 60.0))
+                cycles.append(c)
+            t_end = toolhead.get_last_move_time()
+            samples, errs = collector.collect_until(t_end)
+        finally:
+            try:
+                if collector.is_started:
+                    collector.stop_collecting()
+            except Exception:
+                logging.exception("indx_auto_pa: collector release failed")
+            try:
+                if fan_speed is not None:
+                    self.gcode.run_script_from_command("M106 S%.0f" % (fan_speed * 255.0))
+            except Exception:
+                logging.exception("indx_auto_pa: failed to restore the fan")
+            self._activity = {"state": "idle"}
+        t_rel, force = self._samples_to_arrays(samples, t0)
+        if len(t_rel) < 100:
+            raise gcmd.error("INDX_RETRACT_TEST : presque aucun échantillon de la cellule de "
+                             "charge (%d, erreurs=%s)" % (len(t_rel), errs))
+        try:
+            res = rt.analyse_retract(t_rel, force, (tare_end - t0 - 1.2, tare_end - t0 - 0.2),
+                                     cycles, hold, threshold_pct=threshold,
+                                     sensor_delay=sensor_delay)
+        except ValueError as e:
+            raise gcmd.error("INDX_RETRACT_TEST : %s" % e)
+        meta = {
+            "kind": "retract", "filament": fil["filament"], "temp": temp, "tool": active,
+            "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
+            "flow": flow, "speed": speed, "hold": hold, "extrude": ext, "threshold": threshold,
+            "sensor_delay": sensor_delay, "filament_mm": total_mm, "errors": str(errs),
+            "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        rid = None
+        try:
+            rid = self._save_retract(res, meta, t_rel, force)
+        except Exception:
+            logging.exception("indx_auto_pa: failed to save the retraction results")
+        lines = ["INDX_RETRACT_TEST %s, %.0f °C, %.1f mm³/s, rétraction à %.0f mm/s" % (
+            fil["filament"] or "(filament sans nom)", temp, flow, speed)]
+        lines.append("  rétraction   pression restante (juste après / fin de pause)   reprise")
+        for c in res.cycles:
+            lines.append("  %6.2f mm   %5s %% / %5s %%%s" % (
+                c.length, _pct(c.residual_pct), _pct(c.residual_late_pct),
+                ("   %4.0f ms" % c.rise_ms) if c.rise_ms is not None else ""))
+        if res.recommended is not None:
+            lines.append("  => rétraction conseillée : %.2f mm (pression sous %.0f %% de celle "
+                         "d'extrusion)" % (res.recommended, threshold))
+            lines.append("  Mesurée dans l'air : un bon point de départ, à vérifier avec le "
+                         "test de rétraction d'Orca (fils entre les tours).")
+        for n in res.notes:
+            lines.append("  note : %s" % n)
+        name = fil["profile"]
+        if save_profile and name and res.recommended is not None:
+            try:
+                self.profiles.record_retract(name, res.recommended, speed=speed, temp=temp,
+                                             material=fil["material"], nozzle=fil["nozzle"],
+                                             result=rid)
+                lines.append("  Profil %s : rétraction %.2f mm enregistrée" % (name, res.recommended))
+            except (ValueError, OSError) as e:
+                lines.append("  Profil %s non enregistré : %s" % (name, e))
+        if rid:
+            lines.append("  Détail : %s/%s.csv" % (os.path.basename(self.results_dir.rstrip("/")), rid))
+        gcmd.respond_info("\n".join(lines))
+        self._last_retract = {"id": rid, "recommended": res.recommended,
+                              "above_range": res.above_range, "filament": fil["filament"],
+                              "temp": temp, "created": meta["created"]}
+        return res, meta, rid
+
+    def _save_retract(self, res, meta, t_rel, force):
+        import numpy as np
+
+        os.makedirs(self.results_dir, exist_ok=True)
+        rid = "retract_%s_%dC_%s" % (_slug(meta["filament"]), round(meta["temp"] or 0),
+                                     time.strftime("%Y%m%d-%H%M%S"))
+        base = os.path.join(self.results_dir, rid)
+        summary = dict(meta)
+        summary.update({
+            "id": rid, "recommended": res.recommended, "above_range": res.above_range,
+            "tare": res.tare, "sign": res.sign, "noise": res.noise, "notes": res.notes,
+            "cycles": [dict(vars(c)) for c in res.cycles]})
+        _atomic_write(base + ".json", json.dumps(_nonan(summary), indent=1,
+                                                 default=_json_default, ensure_ascii=False))
+        rows = ["length_mm;steady_g;residual_g;residual_pct;residual_late_pct;restart_ms"]
+        for c in res.cycles:
+            rows.append(";".join(_fmt(v) for v in (c.length, c.steady, c.residual,
+                                                     c.residual_pct, c.residual_late_pct,
+                                                     c.rise_ms)))
+        _atomic_write(base + ".csv", "\n".join(rows) + "\n")
+        tmp = base + ".tmp.npz"
+        np.savez_compressed(tmp, t=np.asarray(t_rel, dtype=np.float32),
+                            force=np.asarray(force, dtype=np.float32))
+        os.replace(tmp, base + ".npz")
+        self._prune()
+        return rid
+
     # -- filament profiles ---------------------------------------------------
     cmd_INDX_AUTO_PA_PROFILE_help = (
         "Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
@@ -1206,6 +1493,12 @@ class IndxAutoPA:
         fl_ = p.get("flow") or {}
         if fl_.get("max_flow") is not None:
             parts.append("débit max %.1f mm³/s" % fl_["max_flow"])
+        rr = p.get("retract") or {}
+        if rr.get("length") is not None:
+            parts.append("rétraction %.2f mm" % rr["length"])
+        tt = p.get("temps") or {}
+        if tt.get("chosen") is not None:
+            parts.append("(température testée : %.0f °C)" % tt["chosen"])
         if p.get("note"):
             parts.append("— %s" % p["note"])
         return " ".join(parts)
@@ -1277,6 +1570,62 @@ class IndxAutoPA:
                     os.remove(os.path.join(self.results_dir, old + ext))
                 except OSError:
                     pass
+
+
+def _pct(v):
+    return "%.0f" % v if v is not None and math.isfinite(v) else "-"
+
+
+def choose_temp(rows, target=None):
+    """The temperature to keep from INDX_FLOW_TEMPS rows: with TARGET, the
+    lowest one that reaches it; else the lowest one within 10 % of the best
+    flow (past it, more heat buys little flow and costs detail and ooze)."""
+    ok = [r for r in rows if not r.get("error") and r.get("max_flow") is not None]
+    if not ok:
+        return None, ""
+    if target:
+        reach = [r for r in ok if r["above_range"] or r["max_flow"] >= target]
+        if reach:
+            r = min(reach, key=lambda r: r["temp"])
+            return r, "la plus basse qui donne %.1f mm³/s" % target
+        r = max(ok, key=lambda r: r["max_flow"])
+        return r, ("aucune n'atteint %.1f mm³/s : la plus haute en débit (%.1f)"
+                   % (target, r["max_flow"]))
+    best = max(r["max_flow"] for r in ok)
+    near = [r for r in ok if r["max_flow"] >= 0.9 * best]
+    r = min(near, key=lambda r: r["temp"])
+    return r, ("la plus basse à moins de 10 %% du meilleur débit (%.1f mm³/s)" % best)
+
+
+class _Params:
+    """A gcode command with some parameters replaced (INDX_FLOW_TEMPS runs
+    INDX_MAX_FLOW once per temperature with its own TEMP=)."""
+
+    def __init__(self, gcmd, over):
+        self._g = gcmd
+        self._o = {k.upper(): v for k, v in over.items()}
+        self.error = gcmd.error
+
+    def get(self, name, *args, **kw):
+        if name in self._o:
+            return str(self._o[name])
+        return self._g.get(name, *args, **kw)
+
+    def get_float(self, name, *args, **kw):
+        if name in self._o:
+            return float(self._o[name])
+        return self._g.get_float(name, *args, **kw)
+
+    def get_int(self, name, *args, **kw):
+        if name in self._o:
+            return int(self._o[name])
+        return self._g.get_int(name, *args, **kw)
+
+    def respond_info(self, *args, **kw):
+        return self._g.respond_info(*args, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self._g, name)
 
 
 def _fmt(v):

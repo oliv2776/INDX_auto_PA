@@ -349,7 +349,11 @@
         }).catch(function () { return null; });
       }));
     }).then(function (list) {
-      results = (list || []).filter(Boolean).sort(function (a, b) {
+      // the Results tab shows the PA and max flow measurements; retraction
+      // results go to the profiles and the Calibrations tab
+      results = (list || []).filter(function (r) {
+        return r && (!r.kind || r.kind === 'pressure_advance' || r.kind === 'max_flow');
+      }).sort(function (a, b) {
         return String(b.created || '').localeCompare(String(a.created || ''));
       });
       if (selected && !results.some(function (r) { return r.id === selected; })) selected = null;
@@ -813,7 +817,7 @@
       box.appendChild(h('div', { 'class': 'empty', text: "Aucun profil pour l'instant. Chaque mesure en crée ou en met un à jour, au nom du filament." }));
       return;
     }
-    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
+    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Rétraction', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
     names.forEach(function (n) {
       var p = profiles()[n];
       var pa = p.pa || {}, fl = p.flow || {};
@@ -826,6 +830,11 @@
         ? h('td', { title: (fl.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (fl.temp ? ' à ' + Math.round(fl.temp) + ' °C' : '') },
             [h('b', { text: num(fl.max_flow, 1) }), h('span', { 'class': 'muted', text: ' mm³/s ' + dateShort(fl.date) })])
         : h('td', { text: '–' });
+      var rr = p.retract || {}, tt = p.temps || {};
+      var rCell = rr.length != null
+        ? h('td', { title: 'mesurée' + (rr.temp ? ' à ' + Math.round(rr.temp) + ' °C' : '') + (rr.speed ? ', ' + Math.round(rr.speed) + ' mm/s' : '') },
+            [h('b', { text: num(rr.length, 2) }), h('span', { 'class': 'muted', text: ' mm ' + dateShort(rr.date) })])
+        : h('td', { text: '–' });
       var useBtn = h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'Appliquer K',
         onclick: function () { useProfile(n); } });
       if (pa.k == null) useBtn.disabled = true;
@@ -833,8 +842,9 @@
         h('td', {}, [h('b', { text: n }), p.material && p.material !== n ? h('span', { 'class': 'muted', text: ' ' + p.material }) : null,
           isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: 'chargé' }) : null]),
         h('td', { text: p.nozzle ? String(p.nozzle) : '–' }),
-        p.temp ? h('td', { text: Math.round(p.temp) + ' °C' }) : h('td', { 'class': 'muted', text: '–' }),
-        kCell, fCell,
+        p.temp ? h('td', { text: Math.round(p.temp) + ' °C', title: tt.chosen ? 'testée de ' + tt.rows.map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C le ' + dateShort(tt.date) : '' })
+          : h('td', { 'class': 'muted', text: '–' }),
+        kCell, fCell, rCell,
         h('td', { 'class': 'muted', text: p.note || '' }),
         h('td', {}, [h('div', { 'class': 'actions', style: 'justify-content:flex-end' }, [
           useBtn,
@@ -1083,10 +1093,13 @@
       var isLoaded = n === ld.material;
       var miss = isLoaded ? 'todo' : 'none';
       var k = p.pa && p.pa.k != null, f = p.flow && p.flow.max_flow != null;
+      var rl = p.retract && p.retract.length != null, tc = p.temps && p.temps.chosen != null;
       frows.push({ label: n + (isLoaded ? ' (chargé)' : ''), filament: n,
         parts: [
           { what: 'K', state: k ? 'ok' : miss, text: k ? num(p.pa.k, 4) + (p.pa.date ? ' · ' + dateShort(p.pa.date) : '') : 'pas mesuré', kind: 'pa' },
-          { what: 'Débit max', state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : 'pas mesuré', kind: 'flow' }
+          { what: 'Débit max', state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : 'pas mesuré', kind: 'flow' },
+          { what: 'Rétraction', state: rl ? 'ok' : miss, text: rl ? num(p.retract.length, 2) + ' mm' : 'pas mesurée', kind: 'retract' },
+          { what: 'Température', state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + ' °C retenus' : 'pas testée', kind: 'temps' }
         ] });
     });
     if (frows.length) groups.push({ title: 'Filaments (Auto PA)', rows: frows, filaments: true });
@@ -1165,13 +1178,28 @@
       g.rows.forEach(function (r) {
         if (r.parts) {
           box.appendChild(h('div', { 'class': 'cal-row' }, [
-            h('span', { 'class': 'state ' + (r.parts.every(function (x) { return x.state === 'ok'; }) ? 'ok' : r.parts.some(function (x) { return x.state === 'todo'; }) ? 'todo' : r.parts.some(function (x) { return x.state === 'ok'; }) ? 'info' : 'none'),
-              text: r.parts.every(function (x) { return x.state === 'ok'; }) ? 'fait' : r.parts.some(function (x) { return x.state === 'todo'; }) ? 'à faire' : r.parts.some(function (x) { return x.state === 'ok'; }) ? 'en partie' : 'pas mesuré' }),
+            (function () {
+              // an optional part (the temperature test) does not keep a row from done
+              var done = r.parts.every(function (x) { return x.state === 'ok' || x.state === 'opt'; });
+              var todo = r.parts.some(function (x) { return x.state === 'todo'; });
+              var some = r.parts.some(function (x) { return x.state === 'ok'; });
+              return h('span', { 'class': 'state ' + (done ? 'ok' : todo ? 'todo' : some ? 'info' : 'none'),
+                text: done ? 'fait' : todo ? 'à faire' : some ? 'en partie' : 'pas mesuré' });
+            })(),
             h('div', {}, [h('div', { 'class': 'what', text: r.label }),
               h('div', { 'class': 'detail', text: r.parts.map(function (x) { return x.what + ' ' + x.text; }).join(' · ') })]),
             h('div', { 'class': 'actions' }, r.parts.map(function (x) {
-              return h('button', { type: 'button', 'class': 'small', text: (x.state === 'ok' ? 'Remesurer ' : 'Mesurer ') + (x.kind === 'pa' ? 'PA' : 'débit'),
-                onclick: function () { measureWith(x.kind, r.filament); } });
+              var what = { pa: 'PA', flow: 'débit', retract: 'rétraction', temps: 'températures' }[x.kind];
+              return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1',
+                text: (x.state === 'ok' ? 'Refaire ' : (x.kind === 'temps' ? 'Tester ' : 'Mesurer ')) + what,
+                title: x.kind === 'retract' ? 'INDX_RETRACT_TEST FILAMENT=' + r.filament
+                  : x.kind === 'temps' ? 'INDX_FLOW_TEMPS FILAMENT=' + r.filament : '',
+                onclick: function () {
+                  if (x.kind === 'pa' || x.kind === 'flow') { measureWith(x.kind, r.filament); return; }
+                  runCalibCmd(x.kind === 'retract'
+                    ? { label: 'Mesurer la rétraction de ' + r.filament, cmd: 'INDX_RETRACT_TEST FILAMENT=' + r.filament, run: 'Mesurer' }
+                    : { label: 'Tester les températures de ' + r.filament, cmd: 'INDX_FLOW_TEMPS FILAMENT=' + r.filament, run: 'Tester' });
+                } });
             }))
           ]));
           return;

@@ -135,3 +135,24 @@ def simulate_flow(legs, t_total, area, q_melt=22.0, q_skip=30.0, tau=0.15,
     sigma = np.where(qs > q_skip, noise * 30.0, sigma)
     force = gain * np.interp(ts - delay, tt, p) + base + rng.normal(0.0, 1.0, len(ts)) * sigma
     return ts, force
+
+
+def simulate_retract(legs, t_total, area, tau=0.15, tau_suction=0.8, gain_per_mm=-1600.0,
+                     rate=500.0, noise=6.0, delay=0.003, seed=1, base=1500.0):
+    """Nozzle pressure as compressed filament x (mm): the extruder pushes it
+    in (or pulls it back, retraction), the melt flows out at x / tau, a
+    suction (x < 0) relaxes at x / tau_suction. Force = gain_per_mm * x."""
+    dt = 0.0005
+    tt = np.arange(0.0, t_total + 0.5, dt)
+    v = np.zeros(len(tt))
+    for t0, t1, rate_e in legs:
+        v[(tt >= t0) & (tt < t1)] = rate_e
+    x = np.zeros(len(tt))
+    for i in range(1, len(tt)):
+        xi = x[i - 1]
+        out = xi / tau if xi > 0 else xi / tau_suction
+        x[i] = xi + dt * (v[i - 1] - out)
+    rng = np.random.default_rng(seed)
+    ts = np.arange(0.0, t_total, 1.0 / rate)
+    force = gain_per_mm * np.interp(ts - delay, tt, x) + base + rng.normal(0.0, noise, len(ts))
+    return ts, force

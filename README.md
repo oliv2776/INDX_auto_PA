@@ -36,7 +36,11 @@
    - [Lancer une mesure de débit max](#lancer-une-mesure-de-débit-max)
    - [Paramètres de INDX_MAX_FLOW](#paramètres-de-indx_max_flow)
    - [À savoir sur le débit max](#à-savoir-sur-le-débit-max)
-6. [Profils de filament](#profils-de-filament)
+6. [Température et rétraction](#température-et-rétraction)
+   - [Tester les températures (INDX_FLOW_TEMPS)](#tester-les-températures-indx_flow_temps)
+   - [Mesurer la rétraction (INDX_RETRACT_TEST)](#mesurer-la-rétraction-indx_retract_test)
+   - [Ce que ces deux mesures ne disent pas](#ce-que-ces-deux-mesures-ne-disent-pas)
+7. [Profils de filament](#profils-de-filament)
    - [Ce que l'INDX fournit](#ce-que-lindx-fournit)
    - [Un profil se remplit tout seul](#un-profil-se-remplit-tout-seul)
    - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
@@ -45,18 +49,18 @@
 
 **Partie 4 : Interface**
 
-7. [Interface web](#interface-web)
+8. [Interface web](#interface-web)
    - [Ouvrir l'interface](#ouvrir-linterface)
    - [Onglet Mesurer](#onglet-mesurer)
    - [Onglet Profils](#onglet-profils)
    - [Onglet Résultats](#onglet-résultats)
    - [Onglet Calibrations](#onglet-calibrations)
    - [Comment elle fonctionne](#comment-elle-fonctionne)
-8. [Avec l'INDX Suite](#avec-lindx-suite)
+9. [Avec l'INDX Suite](#avec-lindx-suite)
 
 **Partie 5 : Outils pour la tête INDX**
 
-9. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
+10. [Ventilateur de l'outil (indx_heatsink_speed)](#ventilateur-de-loutil-indx_heatsink_speed)
    - [Ce que fait Kalico](#ce-que-fait-kalico)
    - [Activer le greffon](#activer-le-greffon)
    - [Baisser la vitesse](#baisser-la-vitesse)
@@ -64,7 +68,7 @@
    - [Ce qui ne change pas](#ce-qui-ne-change-pas)
    - [Précautions](#précautions)
    - [Protection de la carte de la tête](#protection-de-la-carte-de-la-tête)
-10. [Vérifier le scanner (indx_eddy_check)](#vérifier-le-scanner-indx_eddy_check)
+11. [Vérifier le scanner (indx_eddy_check)](#vérifier-le-scanner-indx_eddy_check)
     - [Quand s'en servir](#quand-sen-servir)
     - [Lancer la vérification](#lancer-la-vérification)
     - [Lire le résultat](#lire-le-résultat)
@@ -72,14 +76,14 @@
 
 **Partie 6 : Référence**
 
-11. [Référence](#référence)
+12. [Référence](#référence)
    - [Commandes](#commandes)
    - [Section [indx_auto_pa]](#section-indx_auto_pa)
    - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
    - [Ordre de priorité](#ordre-de-priorité)
    - [Moonraker](#moonraker)
    - [État lisible dans les macros](#état-lisible-dans-les-macros)
-12. [Résultats et fichiers](#résultats-et-fichiers)
+13. [Résultats et fichiers](#résultats-et-fichiers)
     - [Où sont les résultats](#où-sont-les-résultats)
     - [Les fichiers d'une mesure](#les-fichiers-dune-mesure)
     - [Lire un résultat de pressure advance](#lire-un-résultat-de-pressure-advance)
@@ -88,20 +92,20 @@
 
 **Partie 7 : Dépannage et développement**
 
-13. [Dépannage](#dépannage)
+14. [Dépannage](#dépannage)
     - [Unknown command](#unknown-command)
     - [L'interface affiche une erreur 404](#linterface-affiche-une-erreur-404)
     - [Klipper ne démarre plus après l'installation](#klipper-ne-démarre-plus-après-linstallation)
     - [La mesure refuse de démarrer](#la-mesure-refuse-de-démarrer)
     - [INDX Heatsink fan block detected](#indx-heatsink-fan-block-detected)
-14. [Limites connues](#limites-connues)
+15. [Limites connues](#limites-connues)
     - [À vérifier lors des premiers essais](#à-vérifier-lors-des-premiers-essais)
-15. [Développement et tests](#développement-et-tests)
+16. [Développement et tests](#développement-et-tests)
     - [Organisation du dépôt](#organisation-du-dépôt)
     - [Lancer les tests](#lancer-les-tests)
     - [Ce que vérifient les tests](#ce-que-vérifient-les-tests)
     - [Essayer l'interface sans imprimante](#essayer-linterface-sans-imprimante)
-16. [Licence et crédits](#licence-et-crédits)
+17. [Licence et crédits](#licence-et-crédits)
 
 ---
 
@@ -513,6 +517,99 @@ Exemples :
   première version à régler sur des données réelles.
 * À refaire pour chaque outil, filament et température : la limite monte
   avec la température.
+
+---
+
+## Température et rétraction
+
+Deux mesures de plus avec la cellule de charge, pour régler ce qu'on règle
+d'habitude avec des pièces de test : la température du filament et la
+longueur de rétraction. Les résultats vont dans le profil du filament, et
+l'onglet Calibrations les montre, avec un bouton pour les lancer.
+
+### Tester les températures (INDX_FLOW_TEMPS)
+
+Plus la buse est chaude, plus le plastique fond vite : le débit max monte,
+mais de moins en moins. Au-delà, la chaleur en plus coûte en détails, en
+surplombs et en suintement. `INDX_FLOW_TEMPS` mesure le débit max à
+plusieurs températures (une mesure `INDX_MAX_FLOW` complète à chacune, de la
+plus froide à la plus chaude) et propose :
+
+* avec `TARGET=` (mm³/s) : la plus basse qui donne ce débit ;
+* sans : la plus basse à moins de 10 % du meilleur débit mesuré.
+
+```
+INDX_FLOW_TEMPS                                   # TEMP-10 à TEMP+10 par 5 °C
+INDX_FLOW_TEMPS FILAMENT=ABS TEMPS=240,245,250,255 TARGET=25
+INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # puis le K à la température retenue
+```
+
+| Paramètre | Par défaut | Rôle |
+|---|---|---|
+| `TEMPS=` | la température du filament −10, −5, 0, +5, +10 °C | de 2 à 8 températures |
+| `TARGET=` | – | débit voulu (mm³/s) |
+| `APPLY=` | 1 | 1 : la température retenue devient celle du profil, avec son débit max ; 0 : seulement noter les mesures |
+| `PA=` | 0 | 1 : mesure ensuite le K à la température retenue (`INDX_AUTO_PA`) |
+| `SAVE_PROFILE=` | 1 | 0 : rien dans le profil |
+
+Les autres paramètres d'`INDX_MAX_FLOW` (`MIN=`, `MAX=`, `STEP=`...) passent
+à chaque mesure. Compte environ une minute par température, plus la chauffe,
+et autant de filament qu'`INDX_MAX_FLOW` à chaque fois. Chaque mesure garde
+son rapport dans l'onglet Résultats.
+
+Le K dépend de la température : après un changement, mesure-le à nouveau
+(`PA=1`, ou le bouton Mesurer PA).
+
+### Mesurer la rétraction (INDX_RETRACT_TEST)
+
+Pendant l'extrusion, la cellule de charge lit la pression dans la buse.
+Quand l'extrudeur s'arrête, cette pression ne tombe que lentement : c'est
+elle qui fait suinter le plastique, puis les fils. Une rétraction tire le
+filament en arrière et la fait chuter d'un coup.
+
+`INDX_RETRACT_TEST` extrude à débit constant, s'arrête en rétractant d'une
+longueur R, attend, remet le filament, et recommence pour chaque R. Pour
+chacune, il compare la pression juste après la rétraction (de 0,05 à
+0,35 s) à celle de l'extrusion. La rétraction conseillée est la plus courte
+qui la fait passer sous le seuil (5 %) et l'y laisse pour les longueurs
+suivantes.
+
+```
+INDX_RETRACT_TEST                                 # le filament chargé, à sa température
+INDX_RETRACT_TEST FILAMENT=ABS SPEED=40 LENGTHS=0,0.2,0.4,0.6,0.8,1
+```
+
+La console donne, pour chaque longueur, la pression qui reste juste après la
+rétraction et à la fin de la pause (en % de celle d'extrusion ; négative :
+la rétraction aspire), et le temps de reprise : combien de millisecondes
+l'extrusion suivante met à retrouver 90 % de sa pression.
+
+| Paramètre | Par défaut | Rôle |
+|---|---|---|
+| `LENGTHS=` | 0, 0,2, 0,4, 0,6, 0,8, 1, 1,2, 1,6, 2 | longueurs testées (mm, au moins 3, jusqu'à 8) |
+| `SPEED=` | 35 | vitesse de rétraction (mm/s) |
+| `FLOW=` | 10 | débit de l'extrusion avant chaque rétraction (mm³/s) |
+| `HOLD=` | 1 | pause après la rétraction (s) |
+| `EXTRUDE=` | 2,5 | extrusion avant chaque rétraction (s) |
+| `THRESHOLD=` | 5 | seuil de pression restante (% de celle d'extrusion) |
+| `SAVE_PROFILE=` | 1 | 0 : rien dans le profil |
+
+Le test dure environ 40 s et utilise une dizaine de centimètres de filament.
+Le détail est dans `indx_auto_pa/retract_<filament>_<temp>C_<date>.csv`.
+
+### Ce que ces deux mesures ne disent pas
+
+* La température est choisie sur la fusion seulement. La tenue entre
+  couches, l'état des surplombs, la brillance se jugent sur une pièce.
+* La rétraction est mesurée dans l'air, buse immobile. En impression, les
+  déplacements, le Z hop et l'essuyage changent la donne : c'est un point de
+  départ, à confirmer avec le test de rétraction d'Orca (fils entre les
+  tours). Une rétraction plus longue que nécessaire ne fait qu'aspirer et
+  ralentir les reprises.
+* Aucune des deux ne règle le débit (flow ratio) : c'est la quantité de
+  plastique par millimètre de trait, qui dépend du diamètre réel du filament
+  et de l'extrudeur. Le capteur de force ne le voit pas : test de débit
+  d'Orca.
 
 ---
 
@@ -994,6 +1091,8 @@ SAVE_CONFIG
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils)) |
+| `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
+| `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
 
@@ -1325,6 +1424,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
 | `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
+| `test_retract_temps.py` | rétraction sur une buse simulée (pression, aspiration), choix de la température, une mesure de débit par température |
 | `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, saut passager, signal faible loin du plateau, bruit, données manquantes ; `SAVE=1` : pas relus, table au format de Kalico |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |

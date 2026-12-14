@@ -171,6 +171,16 @@ def test_calibrations_tab(server, browser):
     rows = pg.locator(".cal-row", has_text="(chargé)")
     assert "ABS (chargé)" in rows.first.inner_text()
     assert "à faire" in pg.inner_text("#cal-count") or "à faire" in pg.inner_text("#cal-summary")
+    # retraction and temperature tests: commands behind a confirmation
+    first = rows.first
+    assert "Rétraction pas mesurée" in first.inner_text()
+    assert first.locator("button", has_text="rétraction").get_attribute("title") == \
+        "INDX_RETRACT_TEST FILAMENT=ABS"
+    assert first.locator("button", has_text="températures").get_attribute("title") == \
+        "INDX_FLOW_TEMPS FILAMENT=ABS"
+    first.locator("button", has_text="rétraction").click()
+    assert "INDX_RETRACT_TEST FILAMENT=ABS" in pg.inner_text("#dlg")
+    pg.click("#dlg button[value=cancel]")
     # a missing filament measurement opens the measure form with that filament
     rows.first.locator("button", has_text="débit").click()
     assert pg.input_value("#form-flow input[name=FILAMENT]") == "ABS"
@@ -180,6 +190,15 @@ def test_calibrations_tab(server, browser):
     twist.locator("button").click()
     assert "INDX_CAL_SCANNER_TWIST CONFIRM=1" in pg.inner_text("#dlg")
     pg.click("#dlg button[value=cancel]")
+    assert not errors, errors
+
+
+def test_profiles_table_shows_retraction(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#prof-list table")
+    assert "Rétraction" in pg.inner_text("#prof-list tr")
     assert not errors, errors
 
 

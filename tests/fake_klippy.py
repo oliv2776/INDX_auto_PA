@@ -8,7 +8,7 @@ import math
 import re
 import time
 
-from sim import simulate_flow, simulate_timeline
+from sim import simulate_flow, simulate_retract, simulate_timeline
 
 
 class CmdError(Exception):
@@ -125,12 +125,13 @@ class FakeToolhead:
         d_xy = math.hypot(new[0] - self.pos[0], new[1] - self.pos[1])
         d = d_xy if d_xy > 0 else abs(new[2] - self.pos[2])
         if e and d_xy <= 0:
-            if e > self.extruder.max_e_dist:
+            if abs(e) > self.extruder.max_e_dist:
                 raise CmdError("Extrude only move too long")
             if not self.extruder.get_status(0)["can_extrude"]:
                 raise CmdError("Extrude below minimum temp")
-            dur = e / (f / 60.0)
-            self.legs.append((self.print_time, self.print_time + dur, f / 60.0))
+            dur = abs(e) / (f / 60.0)
+            self.legs.append((self.print_time, self.print_time + dur,
+                              math.copysign(f / 60.0, e)))
             self.e_only = True
             self.print_time += dur
             self.moving_until = self.print_time
@@ -175,7 +176,9 @@ class FakeCollector:
     def collect_until(self, t_end):
         th = self.lc.th
         kw = dict(self.lc.sim_kw)
-        if kw.pop("flow", False):
+        if kw.pop("retract", False):
+            ts, force = simulate_retract(th.legs, t_end + 0.2, th.extruder.filament_area, **kw)
+        elif kw.pop("flow", False):
             ts, force = simulate_flow(th.legs, t_end + 0.2, th.extruder.filament_area, **kw)
         else:
             ts, force = simulate_timeline(th.legs, th.pa_changes, t_end + 0.2, **kw)

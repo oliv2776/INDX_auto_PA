@@ -125,6 +125,31 @@ class ProfileStore:
         self.save()
         return p
 
+    def record_retract(self, name, length, speed=None, temp=None, material=None,
+                       nozzle=None, result=None, source="mesure"):
+        p = self._entry(name, material)
+        p["retract"] = {"length": round(float(length), 3), "speed": speed, "temp": temp,
+                        "result": result, "source": source, "date": _now()}
+        if nozzle:
+            p["nozzle"] = nozzle
+        p["updated"] = _now()
+        self.save()
+        return p
+
+    def record_temps(self, name, rows, chosen, target=None, material=None, apply=True):
+        """INDX_FLOW_TEMPS: the max flow at each temperature tested; with apply,
+        the chosen one becomes the profile's temperature."""
+        p = self._entry(name, material)
+        p["temps"] = {"rows": [{k: r.get(k) for k in ("temp", "max_flow", "limit", "source",
+                                                       "above_range", "result", "error")}
+                               for r in rows],
+                      "chosen": chosen, "target": target, "date": _now()}
+        if apply and chosen:
+            p["temp"] = chosen
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def edit(self, name, material=None, temp=None, nozzle=None, note=None,
              k=None, max_flow=None, clear_pa=False, clear_flow=False):
         p = self._entry(name, material)
