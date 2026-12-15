@@ -23,7 +23,10 @@ import sys
 import threading
 import time
 
-from aiohttp import web, WSMsgType
+try:
+    from aiohttp import web, WSMsgType
+except ImportError:          # tests/demo_server.py serves the same Server without it
+    web = WSMsgType = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -208,6 +211,8 @@ class Server:
             return
         sim = self.sim
         before = len(sim.printer.gcode.responses)
+        if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW", "INDX_FLOW_TEMPS", "INDX_RETRACT_TEST") and not has_numpy():
+            raise ImportError("numpy")
         if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW"):
             # show the page a few seconds of the real states first
             for state, dur in (("homing", 1.0), ("heating", 1.0)):
@@ -292,6 +297,10 @@ class Server:
         except (CmdError, FileNotFoundError, ValueError, KeyError, OSError) as e:
             await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": mid,
                                           "error": {"code": 400, "message": str(e)}}))
+        except ImportError as e:
+            # numpy missing: the simulated measurements cannot run
+            await ws.send_str(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": 400, "message":
+                "%s : sans numpy, les mesures simulées ne marchent pas (le reste de la page, si)" % e}}))
 
     async def ws_handler(self, request):
         ws = web.WebSocketResponse()
@@ -340,6 +349,24 @@ class Server:
         if not p.startswith(os.path.realpath(base)) or not os.path.isfile(p):
             raise web.HTTPNotFound()
         return web.FileResponse(p, headers={"Cache-Control": "no-store"})
+
+
+def seed_from_fixtures(config_dir):
+    """Results and profiles saved from a seed run (tests/fixtures/demo), for
+    a machine without numpy."""
+    src = os.path.join(ROOT, "tests", "fixtures", "demo")
+    dst = os.path.join(config_dir, "indx_auto_pa")
+    os.makedirs(dst, exist_ok=True)
+    for n in os.listdir(src):
+        shutil.copy(os.path.join(src, n), os.path.join(dst, n))
+
+
+def has_numpy():
+    try:
+        import numpy  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 def seed(sim):

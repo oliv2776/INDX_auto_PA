@@ -64,6 +64,11 @@ def test_every_text_of_the_code_has_its_english():
     assert not missing, missing[:10]
 
 
+def test_estimators_list_matches_the_analysis():
+    from indx_auto_pa import analysis
+    assert indx_auto_pa.ESTIMATORS == analysis.ESTIMATORS
+
+
 def test_label_tables_have_their_english():
     from indx_auto_pa import analysis, flow
     cat = _catalogue()

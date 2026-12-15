@@ -1903,7 +1903,7 @@ certains ventilateurs ne démarrent pas.
 | `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` |
 | `scripts/replay.py` | réanalyse d'une capture |
 | `scripts/orca_library.py` | refait `web/orca_library.json` depuis un dépôt OrcaSlicer |
-| `tests/` | simulateurs, faux Klippy et faux Moonraker, tests ; `tests/fixtures/` : un G-code Orca et quelques fiches de l'Open Filament Database |
+| `tests/` | simulateurs, faux Klippy et faux Moonraker (`mock_moonraker.py` avec aiohttp, `demo_server.py` sans rien à installer), tests ; `tests/fixtures/` : deux G-code Orca, quelques fiches de l'Open Filament Database, les mesures d'exemple de la démo (`demo/`) |
 | `install.sh`, `uninstall.sh` | installation |
 
 ### Lancer les tests
@@ -1938,14 +1938,34 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN, parcours guidé (états des étapes, profil créé, étape passée, mesure lancée, reprise après rechargement), test de flow ratio (démarrage collé, impression, choix du bloc) |
 | `test_i18n.py` | chaque texte français du code a sa traduction, avec les mêmes `%s` / `%d` ; `INDX_AUTO_PA_LANGUAGE`, option `language:` et messages en anglais |
 | `test_flowtest.py` | test de flow ratio : règle d'extrusion contre une vraie ligne d'Orca, rendu du démarrage d'Orca (`[var]`, `{var[i]}`, `{if}`), plateau, chaque ligne de chaque bloc à son flow ratio, vitesses sous le débit max, objets avant le démarrage, commande (`PRINT=1`, `PICK=`, démarrage collé, `INFO=1`, erreurs) |
+| `test_demo.py` | `tests/demo_server.py` avec `numpy` et `aiohttp` bloqués : fichiers de la page, exemples, websocket, commandes, envoi de fichier (multipart sans `cgi`), message clair pour une mesure sans `numpy`, pas d'accès hors des dossiers servis |
 | `test_docs.py` | chaque lien des README français et anglais mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante
 
-`tests/mock_moonraker.py` est un faux Moonraker. Il fait tourner le vrai
-module sur le faux Klippy, donc une mesure lancée depuis la page écrit de
-vrais fichiers de résultat. Il fait comme si de l'ABS était chargé dans T0,
-avec les préréglages de l'INDX.
+**Sans rien installer** (Python 3.7 ou plus, rien à télécharger de PyPI,
+donc aussi derrière un pare-feu qui bloque `pip install`) :
+
+```bash
+python3 tests/demo_server.py          # Windows : py tests\demo_server.py
+```
+
+Le navigateur s'ouvre sur `http://localhost:7125/server/indx_auto_pa/web/`
+(Ctrl+C pour arrêter). C'est un faux Moonraker, fait seulement avec la
+bibliothèque standard de Python : il fait tourner le vrai module sur le
+faux Klippy, comme si de l'ABS était chargé dans T0, avec les préréglages de
+l'INDX. L'onglet Résultats part de trois mesures d'exemple. Tout le reste
+marche : profils, parcours guidé, marques (avec Internet), export et
+vérification Orca, test de flow ratio (le G-code est écrit dans le dossier
+de G-code de la démo), attente de l'enceinte, FR/EN. Seule une **nouvelle
+mesure simulée** demande `numpy` : sans lui, la page le dit et le reste
+continue. Les données vont dans le dossier temporaire du système
+(`indx_auto_pa_demo`) ; `--fresh` repart des exemples, `--config` change le
+dossier, `--port` le port, `--no-browser` n'ouvre pas le navigateur.
+
+**Avec `aiohttp` et `numpy`**, `tests/mock_moonraker.py` est le même faux
+Moonraker, celui des tests de l'interface, et les mesures simulées
+marchent :
 
 ```bash
 pip install aiohttp numpy
@@ -1954,10 +1974,15 @@ python3 tests/mock_moonraker.py --seed
 
 puis ouvre `http://localhost:7125/server/indx_auto_pa/web/`. `--seed` fait
 d'abord deux mesures de PA et une de débit max, `--fresh` vide le dossier
-de config (par défaut `/tmp/iap_config`), `--port` change le port. Ajoute
+de config (par défaut `/tmp/iap_config`), `--port` change le port. Pour les
+deux, ajoute
 `?ofd=http://localhost:7125/ofd/` à l'adresse de la page pour chercher dans
 les quelques fiches de l'Open Filament Database de `tests/fixtures/ofd` au
 lieu de la vraie base.
+
+Le module lui-même se charge sans `numpy` : sur une imprimante qui ne l'a
+pas, les profils, la page, l'export et la vérification Orca et le test de
+flow ratio marchent ; seules les mesures demandent `numpy`.
 
 ---
 

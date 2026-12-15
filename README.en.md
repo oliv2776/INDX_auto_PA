@@ -1895,7 +1895,7 @@ start.
 | `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` |
 | `scripts/replay.py` | re-analysis of a capture |
 | `scripts/orca_library.py` | rebuilds `web/orca_library.json` from an OrcaSlicer checkout |
-| `tests/` | simulators, fake Klippy and fake Moonraker, tests; `tests/fixtures/`: an Orca G-code and a few Open Filament Database records |
+| `tests/` | simulators, fake Klippy and fake Moonraker (`mock_moonraker.py` with aiohttp, `demo_server.py` with nothing to install), tests; `tests/fixtures/`: two Orca G-codes, a few Open Filament Database records, the demo's sample measurements (`demo/`) |
 | `install.sh`, `uninstall.sh` | installation |
 
 ### Running the tests
@@ -1930,13 +1930,34 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button, guided path (step states, profile created, step skipped, measurement run, resumed after a reload), flow ratio test (pasted start, print, block picked) |
 | `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
 | `test_flowtest.py` | flow ratio test: extrusion rule against a real Orca line, rendering of Orca's start (`[var]`, `{var[i]}`, `{if}`), bed, every line of every block at its flow ratio, speeds under the max flow, objects before the start, command (`PRINT=1`, `PICK=`, pasted start, `INFO=1`, errors) |
+| `test_demo.py` | `tests/demo_server.py` with `numpy` and `aiohttp` blocked: page files, samples, websocket, commands, file upload (multipart without `cgi`), a clear message for a measurement without `numpy`, no access outside the served folders |
 | `test_docs.py` | every link of the French and English READMEs leads to a section or a file that exists, and every section is in the table of contents |
 
 ### Trying the interface without a printer
 
-`tests/mock_moonraker.py` is a fake Moonraker. It runs the real module on
-the fake Klippy, so a measurement started from the page writes real result
-files. It acts as if ABS were loaded in T0, with the INDX presets.
+**Without installing anything** (Python 3.7 or later, nothing downloaded
+from PyPI, so also behind a firewall that blocks `pip install`):
+
+```bash
+python3 tests/demo_server.py          # Windows: py tests\demo_server.py
+```
+
+The browser opens on `http://localhost:7125/server/indx_auto_pa/web/`
+(Ctrl+C to stop). It is a fake Moonraker made with Python's standard
+library only: it runs the real module on the fake Klippy, as if ABS were
+loaded in T0, with the INDX presets. The Results tab starts with three
+sample measurements. Everything else works: profiles, guided path, brands
+(with Internet), Orca export and check, flow ratio test (the G-code is
+written to the demo's G-code folder), chamber soak, FR/EN. Only a **new
+simulated measurement** needs `numpy`: without it, the page says so and the
+rest goes on. The data go to the system's temporary folder
+(`indx_auto_pa_demo`); `--fresh` starts again from the samples, `--config`
+changes the folder, `--port` the port, `--no-browser` does not open the
+browser.
+
+**With `aiohttp` and `numpy`**, `tests/mock_moonraker.py` is the same fake
+Moonraker, the one of the interface tests, and simulated measurements
+work:
 
 ```bash
 pip install aiohttp numpy
@@ -1945,10 +1966,15 @@ python3 tests/mock_moonraker.py --seed
 
 then open `http://localhost:7125/server/indx_auto_pa/web/`. `--seed` first
 makes two PA measurements and one max flow, `--fresh` empties the config
-folder (by default `/tmp/iap_config`), `--port` changes the port. Add
+folder (by default `/tmp/iap_config`), `--port` changes the port. For both,
+add
 `?ofd=http://localhost:7125/ofd/` to the page address to search the few
 Open Filament Database records of `tests/fixtures/ofd` instead of the real
 database.
+
+The module itself loads without `numpy`: on a printer without it, the
+profiles, the page, the Orca export and check and the flow ratio test
+work; only the measurements need `numpy`.
 
 ---
 

@@ -8,7 +8,6 @@ import math
 import re
 import time
 
-from sim import simulate_flow, simulate_retract, simulate_timeline
 
 
 class CmdError(Exception):
@@ -177,10 +176,13 @@ class FakeCollector:
         th = self.lc.th
         kw = dict(self.lc.sim_kw)
         if kw.pop("retract", False):
+            from sim import simulate_retract
             ts, force = simulate_retract(th.legs, t_end + 0.2, th.extruder.filament_area, **kw)
         elif kw.pop("flow", False):
+            from sim import simulate_flow
             ts, force = simulate_flow(th.legs, t_end + 0.2, th.extruder.filament_area, **kw)
         else:
+            from sim import simulate_timeline
             ts, force = simulate_timeline(th.legs, th.pa_changes, t_end + 0.2, **kw)
         tare = 0
         rows = [[float(t), float(f), int(f * 100), tare] for t, f in zip(ts, force)

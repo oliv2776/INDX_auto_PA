@@ -1,0 +1,48 @@
+{
+ "profiles": {
+  "PETG": {
+   "created": "2026-12-15 22:01:28",
+   "flow": {
+    "date": "2026-12-15 22:01:29",
+    "fan": 0.0,
+    "limit": 23.0,
+    "max_flow": 19.6,
+    "result": "flow_PETG_230C_20261215-220129",
+    "source": "mesure",
+    "temp": 230.0
+   },
+   "material": "PETG",
+   "name": "PETG",
+   "nozzle": 0.4,
+   "pa": {
+    "date": "2026-12-15 22:01:28",
+    "k": 0.04495,
+    "result": "PETG_240C_20261215-220128",
+    "source": "mesure",
+    "spread": 0.004233223996605473,
+    "temp": 240.0,
+    "vfr": 19.24
+   },
+   "temp": 240.0,
+   "updated": "2026-12-15 22:01:29"
+  },
+  "PLA": {
+   "created": "2026-12-15 22:01:26",
+   "material": "PLA",
+   "name": "PLA",
+   "nozzle": 0.4,
+   "pa": {
+    "date": "2026-12-15 22:01:26",
+    "k": 0.03771,
+    "result": "PLA_215C_20261215-220126",
+    "source": "mesure",
+    "spread": 0.0031215533654434524,
+    "temp": 215.0,
+    "vfr": 19.24
+   },
+   "temp": 215.0,
+   "updated": "2026-12-15 22:01:26"
+  }
+ },
+ "version": 1
+}

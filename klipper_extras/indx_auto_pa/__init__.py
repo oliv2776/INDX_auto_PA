@@ -34,13 +34,35 @@ import re
 import threading
 import time
 
-from . import analysis as an
-from . import flow as fl
 from . import flowtest as ft
 from . import profiles as pf
-from . import report as rp
-from . import retract as rt
 from . import slicer as sl
+
+
+class _OnUse:
+    """A sub-module imported the first time it is used. analysis, flow,
+    report and retract need numpy: without it the module still loads, and
+    profiles, the Orca export and check, the flow ratio test and the web
+    page work; only the measurements say numpy is missing."""
+
+    def __init__(self, name):
+        self._name = name
+        self._mod = None
+
+    def __getattr__(self, attr):
+        if self._mod is None:
+            import importlib
+            self._mod = importlib.import_module("." + self._name, __package__)
+        return getattr(self._mod, attr)
+
+
+an = _OnUse("analysis")
+# = analysis.ESTIMATORS, here so that the config check needs no numpy
+# (tests/test_i18n.py keeps them equal)
+ESTIMATORS = ("bd", "fall", "segments", "integral", "phase")
+fl = _OnUse("flow")
+rp = _OnUse("report")
+rt = _OnUse("retract")
 from .i18n import I18N, T
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
@@ -100,9 +122,9 @@ class IndxAutoPA:
         self.fan_off = config.getboolean("fan_off", True)
         self.sensor_delay = config.getfloat("sensor_delay", 0.003, minval=0.0, maxval=0.05)
         self.estimator = config.get("estimator", "median").strip().lower()
-        if self.estimator not in ("median",) + an.ESTIMATORS:
+        if self.estimator not in ("median",) + ESTIMATORS:
             raise config.error("indx_auto_pa: estimator doit valoir median, "
-                               + ", ".join(an.ESTIMATORS))
+                               + ", ".join(ESTIMATORS))
         self.keep_results = config.getint("keep_results", 10, minval=1, maxval=200)
         # INDX_MAX_FLOW
         self.flow_min = config.getfloat("flow_min", 5.0, above=0.0)
@@ -427,7 +449,7 @@ class IndxAutoPA:
         maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
         apply_ = bool(gcmd.get_int("APPLY", int(self.apply_default), minval=0, maxval=1))
         estimator = gcmd.get("ESTIMATOR", self.estimator).strip().lower()
-        if estimator not in ("median",) + an.ESTIMATORS:
+        if estimator not in ("median",) + ESTIMATORS:
             raise gcmd.error(T("INDX_AUTO_PA : ESTIMATOR inconnu"))
         if kend <= kstart:
             raise gcmd.error(T("INDX_AUTO_PA : KEND doit être > KSTART"))
