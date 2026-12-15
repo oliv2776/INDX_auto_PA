@@ -2,6 +2,8 @@
 
 > Pressure advance et débit max mesurés par la cellule de charge du Bondtech INDX, pour Kalico (et Klipper), avec une interface web pour lancer, suivre et comparer les mesures.
 
+*English: [README.en.md](README.en.md)*
+
 ---
 
 ## Table des matières
@@ -88,10 +90,11 @@
    - [Commandes](#commandes)
    - [Section [indx_auto_pa]](#section-indx_auto_pa)
    - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
+   - [Section [indx_chamber_soak]](#section-indx_chamber_soak)
    - [Ordre de priorité](#ordre-de-priorité)
    - [Moonraker](#moonraker)
    - [État lisible dans les macros](#état-lisible-dans-les-macros)
-13. [Résultats et fichiers](#résultats-et-fichiers)
+14. [Résultats et fichiers](#résultats-et-fichiers)
     - [Où sont les résultats](#où-sont-les-résultats)
     - [Les fichiers d'une mesure](#les-fichiers-dune-mesure)
     - [Lire un résultat de pressure advance](#lire-un-résultat-de-pressure-advance)
@@ -100,20 +103,21 @@
 
 **Partie 7 : Dépannage et développement**
 
-14. [Dépannage](#dépannage)
+15. [Dépannage](#dépannage)
     - [Unknown command](#unknown-command)
     - [L'interface affiche une erreur 404](#linterface-affiche-une-erreur-404)
     - [Klipper ne démarre plus après l'installation](#klipper-ne-démarre-plus-après-linstallation)
     - [La mesure refuse de démarrer](#la-mesure-refuse-de-démarrer)
+    - [Orca et la recherche de marque](#orca-et-la-recherche-de-marque)
     - [INDX Heatsink fan block detected](#indx-heatsink-fan-block-detected)
-15. [Limites connues](#limites-connues)
+16. [Limites connues](#limites-connues)
     - [À vérifier lors des premiers essais](#à-vérifier-lors-des-premiers-essais)
-16. [Développement et tests](#développement-et-tests)
+17. [Développement et tests](#développement-et-tests)
     - [Organisation du dépôt](#organisation-du-dépôt)
     - [Lancer les tests](#lancer-les-tests)
     - [Ce que vérifient les tests](#ce-que-vérifient-les-tests)
     - [Essayer l'interface sans imprimante](#essayer-linterface-sans-imprimante)
-17. [Licence et crédits](#licence-et-crédits)
+18. [Licence et crédits](#licence-et-crédits)
 
 ---
 
@@ -130,23 +134,37 @@ charge de la Smart Head du **Bondtech INDX** :
   l'applique ;
 * **débit volumique max** : `INDX_MAX_FLOW` trouve le débit où la hotend
   ne fond plus assez vite ;
-* des **profils de filament** : le K et le débit max de chaque filament,
-  enregistrés après chaque mesure, avec les noms de matériaux de l'INDX ;
-  `INDX_AUTO_PA_USE` applique le K du filament chargé ;
+* **température et rétraction** : `INDX_FLOW_TEMPS` mesure le débit max à
+  plusieurs températures et propose la plus basse qui suffit ;
+  `INDX_RETRACT_TEST` trouve la rétraction qui fait tomber la pression dans
+  la buse ;
+* des **profils de filament** : K, débit max, température, rétraction et
+  flow ratio de chaque filament, enregistrés après chaque mesure, avec les
+  noms de matériaux de l'INDX, la marque et la plage du fabricant tirées de
+  l'Open Filament Database ; `INDX_AUTO_PA_USE` applique le K du filament
+  chargé ;
+* **OrcaSlicer** : un profil filament prêt à importer, ventilateur adapté
+  à ton `[fan]`, et `INDX_AUTO_PA_CHECK` qui compare les réglages d'Orca
+  d'un G-code ou d'un profil aux mesures ;
 * une **interface web**, « Auto PA » dans Mainsail, pour lancer les
-  mesures, les suivre, parcourir et comparer les courbes ;
-* en option, la **vitesse et le seuil du ventilateur de l'outil**
-  (`indx_heatsink_speed`), que Kalico fixe à 100 % et 40 °C.
+  mesures, les suivre, parcourir et comparer les courbes, gérer les
+  profils et voir ce qui reste à calibrer ;
+* en option, des **outils pour la tête et l'imprimante** : vitesse et seuil
+  du ventilateur de l'outil (`indx_heatsink_speed`), diagnostic et
+  calibration du scanner (`indx_eddy_check`), attente de l'enceinte sur
+  une sonde (`indx_chamber_soak`).
 
 C'est l'adaptation à l'INDX de l'outil de Stefan Hermann (CNC Kitchen),
 [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner), qui fait ces
 mesures sur les Prusa à cellule de charge. La mesure dans Klippy reprend la
 méthode de [KAPAT](https://github.com/vzagranichnyy/KAPAT).
 
-> **Statut : expérimental.** Tout a été testé hors machine (simulateur,
-> faux Klippy, faux Moonraker, navigateur), pas encore sur une vraie INDX.
-> Reste devant l'imprimante pendant les premières mesures, et compare le
-> résultat à un test imprimé.
+> **Statut : expérimental.** Le pressure advance, le débit max et la
+> calibration du scanner ont tourné sur une vraie INDX (Voron Trident,
+> Kalico). Le reste (températures, rétraction, enceinte, vérification
+> d'Orca) n'a été testé que hors machine : simulateur, faux Klippy, faux
+> Moonraker et navigateur. Reste devant l'imprimante pendant les premières
+> mesures, et compare le résultat à un test imprimé.
 
 Ce projet n'est pas un module Bondtech.
 
@@ -167,6 +185,7 @@ Dans `printer.cfg`, après les includes de l'INDX Suite :
 [include indx_auto_pa.cfg]
 [include indx_auto_pa_suite.cfg]    # avec l'INDX Suite (installation complète)
 #[include indx_heatsink_speed.cfg]  # facultatif : ventilateur de l'outil
+#[include indx_chamber_soak.cfg]    # facultatif : attente de l'enceinte (sonde)
 ```
 
 Puis `sudo systemctl restart klipper moonraker`. Ouvre **Auto PA** dans la
@@ -176,6 +195,13 @@ barre latérale de Mainsail, ou tape dans la console :
 INDX_AUTO_PA TEMP=215 FILAMENT=PLA
 INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 ```
+
+Pour un filament, dans l'ordre : `INDX_FLOW_TEMPS ... PA=1` (température
+puis K), le test de flow ratio d'Orca (saisi dans le profil),
+`INDX_RETRACT_TEST`, puis le bouton **Orca** du profil pour importer le
+profil filament dans Orca. En première ligne du G-code de démarrage d'Orca,
+`INDX_AUTO_PA_CHECK QUIET=1` signale chaque impression dont les réglages ne
+suivent pas les mesures.
 
 ---
 
@@ -223,9 +249,9 @@ nécessaire.
 | quoi | où |
 |---|---|
 | lien du module de mesure | `~/klipper/klippy/plugins/indx_auto_pa` (Klipper : `klippy/extras`, exclu de son dépôt git) |
-| lien du greffon du ventilateur | `~/klipper/klippy/plugins/indx_heatsink_speed.py` |
+| liens des greffons facultatifs | `indx_heatsink_speed.py`, `indx_eddy_check.py`, `indx_chamber_soak.py`, au même endroit |
 | numpy | vérifié, installé dans `~/klippy-env` s'il manque |
-| `indx_auto_pa.cfg`, `indx_heatsink_speed.cfg` | copiés dans `~/printer_data/config/` s'ils n'y sont pas (jamais écrasés) |
+| `indx_auto_pa.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` | copiés dans `~/printer_data/config/` s'ils n'y sont pas (jamais écrasés) |
 | `indx_auto_pa_suite.cfg` | copié, et **mis à jour** s'il a changé (l'ancien gardé en `.bak`) : il n'est pas fait pour être modifié à la main |
 | lien du composant Moonraker (interface) | `~/moonraker/moonraker/components/indx_auto_pa.py`, exclu du dépôt git de Moonraker |
 | `[indx_auto_pa]` et `[update_manager indx_auto_pa]` | ajoutés à `moonraker.conf` s'ils manquent |
@@ -243,7 +269,11 @@ Après les includes de l'INDX Suite :
 [include indx_auto_pa.cfg]           # mesures, macros AUTO_PA et MAX_FLOW
 [include indx_auto_pa_suite.cfg]     # seulement avec l'INDX Suite (installation complète)
 [include indx_heatsink_speed.cfg]    # facultatif : ventilateur de l'outil
+[include indx_chamber_soak.cfg]      # facultatif : attente de l'enceinte, avec une sonde
 ```
+
+`[indx_eddy_check]` (diagnostic du scanner) s'ajoute à la main, voir
+[Vérifier le scanner](#vérifier-le-scanner-indx_eddy_check).
 
 `indx_auto_pa_suite.cfg` contient une section `[indx_extension]` que seule
 l'INDX Suite connaît : sans elle, Klipper refuserait de démarrer.
@@ -460,8 +490,9 @@ chauffe est un ajout.
 
 La **limite** est le premier des trois premiers signes. L'effondrement ne
 sert que si aucun autre n'est apparu. Le **débit max conseillé** est la
-limite moins 15 %, comme le fait PrusaPATuner. Mets-le en débit volumique
-max dans le profil filament du slicer.
+limite moins 15 %, comme le fait PrusaPATuner. Pour le profil du slicer,
+l'[export Orca](#profil-pour-orcaslicer) prend une marge plus grande : 70 %
+de la limite, pour des parois imprimées longtemps à débit constant.
 
 ### Lancer une mesure de débit max
 
@@ -605,6 +636,8 @@ l'extrusion suivante met à retrouver 90 % de sa pression.
 Le test dure environ 40 s et utilise une dizaine de centimètres de filament.
 Le détail est dans `indx_auto_pa/retract_<filament>_<temp>C_<date>.csv`.
 
+Règle le pressure advance d'abord : il réduit la rétraction nécessaire.
+
 ### Ce que ces deux mesures ne disent pas
 
 * La température est choisie sur la fusion seulement. La tenue entre
@@ -623,9 +656,11 @@ Le détail est dans `indx_auto_pa/retract_<filament>_<temp>C_<date>.csv`.
 
 ## Profils de filament
 
-Un profil garde, pour un filament, le **K** et le **débit max** mesurés (ou
-saisis à la main), avec la température et la buse de la mesure. Les profils
-sont dans `~/printer_data/config/indx_auto_pa/profiles.json`.
+Un profil garde, pour un filament, le **K**, le **débit max**, la
+**température** retenue, la **rétraction** mesurés (ou saisis à la main), le
+**flow ratio** saisi après le test d'Orca, la **marque** et la plage du
+fabricant, avec la température et la buse de chaque mesure. Les profils sont
+dans `~/printer_data/config/indx_auto_pa/profiles.json`.
 
 ### Ce que l'INDX fournit
 
@@ -656,6 +691,9 @@ Chaque mesure enregistre son résultat dans le profil du filament (le nom de
   et la mesure d'où il vient ;
 * `INDX_MAX_FLOW` y met le débit max conseillé, avec la limite trouvée, la
   température et le ventilateur ;
+* `INDX_FLOW_TEMPS` y met les températures testées et, avec `APPLY=1`, celle
+  retenue et son débit max ;
+* `INDX_RETRACT_TEST` y met la rétraction conseillée et sa vitesse ;
 * la première mesure donne aussi au profil sa température ; chaque mesure
   y note la buse de l'outil, quand l'INDX la connaît.
 
@@ -681,6 +719,7 @@ consigne, elle chauffe à la première température trouvée dans cet ordre :
 La console dit ce qui a été pris (« filament chargé dans T0 : ABS »,
 « TEMP=245 (préréglage INDX ABS) »). Avec une buse déjà en chauffe, la
 mesure garde sa consigne. Sinon, sans rien de tout ça, `TEMP=` est demandé.
+Une température hors de la plage de la marque du profil est signalée.
 
 ```
 INDX_AUTO_PA                      # le filament chargé, à sa température
@@ -779,6 +818,7 @@ on importe le fichier, ou on recopie les valeurs à la main.
 | Pressure advance | le K du profil |
 | Vitesse volumétrique max | 70 % de la limite de fusion mesurée (le plastique sort plus froid près de la limite) |
 | Rétraction (remplacements du filament) | longueur et vitesse de `INDX_RETRACT_TEST` |
+| Flow ratio | celui saisi dans le profil (test d'Orca) |
 | Ventilateur | les puissances réelles du matériau, converties pour le `[fan]` de Klipper |
 
 Le ventilateur tient compte de la config : avec `min_power` (Kalico), une
@@ -790,7 +830,8 @@ couches), seulement sur les couches courtes, les surplombs, les ponts et les
 interfaces de support.
 
 Le profil s'appelle `<NOM> INDX Auto PA` (avec la buse si ce n'est pas
-0,4) : un nouvel import remplace l'ancien. La fenêtre signale ce qui manque
+0,4) : un nouvel import remplace l'ancien. Il est écrit comme un profil
+utilisateur, comme Orca écrit les siens. La fenêtre signale ce qui manque
 ou ne colle pas (K mesuré à une autre température, température hors de la
 plage du fabricant, pas de débit max, flow ratio à calibrer dans Orca).
 
@@ -831,7 +872,10 @@ pas les mesures (le profil imprimante généré pour ce dépôt l'a).
 Dans l'onglet **Profils**, la carte **Réglages d'Orca** liste les derniers
 G-code de l'imprimante (bouton **Comparer**) et accepte les profils filament
 Orca glissés depuis l'ordinateur (sur Mac :
-`~/Library/Application Support/OrcaSlicer/user/default/filament/`). Un
+`~/Library/Application Support/OrcaSlicer/user/default/filament/`, avec
+Cmd+Maj+G dans le Finder ; sous Windows :
+`%APPDATA%\OrcaSlicer\user\default\filament` ; sous Linux :
+`~/.config/OrcaSlicer/user/default/filament`). Un
 profil glissé est copié dans `config/indx_auto_pa/orca/` pour la
 comparaison ; **Corriger** télécharge ce même profil, sous son nom, avec les
 valeurs mesurées et le ventilateur adapté : réimporté dans Orca, il remplace
@@ -851,8 +895,10 @@ l'ancien et garde tous ses autres réglages.
 * ou `http://<adresse-de-l-imprimante>/server/indx_auto_pa/web/`, qui
   marche aussi avec Fluidd et sur téléphone.
 
-Le bandeau du haut montre la température de buse et l'état de la connexion
-à Moonraker. Un message jaune s'affiche si Klipper n'est pas prêt, si
+Le bandeau du haut montre la température de buse, celle de l'enceinte (avec
+`[indx_chamber_soak]`) et l'état de la connexion à Moonraker. Pendant
+l'attente de l'enceinte, une carte en montre la progression avec le bouton
+**Passer l'attente**. Un message jaune s'affiche si Klipper n'est pas prêt, si
 `[indx_auto_pa]` manque dans `printer.cfg` ou si une impression est en
 cours.
 
@@ -878,14 +924,21 @@ Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
 ### Onglet Profils
 
 * le filament chargé dans l'outil sur la tête, d'après l'INDX ;
-* un tableau des profils : buse, température, K et débit max avec leur date
-  (« main » pour une valeur saisie), note, et le badge **chargé** sur le
-  profil du filament chargé ;
+* un tableau des profils : buse, température (badge **hors plage** si elle
+  sort de celle du fabricant), K, débit max, rétraction et flow ratio avec
+  leur date (« main » pour une valeur saisie), marque, note, et le badge
+  **chargé** sur le profil du filament chargé ;
 * par profil : **Appliquer K**, **Mesurer PA** et **Mesurer débit** (le
   formulaire pré-rempli avec ce filament), **Orca** (les réglages et le
   profil filament à importer, voir [Profil pour OrcaSlicer](#profil-pour-orcaslicer)),
   **Modifier**, **Supprimer** ;
-* **Nouveau profil**, pour un filament pas encore mesuré.
+* **Nouveau profil**, pour un filament pas encore mesuré ; dans la fenêtre
+  d'un profil, la recherche de marque dans l'Open Filament Database (voir
+  [Marque du filament](#marque-du-filament-open-filament-database)) et le
+  champ du flow ratio ;
+* la carte **Réglages d'Orca** : les derniers G-code de l'imprimante et les
+  profils Orca glissés depuis l'ordinateur, comparés aux mesures (voir
+  [Vérifier les réglages d'Orca](#vérifier-les-réglages-dorca)).
 
 ### Onglet Résultats
 
@@ -917,6 +970,30 @@ droite, la mesure choisie.
 
 Thème clair ou sombre selon le système.
 
+### Onglet Calibrations
+
+Ce qui est calibré sur l'imprimante et ce qui manque, en une page. Rien n'est
+mesuré pour l'afficher : la page lit ce que Klipper, l'INDX Suite et Auto PA
+savent déjà. **Actualiser** relit tout, et fait recalculer à l'INDX Suite
+l'état de son setup (`INDX_STATUS QUIET=1`, qui ne bouge rien).
+
+| Partie | D'où ça vient | Ce qui compte comme fait |
+|---|---|---|
+| Setup INDX | `_INDX_STATE` de l'INDX Suite | chaque étape du setup ; **Reprendre le setup** lance `INDX_SETUP` à l'étape suivante. Le temps de chauffe du plateau (étape facultative de l'INDX) est marqué facultatif |
+| Scanner | `[probe_eddy_current]` dans la config | courant de la bobine (`reg_drive_current` différent de 0), calibration de hauteur (`calibrate`), carte de torsion (`[axis_twist_compensation <scanner>]` mesurée), maillage du début d'impression au scanner (`INDX_PRINT_SETUP MESH=scanner`, facultatif) |
+| Mouvement | `[input_shaper]`, `[skew_correction]`, `bed_mesh`, `phase_correction` | fréquences de l'input shaper enregistrées ; profils d'équerrage (facultatif) ; maillages enregistrés (pour info) ; avec [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction) : profil mesuré, à jour avec le réglage des pilotes, activé et appliqué à chaque moteur |
+| Filaments | profils Auto PA, préréglages INDX, filament chargé | K, débit max, rétraction, température testée (facultatif) et flow ratio de chaque filament. Celui qui est chargé est en tête : à faire s'il lui manque une mesure ; les autres sont seulement « pas mesuré » |
+
+Un bouton lance la commande qui manque (calibration du scanner,
+`SHAPER_CALIBRATE`, carte de torsion...), après une confirmation qui la
+montre. Ces commandes font bouger ou chauffer l'imprimante et certaines
+posent des questions dans Mainsail : suis-les dans sa console. Les boutons
+des filaments ouvrent le formulaire de mesure avec le filament rempli, ou la
+fenêtre du profil pour le flow ratio.
+
+Quand des valeurs attendent `SAVE_CONFIG`, un bandeau le dit, avec le
+bouton (Klipper redémarre).
+
 ### Comment elle fonctionne
 
 Comme celle de l'INDX Suite, la page est servie par Moonraker, sur
@@ -930,35 +1007,11 @@ Moonraker :
 * le websocket, pour lancer les commandes, suivre l'état de Klipper et
   recevoir ses messages ;
 * le gestionnaire de fichiers, pour lire et supprimer les résultats dans
-  `config/indx_auto_pa/`.
+  `config/indx_auto_pa/`, y déposer les profils Orca à comparer et le
+  fichier qui passe l'attente de l'enceinte, et lister les G-code.
 
-Aucune bibliothèque externe : elle marche sans accès à Internet.
-
----
-
-
-### Onglet Calibrations
-
-Ce qui est calibré sur l'imprimante et ce qui manque, en une page. Rien n'est
-mesuré pour l'afficher : la page lit ce que Klipper, l'INDX Suite et Auto PA
-savent déjà. **Actualiser** relit tout, et fait recalculer à l'INDX Suite
-l'état de son setup (`INDX_STATUS QUIET=1`, qui ne bouge rien).
-
-| Partie | D'où ça vient | Ce qui compte comme fait |
-|---|---|---|
-| Setup INDX | `_INDX_STATE` de l'INDX Suite | chaque étape du setup ; **Reprendre le setup** lance `INDX_SETUP` à l'étape suivante. Le temps de chauffe du plateau (étape facultative de l'INDX) est marqué facultatif |
-| Scanner | `[probe_eddy_current]` dans la config | courant de la bobine (`reg_drive_current` différent de 0), calibration de hauteur (`calibrate`), carte de torsion (`[axis_twist_compensation <scanner>]` mesurée), maillage du début d'impression au scanner (`INDX_PRINT_SETUP MESH=scanner`, facultatif) |
-| Mouvement | `[input_shaper]`, `[skew_correction]`, `bed_mesh`, `phase_correction` | fréquences de l'input shaper enregistrées ; profils d'équerrage (facultatif) ; maillages enregistrés (pour info) ; avec [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction) : profil mesuré, à jour avec le réglage des pilotes, activé et appliqué à chaque moteur |
-| Filaments | profils Auto PA, préréglages INDX, filament chargé | K et débit max de chaque filament. Celui qui est chargé est en tête : à faire s'il lui manque une mesure ; les autres sont seulement « pas mesuré » |
-
-Un bouton lance la commande qui manque (calibration du scanner,
-`SHAPER_CALIBRATE`, carte de torsion...), après une confirmation qui la
-montre. Ces commandes font bouger ou chauffer l'imprimante et certaines
-posent des questions dans Mainsail : suis-les dans sa console. Les boutons
-des filaments ouvrent le formulaire de mesure avec le filament rempli.
-
-Quand des valeurs attendent `SAVE_CONFIG`, un bandeau le dit, avec le
-bouton (Klipper redémarre).
+Aucune bibliothèque externe : elle marche sans accès à Internet, sauf la
+recherche de marque (l'Open Filament Database, lue par le navigateur).
 
 ## Avec l'INDX Suite
 
@@ -984,6 +1037,10 @@ extension INDX :
 Les valeurs réglées là passent avant celles de `[indx_auto_pa]`, et un
 paramètre tapé dans la commande passe avant les deux. Elles sont gardées
 par la Suite, comme ses propres réglages.
+
+L'attente de l'enceinte se branche sur le démarrage d'impression de la Suite
+avec `INDX_PRINT_SETUP BEFORE_HOME=INDX_CHAMBER_SOAK` (voir [Attente de
+l'enceinte](#attente-de-lenceinte-indx_chamber_soak)).
 
 ---
 
@@ -1211,8 +1268,8 @@ enceinte.
 ### Brancher la sonde
 
 N'importe quelle sonde que Klipper lit en `[temperature_sensor]` : une
-thermistance 100K sur une entrée libre de la carte mère, ou un capteur I2C
-(BME280, AHT10...). Sur une Manta M8P V2 avec une tête INDX, l'entrée TH0
+thermistance 100K sur une entrée libre de la carte mère, un capteur I2C
+(BME280, AHT10...), ou une DS18B20 sur l'hôte. Sur une Manta M8P V2 avec une tête INDX, l'entrée TH0
 est libre (la buse est lue par la tête) :
 
 ```
@@ -1222,6 +1279,11 @@ sensor_pin: PB0                # TH0 de la Manta M8P V2 (vérifie sur le schéma
 min_temp: 0
 max_temp: 100
 ```
+
+Une DS18B20 (1-wire) ne se lit que depuis le micro-contrôleur hôte (le Pi
+ou le CM4, avec l'overlay `w1-gpio`) : `sensor_type: DS18B20`,
+`serial_no: 28-…` (donné par `ls /sys/bus/w1/devices/`), `sensor_mcu: host`.
+Branchée sur le GPIO du CM4, alimente-la en 3,3 V, pas en 5 V.
 
 Place-la à mi-hauteur, loin du plateau, du flux du ventilateur de pièce et
 de la sortie du filtre, sans toucher une paroi : elle doit lire l'air
@@ -1361,6 +1423,17 @@ défaut.
 | `on_temp` | – (Kalico : 40) | seuil de démarrage, de 25 à 60 °C |
 | `board_temp` | 70 | température de la carte de la tête où le ventilateur passe à 100 % malgré le plafond (40 à 95 °C, 0 : jamais) |
 
+### Section [indx_chamber_soak]
+
+| option | défaut | rôle |
+|---|---|---|
+| `sensor` | – (obligatoire) | l'objet Klipper de la sonde, par exemple `temperature_sensor chamber` |
+| `targets` | `ABS:45, ASA:45, PC:50, PA:45, HIPS:45` | température de l'enceinte par matériau INDX (`ABS_CF` prend celle d'`ABS`) |
+| `timeout` | 30 | durée maximale de l'attente en minutes (0 : aucune) |
+| `on_timeout` | `continue` | `continue` ou `stop` (le démarrage s'arrête en erreur) |
+| `plateau`, `plateau_time` | 0.3, 5 | l'attente s'arrête si l'enceinte gagne moins de `plateau` °C en `plateau_time` minutes |
+| `fan` | 0 | ventilateur de pièce pendant l'attente (%) |
+
 ### Ordre de priorité
 
 Pour une valeur de mesure, du plus fort au plus faible :
@@ -1391,11 +1464,19 @@ Pour une valeur de mesure, du plus fort au plus faible :
 | `defaults` | valeurs utilisées quand un paramètre manque |
 | `has_load_cell` | cellule de charge trouvée |
 | `results_path` | dossier des résultats, relatif au dossier de config |
-| `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…) |
+| `last_temps`, `last_retract` | derniers `INDX_FLOW_TEMPS` (températures, débits, choix) et `INDX_RETRACT_TEST` |
+| `last_check` | dernier `INDX_AUTO_PA_CHECK` : `file`, `orca_profile`, `profile`, `rows` (`key`, `orca`, `measured`, `state`, `advice`), `differences` |
+| `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
 | `loaded` | le filament chargé dans l'outil sur la tête, d'après l'INDX : `tool`, `material`, `temp`, `nozzle`, `name` |
 | `presets` | les préréglages de l'INDX : nom et température |
 
-`printer.indx_heatsink_speed` : `speed`, `min_speed`, `on_temp`, `fans`.
+`printer.indx_heatsink_speed` : `speed`, `min_speed`, `on_temp`, `fans`,
+`board_temp`, `boosted`.
+
+`printer.indx_chamber_soak` : `active`, `temperature_now`, `targets`,
+`last` (`material`, `target`, `start`, `end`, `minutes`, `result`) et,
+pendant l'attente, `material`, `target`, `temperature`, `rate`, `eta_min`,
+`elapsed_min`.
 
 Exemple, dans une macro :
 
@@ -1431,6 +1512,11 @@ pour un débit max.
 | `.csv` | mesures par K (PA) ou par palier (débit max), séparées par des `;` |
 | `.json` | résumé, réglages de la mesure et courbes, lus par l'interface |
 | `.npz` | capture brute de la cellule de charge (numpy), pour réanalyser |
+
+Les autres commandes écrivent aussi leurs mesures dans ce dossier :
+`retract_<filament>_<T>C_<date>` (`.json`, `.csv`, `.npz`) pour la
+rétraction, `eddy_check_<date>.csv` pour le scanner. Le sous-dossier
+`orca/` garde les profils Orca glissés dans l'interface pour être comparés.
 
 `profiles.json`, dans le même dossier, contient les [profils de
 filament](#profils-de-filament). Il n'est jamais supprimé avec les anciennes
@@ -1503,11 +1589,14 @@ de démarrer. Vérifie dans l'ordre :
 1. le code est à jour et installé :
    `cd ~/INDX_auto_PA && git pull && ./install.sh` ;
 2. le lien existe :
-   `ls -l ~/klipper/klippy/plugins/` doit montrer `indx_auto_pa` et
-   `indx_heatsink_speed.py` ;
+   `ls -l ~/klipper/klippy/plugins/` doit montrer `indx_auto_pa`,
+   `indx_heatsink_speed.py`, `indx_eddy_check.py` et `indx_chamber_soak.py` ;
 3. l'include est dans `printer.cfg`, et pas en commentaire :
-   `indx_auto_pa.cfg` pour `INDX_AUTO_PA` et `INDX_MAX_FLOW`,
-   `indx_heatsink_speed.cfg` pour `SET_INDX_HEATSINK_SPEED` ;
+   `indx_auto_pa.cfg` pour les commandes `INDX_AUTO_PA...`, `INDX_MAX_FLOW`,
+   `INDX_FLOW_TEMPS` et `INDX_RETRACT_TEST`, `indx_heatsink_speed.cfg` pour
+   `SET_INDX_HEATSINK_SPEED`, `indx_chamber_soak.cfg` pour
+   `INDX_CHAMBER_SOAK`, la section `[indx_eddy_check]` pour
+   `INDX_EDDY_CHECK` ;
 4. Klipper a redémarré (`RESTART`) après l'ajout de l'include.
 
 ### L'interface affiche une erreur 404
@@ -1551,6 +1640,15 @@ que la page n'est pas enregistrée chez lui :
 | max_extrude_cross_section trop bas | baisse `VFR` ou `WARMUP`, ou monte `max_extrude_cross_section` |
 | presque aucun échantillon de la cellule de charge | la cellule de charge n'envoie rien pendant la mesure : vérifie qu'un `PROBE` fonctionne |
 
+### Orca et la recherche de marque
+
+| symptôme | quoi faire |
+|---|---|
+| « Open Filament Database injoignable » | l'ordinateur (pas l'imprimante) doit avoir Internet ; un bloqueur de contenu peut aussi refuser `api.openfilamentdatabase.org` |
+| Orca : « 0 imported » | le profil hérite d'un profil de marque que ton Orca n'a pas : mets Orca à jour, ou choisis le parent générique dans la fenêtre Orca |
+| `INDX_AUTO_PA_CHECK` : aucun réglage de slicer trouvé | le G-code n'a pas le bloc de réglages : G-code binaire (désactive le « G-code binaire » dans Orca), ou un autre slicer |
+| `INDX_AUTO_PA_CHECK` : pas de profil Auto PA pour ce filament | mesure le filament, ou choisis le profil à comparer (`FILAMENT=`, ou la liste de la carte) |
+
 ### INDX Heatsink fan block detected
 
 C'est la détection de Kalico : le ventilateur de l'outil est resté sous
@@ -1562,8 +1660,15 @@ certains ventilateurs ne démarrent pas.
 
 ## Limites connues
 
-* **Jamais testé sur une vraie INDX** : tout a été vérifié sur simulateur,
-  faux Klippy, faux Moonraker et navigateur.
+* **Testé sur une seule machine** : le pressure advance, le débit max et la
+  vérification du scanner sur une Voron Trident 350 avec Kalico. Les
+  températures, la rétraction, l'attente de l'enceinte et la vérification
+  d'Orca seulement sur simulateur, faux Klippy, faux Moonraker et
+  navigateur.
+* Le **flow ratio** ne se mesure pas avec la cellule de charge (elle voit
+  une pression, pas le volume déposé) : il se saisit après le test d'Orca.
+* La recherche de marque lit l'Open Filament Database **depuis le
+  navigateur** : sans Internet sur l'ordinateur, elle ne répond pas.
 * Le **retard du filtre** de la cellule de charge (`sensor_delay: 0.003`)
   est estimé, pas mesuré. Un retard non compensé surestime le K, d'environ
   0,005 pour 4 ms.
@@ -1573,8 +1678,8 @@ certains ventilateurs ne démarrent pas.
   de la couche précédente.
 * Le bon K dépend du débit et de la température : une seule valeur par
   filament est un compromis.
-* Débit max : les seuils (4 σ, 10 %, 3× l'écart-type, 3 °C) n'ont jamais vu
-  de vraie courbe d'INDX. L'ondulation des crans de l'engrenage
+* Débit max : les seuils (4 σ, 10 %, 3× l'écart-type, 3 °C) n'ont vu que
+  quelques vraies courbes d'INDX. L'ondulation des crans de l'engrenage
   d'extrusion pourrait faire réagir le signe « force instable » trop tôt :
   regarde le graphique.
 * Le greffon du ventilateur de l'outil dépend de l'intérieur du module INDX
@@ -1597,14 +1702,16 @@ certains ventilateurs ne démarrent pas.
 
 | chemin | contenu |
 |---|---|
-| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), profils (`profiles.py`), rapports HTML et courbes (`report.py`) |
+| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), rétraction (`retract.py`), profils (`profiles.py`), réglages d'Orca (`slicer.py`), rapports HTML et courbes (`report.py`) |
 | `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
 | `klipper_extras/indx_eddy_check.py` | diagnostic de la calibration du scanner |
+| `klipper_extras/indx_chamber_soak.py` | attente de l'enceinte sur une sonde |
 | `moonraker_extras/indx_auto_pa.py` | composant Moonraker qui sert l'interface |
-| `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css` |
-| `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg` |
+| `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css`, `orca_library.json` (profils de marque de la bibliothèque d'Orca) |
+| `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` |
 | `scripts/replay.py` | réanalyse d'une capture |
-| `tests/` | simulateurs, faux Klippy et faux Moonraker, tests |
+| `scripts/orca_library.py` | refait `web/orca_library.json` depuis un dépôt OrcaSlicer |
+| `tests/` | simulateurs, faux Klippy et faux Moonraker, tests ; `tests/fixtures/` : un G-code Orca et quelques fiches de l'Open Filament Database |
 | `install.sh`, `uninstall.sh` | installation |
 
 ### Lancer les tests
@@ -1629,13 +1736,15 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_analysis.py` | le K retrouvé est à ±0,006 du vrai K (0,02 à 0,07, plusieurs graines de bruit), le sens de la force, les cas limites |
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
-| `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
-| `test_retract_temps.py` | rétraction sur une buse simulée (pression, aspiration), choix de la température, une mesure de débit par température |
+| `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, marque et plage du fabricant, flow ratio, conservés après un redémarrage, jamais supprimés avec les anciennes mesures |
+| `test_retract_temps.py` | rétraction sur une buse simulée (pression, aspiration), choix de la température, une mesure de débit par température, températures gardées dans la plage du fabricant |
 | `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, saut passager, signal faible loin du plateau, bruit, données manquantes ; `SAVE=1` : pas relus, table au format de Kalico |
-| `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, contre une copie du ventilateur de Kalico |
+| `test_chamber_soak.py` | attente de l'enceinte sur une horloge simulée : cible atteinte, plafond, limite de temps, fichier pour passer, impression annulée, ventilateur |
+| `test_check.py` | lecture du bloc de réglages d'un G-code Orca et d'un profil Orca, comparaison aux mesures, matériau du fichier différent de celui chargé, `STOP=1` |
+| `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, protection de la carte, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations |
-| `test_docs.py` | chaque lien de ce README mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte |
+| `test_docs.py` | chaque lien des README français et anglais mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante
 
@@ -1651,7 +1760,10 @@ python3 tests/mock_moonraker.py --seed
 
 puis ouvre `http://localhost:7125/server/indx_auto_pa/web/`. `--seed` fait
 d'abord deux mesures de PA et une de débit max, `--fresh` vide le dossier
-de config (par défaut `/tmp/iap_config`), `--port` change le port.
+de config (par défaut `/tmp/iap_config`), `--port` change le port. Ajoute
+`?ofd=http://localhost:7125/ofd/` à l'adresse de la page pour chercher dans
+les quelques fiches de l'Open Filament Database de `tests/fixtures/ofd` au
+lieu de la vraie base.
 
 ---
 
@@ -1669,4 +1781,8 @@ AGPL-3.0, comme les projets dont ce module dérive (voir [LICENSE](LICENSE) et
   cellule de charge du Snapmaker U1, et bd_pressure : cités par
   PrusaPATuner et KAPAT ;
 * l'INDX Suite ([BondtechAB/INDX](https://github.com/BondtechAB/INDX)) :
-  la façon de servir une page par Moonraker.
+  la façon de servir une page par Moonraker ;
+* l'[Open Filament Database](https://openfilamentdatabase.org) (MIT) : les
+  marques, plages et densités des filaments, lues par le navigateur ;
+* la bibliothèque de filaments d'[OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) :
+  la liste des noms de profils de marque (`web/orca_library.json`).

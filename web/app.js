@@ -1699,12 +1699,14 @@
       var miss = isLoaded ? 'todo' : 'none';
       var k = p.pa && p.pa.k != null, f = p.flow && p.flow.max_flow != null;
       var rl = p.retract && p.retract.length != null, tc = p.temps && p.temps.chosen != null;
+      var fr = p.flow_ratio && p.flow_ratio.value != null;
       frows.push({ label: n + (isLoaded ? ' (chargé)' : ''), filament: n,
         parts: [
           { what: 'K', state: k ? 'ok' : miss, text: k ? num(p.pa.k, 4) + (p.pa.date ? ' · ' + dateShort(p.pa.date) : '') : 'pas mesuré', kind: 'pa' },
           { what: 'Débit max', state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : 'pas mesuré', kind: 'flow' },
           { what: 'Rétraction', state: rl ? 'ok' : miss, text: rl ? num(p.retract.length, 2) + ' mm' : 'pas mesurée', kind: 'retract' },
-          { what: 'Température', state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + ' °C retenus' : 'pas testée', kind: 'temps' }
+          { what: 'Température', state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + ' °C retenus' : 'pas testée', kind: 'temps' },
+          { what: 'Flow ratio', state: fr ? 'ok' : miss, text: fr ? num(p.flow_ratio.value, 3) : 'pas saisi (test d\'Orca)', kind: 'flow_ratio' }
         ] });
     });
     if (frows.length) groups.push({ title: 'Filaments (Auto PA)', rows: frows, filaments: true });
@@ -1794,7 +1796,11 @@
             h('div', {}, [h('div', { 'class': 'what', text: r.label }),
               h('div', { 'class': 'detail', text: r.parts.map(function (x) { return x.what + ' ' + x.text; }).join(' · ') })]),
             h('div', { 'class': 'actions' }, r.parts.map(function (x) {
-              var what = { pa: 'PA', flow: 'débit', retract: 'rétraction', temps: 'températures' }[x.kind];
+              var what = { pa: 'PA', flow: 'débit', retract: 'rétraction', temps: 'températures', flow_ratio: 'flow ratio' }[x.kind];
+              if (x.kind === 'flow_ratio') {
+                return h('button', { type: 'button', 'class': 'small', title: 'Le résultat du test de flow ratio d\'Orca, dans le profil',
+                  text: (x.state === 'ok' ? 'Changer ' : 'Saisir ') + what, onclick: function () { editProfile(r.filament); } });
+              }
               return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1',
                 text: (x.state === 'ok' ? 'Refaire ' : (x.kind === 'temps' ? 'Tester ' : 'Mesurer ')) + what,
                 title: x.kind === 'retract' ? 'INDX_RETRACT_TEST FILAMENT=' + r.filament
