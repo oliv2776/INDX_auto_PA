@@ -247,3 +247,24 @@ dialog.wide { max-width: min(880px, 94vw); }
 .chk-state.diff, .chk-state.high, .chk-state.range { color: var(--warn-ink); }
 .orca-rows td.before { color: var(--muted); text-decoration: line-through; }
 .pill.lang { cursor: pointer; font: inherit; font-weight: 600; border: 1px solid transparent; }
+
+/* guided path */
+.wizard { margin-bottom: 16px; border-color: var(--primary); }
+.wiz-pick { flex-direction: row; align-items: center; gap: 6px; }
+.wiz-steps { list-style: none; margin: 4px 0 0; padding: 0; }
+.wiz-step { display: grid; grid-template-columns: 28px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--grid); }
+.wiz-step:first-child { border-top: 0; }
+.wiz-num { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); color: var(--muted);
+  font-size: 12px; font-weight: 650; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.wiz-step.ok .wiz-num { border-color: var(--ok); color: var(--ok); }
+.wiz-step.current .wiz-num { background: var(--primary); border-color: var(--primary); color: #fff; }
+.wiz-step.skip { opacity: .7; }
+.wiz-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.wiz-head .state { margin-left: auto; }
+.wiz-step .actions { margin-top: 6px; }
+.wiz-step.current .wiz-main { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: -4px 0; }
+.wiz-why { margin: 6px 0; max-width: 75ch; }
+.wiz-done { color: var(--ok); font-weight: 600; }
+.wiz-step.preview { opacity: .55; padding: 5px 0; }
+.wiz-step.preview .wiz-num { width: 20px; height: 20px; font-size: 11px; }
+#dlg-body .warn { color: var(--warn-ink); background: var(--warn-bg); border-radius: 6px; padding: 6px 10px; }

@@ -467,6 +467,14 @@ def test_english_page_and_language_button(server, browser):
     pa[0].click()
     pg.wait_for_selector("text=Median cycle")
     assert "Recommended K" in pg.inner_text("#tab-results")
+    # the guided path in English
+    pg.click("#tab-btn-profiles")
+    pg.click("#btn-wizard")
+    pg.wait_for_selector("#wizard:not([hidden])")
+    assert "New filament path" in pg.inner_text("#wizard")
+    assert "Identify the filament" in pg.inner_text("#wizard .wiz-step.current")
+    assert "Final Orca profile" in pg.inner_text("#wizard")
+    pg.click("#wiz-close")
 
     # a new browser, no choice yet: it follows the printer (English)
     pg2 = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -484,4 +492,82 @@ def test_english_page_and_language_button(server, browser):
     pg3 = _page(browser, server, errors)
     pg3.wait_for_timeout(1500)
     assert pg3.evaluate("document.documentElement.lang") == "fr"
+    assert not errors, errors
+
+
+def test_wizard_step_states(server, browser):
+    """The guided path: each step's state from the profile alone."""
+    errors = []
+    pg = _page(browser, server, errors)
+    r = pg.evaluate("""() => {
+      const W = window.IAP;
+      const st = (p, mem, loaded) => W.wizardSteps('X', p, {loaded: loaded || {}, temp: p && p.temp ? [p.temp, 'profil'] : null,
+                                                             mem: mem || {skip: {}}});
+      const ids = s => s.map(x => x.id + ':' + x.state).join(' ');
+      const none = st(null);
+      const fresh = {material: 'PLA', temp: 210};
+      const full = {material: 'PLA', temp: 215, temps: {chosen: 215, rows: [{temp: 205}, {temp: 215}]},
+                    flow: {max_flow: 20, temp: 215}, pa: {k: 0.04, temp: 215}, retract: {length: 0.6},
+                    flow_ratio: {value: 0.98}};
+      const sig = W.orcaSig(full);
+      return {
+        none: ids(none), nonePreview: none.slice(1).every(x => x.preview),
+        fresh: ids(st(fresh)), freshCur: W.wizardCurrent(st(fresh, null, {material: 'PLA', tool: 0})),
+        skipped: ids(st(fresh, {skip: {temps: true, load: true}})),
+        full: ids(st(full, {skip: {}, sig: sig, sigDate: '2026-12-15'}, {material: 'PLA', tool: 0})),
+        fullCur: W.wizardCurrent(st(full, {skip: {}, sig: sig}, {material: 'PLA', tool: 0})),
+        hotter: ids(st(Object.assign({}, full, {temp: 225}), {skip: {}, sig: sig}, {material: 'PLA', tool: 0})),
+      };
+    }""")
+    assert r["none"].startswith("ident:todo") and r["nonePreview"]
+    assert r["fresh"] == ("ident:ok load:todo temps:opt flow:todo pa:todo retract:opt orca:todo "
+                          "ratio:opt final:todo")
+    assert r["freshCur"] == 2            # loaded: the temperature comes next
+    assert "load:ok temps:skip flow:todo" in r["skipped"]
+    assert r["full"] == ("ident:ok load:ok temps:ok flow:ok pa:ok retract:ok orca:ok ratio:ok final:ok")
+    assert r["fullCur"] == -1
+    # the profile temperature changed: flow and K to redo, Orca profile out of date
+    assert "flow:redo pa:redo" in r["hotter"] and r["hotter"].endswith("final:redo")
+    assert not errors, errors
+
+
+def test_wizard_new_filament(server, browser):
+    """Create a profile from the path, confirm the load, skip a step, run a
+    measurement, and find the path again after a reload."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.click("#btn-wizard")
+    pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=ident]")
+    assert len(pg.query_selector_all("#wizard .wiz-step.preview")) == 8
+    pg.click("#wizard .wiz-step.current button.primary")
+    pg.fill("#dlg-body input[name=NAME]", "wiz pla")
+    pg.fill("#dlg-body input[name=MATERIAL]", "PLA")
+    pg.fill("#dlg-body input[name=TEMP]", "215")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#wizard .wiz-step.current[data-step=load]", timeout=10000)
+    assert pg.input_value("#wiz-profile") == "WIZ_PLA"
+    assert "215 °C" in pg.inner_text("#wizard .wiz-step[data-step=ident]")
+    # the INDX says ABS is loaded: confirm by hand
+    pg.click("#wizard .wiz-step.current button.primary")
+    pg.wait_for_selector("#wizard .wiz-step.current[data-step=temps]")
+    pg.click("#wizard .wiz-step.current button:has-text('Passer')")
+    pg.wait_for_selector("#wizard .wiz-step.current[data-step=flow]")
+    assert "passé" in pg.inner_text("#wizard .wiz-step[data-step=temps]")
+    # run the max flow from the path: the confirmation warns about ABS
+    pg.click("#wizard .wiz-step.current button.primary")
+    body = pg.inner_text("#dlg-body")
+    assert "INDX_MAX_FLOW FILAMENT=WIZ_PLA TEMP=215" in body and "ABS" in body
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#run:not([hidden])", timeout=5000)
+    assert "Débit max · WIZ_PLA" in pg.inner_text("#run-title")
+    pg.wait_for_selector("#wizard .wiz-step.current[data-step=pa]", timeout=60000)
+    assert "mm³/s à 215 °C" in pg.inner_text("#wizard .wiz-step[data-step=flow]")
+    # kept in the browser
+    pg.reload()
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=pa]", timeout=10000)
+    pg.click("#wiz-close")
+    assert pg.is_hidden("#wizard")
     assert not errors, errors

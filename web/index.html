@@ -37,20 +37,19 @@
     </div>
     <button type="button" id="btn-chamber-skip">Passer l'attente</button>
   </div>
+  <div id="run" class="card run" hidden>
+    <div class="run-head">
+      <div>
+        <div id="run-title" class="run-title">Mesure en cours</div>
+        <div id="run-state" class="muted"></div>
+      </div>
+      <button type="button" id="btn-estop" class="danger" title="Arrêt d'urgence de l'imprimante (M112)">Arrêt d'urgence</button>
+    </div>
+    <div class="progress" aria-hidden="true"><div id="run-bar"></div></div>
+    <pre id="run-log" class="log" aria-live="polite"></pre>
+  </div>
   <section id="tab-measure" role="tabpanel">
     <div id="banner" class="banner" hidden></div>
-
-    <div id="run" class="card run" hidden>
-      <div class="run-head">
-        <div>
-          <div id="run-title" class="run-title">Mesure en cours</div>
-          <div id="run-state" class="muted"></div>
-        </div>
-        <button type="button" id="btn-estop" class="danger" title="Arrêt d'urgence de l'imprimante (M112)">Arrêt d'urgence</button>
-      </div>
-      <div class="progress" aria-hidden="true"><div id="run-bar"></div></div>
-      <pre id="run-log" class="log" aria-live="polite"></pre>
-    </div>
 
     <div class="cards">
       <form id="form-pa" class="card" autocomplete="off">
@@ -121,13 +120,27 @@
   </section>
 
   <section id="tab-profiles" role="tabpanel" hidden>
+    <div class="card wizard" id="wizard" hidden>
+      <div class="detail-head">
+        <div>
+          <h2>Parcours nouveau filament</h2>
+          <p class="muted small" style="margin:0">Facultatif : les mesures et réglages d'un filament dans le bon ordre. Chaque étape peut être refaite ou passée ; l'état vient du profil.</p>
+        </div>
+        <div class="actions">
+          <label class="small wiz-pick">Filament <select id="wiz-profile"></select></label>
+          <button type="button" id="wiz-close">Fermer</button>
+        </div>
+      </div>
+      <p id="wiz-progress" class="small"></p>
+      <div id="wiz-body"></div>
+    </div>
     <div class="card">
       <div class="detail-head">
         <div>
           <h2>Profils de filament</h2>
           <p class="muted small" style="margin:0">Le K et le débit max de chaque filament, enregistrés après chaque mesure ou saisis à la main. Les noms suivent les matériaux de l'INDX. <code>INDX_AUTO_PA_USE</code> applique le K du filament chargé (par exemple dans ton PRINT_START).</p>
         </div>
-        <div class="actions"><button type="button" id="btn-new-profile" class="primary">Nouveau profil</button></div>
+        <div class="actions"><button type="button" id="btn-wizard" title="Les étapes dans l'ordre, pour un nouveau filament ou un profil à compléter">Parcours guidé</button><button type="button" id="btn-new-profile" class="primary">Nouveau profil</button></div>
       </div>
       <p id="prof-loaded" class="small"></p>
       <div id="prof-list" class="table-wrap"></div>

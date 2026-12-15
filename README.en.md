@@ -47,6 +47,7 @@
    - [Profiles fill themselves](#profiles-fill-themselves)
    - [Filament and temperature of a measurement](#filament-and-temperature-of-a-measurement)
    - [Applying a profile's K](#applying-a-profiles-k)
+   - [Guided path for a new filament](#guided-path-for-a-new-filament)
    - [Managing profiles](#managing-profiles)
    - [Filament brand (Open Filament Database)](#filament-brand-open-filament-database)
    - [OrcaSlicer profile](#orcaslicer-profile)
@@ -197,10 +198,10 @@ INDX_AUTO_PA TEMP=215 FILAMENT=PLA
 INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 ```
 
-For one filament, in this order: `INDX_FLOW_TEMPS ... PA=1` (temperature,
-then K), Orca's flow ratio test (typed into the profile),
-`INDX_RETRACT_TEST`, then the profile's **Orca** button to import the
-filament profile into Orca. As the first line of Orca's start G-code,
+For a new filament, the **Guided path** button of the Profiles tab gives the
+steps in order (see [Guided path](#guided-path-for-a-new-filament)):
+temperature, max flow, K, retraction, import into Orca, Orca's flow ratio
+test, final Orca profile. As the first line of Orca's start G-code,
 `INDX_AUTO_PA_CHECK QUIET=1` flags every print whose settings do not follow
 the measurements.
 
@@ -739,9 +740,46 @@ or in the slicer's filament start G-code.
 Max flow is not applied in Klipper: it is a slicer setting (max volumetric
 speed of the filament profile).
 
+### Guided path for a new filament
+
+Optional. The **Guided path** button of the Profiles tab opens the steps of
+a filament in the order in which the measurements agree with each other.
+Each step shows its state, what it does and a button to run it; the next
+one to do is highlighted.
+
+| # | Step | What it runs | Done when |
+|---|---|---|---|
+| 1 | Identify the filament | the **New profile** dialog: name, INDX material, brand (Open Filament Database), temperature | the profile exists and has a temperature |
+| 2 | Load the filament | nothing: load it with the INDX macro, then **It is loaded** | the INDX reports this filament in the tool, or you confirmed it |
+| 3 | Choose the temperature (optional) | `INDX_FLOW_TEMPS` | a temperature is chosen |
+| 4 | Max flow | `INDX_MAX_FLOW` | measured at the profile temperature |
+| 5 | Pressure advance | `INDX_AUTO_PA` | K measured at the profile temperature |
+| 6 | Retraction (optional) | `INDX_RETRACT_TEST` | measured |
+| 7 | Import the profile into Orca | the Orca profile to download | downloaded once |
+| 8 | Flow ratio (optional) | the **Edit** dialog, after Orca's Flow rate test printed with this profile | typed in |
+| 9 | Final Orca profile | the Orca profile, to import again (same name), and `INDX_AUTO_PA_CHECK QUIET=1` to put at the top of Orca's start G-code | downloaded since the last measurement |
+
+Good to know:
+
+* **The state comes from the profile**, so measurements made elsewhere
+  (Measure tab, console) count too. If the profile temperature changes, the
+  max flow and K go back to **to redo**, and so does the final Orca profile.
+* Each measurement gets `TEMP=` (the profile temperature): a nozzle already
+  hot at another temperature does not change it.
+* Before starting, the confirmation shows the command and warns when the
+  INDX reports another filament in the tool.
+* The measurement is followed in the card at the top of the page, whatever
+  the tab, with the emergency stop.
+* **Skip** jumps over a step, **Resume** brings it back; a done step can be
+  redone. The **Filament** list resumes the path of an existing profile.
+* What the printer cannot know (filament confirmed, steps skipped, Orca
+  profile downloaded) is kept in the browser.
+* `INDX_FLOW_TEMPS` saves the max flow too: after step 3, step 4 is usually
+  already done.
+
 ### Managing profiles
 
-In the **Profils** tab of the interface, or in the console:
+In the **Profiles** tab of the interface, or in the console:
 
 ```
 INDX_AUTO_PA_PROFILE                                  # the list
@@ -796,7 +834,7 @@ PRODUCT="PLA+ 2.0" TEMP_MIN=205 TEMP_MAX=235 DENSITY=1.23`, and
 
 ### OrcaSlicer profile
 
-In the **Profils** tab, the **Orca** button of a profile shows the settings
+In the **Profiles** tab, the **Orca** button of a profile shows the settings
 to put in Orca, with where each value comes from, and downloads a filament
 profile ready to import (File, Import, Import Configs). Orca cannot read
 profiles from the printer: you import the file, or copy the values by hand.
@@ -907,7 +945,8 @@ The **EN** / **FR** button switches the language (see
   confirmation that shows the exact command.
 * **During the measurement**: the stage (homing, heating, sweep,
   analysis), a progress bar, Klipper's messages and an **emergency stop**
-  button (M112).
+  button (M112), in a card at the top of the page that stays visible in
+  every tab.
 * At the end, the page opens the new measurement in the Results tab.
 
 Buttons are greyed out while a measurement or a print is running.
@@ -926,6 +965,8 @@ Buttons are greyed out while a measurement or a print is running.
   and the filament profile to import, see
   [OrcaSlicer profile](#orcaslicer-profile)), **Edit**,
   **Delete**;
+* **Guided path**, the steps of a new filament in order (see
+  [Guided path](#guided-path-for-a-new-filament));
 * **New profile**, for a filament not measured yet; in a
   profile's dialog, the brand search in the Open Filament Database (see
   [Filament brand](#filament-brand-open-filament-database)) and the flow
@@ -1782,7 +1823,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_eddy_check.py` | scanner diagnosis: clean signal, touching nozzle, passing jump, weak signal far from the bed, noise, missing data; `SAVE=1`: steps read again, table in Kalico's format |
 | `test_heatsink.py` | speed cap, `on_temp` threshold, Kalico's rules kept, stuck detection, board protection, against a copy of Kalico's fan |
 | `test_config.py` | documented options known to the module, extension declaration following the INDX Suite's rules, no value cut by a `;` or a `#`, macros that compile as in Klipper |
-| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button |
+| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button, guided path (step states, profile created, step skipped, measurement run, resumed after a reload) |
 | `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
 | `test_docs.py` | every link of the French and English READMEs leads to a section or a file that exists, and every section is in the table of contents |
 

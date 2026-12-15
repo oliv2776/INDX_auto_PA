@@ -61,7 +61,7 @@
     var b = $('dlg-body');
     b.innerHTML = '';
     (Array.isArray(body) ? body : [body]).forEach(function (p) {
-      b.appendChild(typeof p === 'string' ? h('p', { text: p }) : p);
+      if (p) b.appendChild(typeof p === 'string' ? h('p', { text: p }) : p);
     });
     var ok = $('dlg-ok');
     ok.textContent = okLabel || 'OK';
@@ -177,7 +177,7 @@
     $('run').hidden = !show;
     if (show) {
       var a = busy || {};
-      $('run-title').textContent = running ? (running.kind === 'flow' ? tx('Mesure du débit max') : tx('Mesure du pressure advance')) : tx('Mesure en cours');
+      $('run-title').textContent = running ? (running.title || (running.kind === 'flow' ? tx('Mesure du débit max') : tx('Mesure du pressure advance'))) : tx('Mesure en cours');
       var label = STATES[a.state] || (running ? tx('Envoi de la commande…') : a.state);
       var bar = $('run-bar');
       if ((a.state === 'sweep' || a.state === 'flow') && a.eta_s > 0 && typeof a.elapsed_s === 'number') {
@@ -192,6 +192,7 @@
       $('run-state').textContent = label;
     }
     updateChamber();
+    renderWizardIfChanged();
     renderCheck();
     fillDefaults();
     refreshProfiles();
@@ -829,6 +830,7 @@
     $('prof-count').textContent = n ? '(' + n + ')' : '';
     updateHints();
     if (!$('tab-profiles').hidden) renderProfiles();
+    renderWizardIfChanged();
     fillCheckProfiles();
     if (calData) renderCalib();
   }
@@ -913,7 +915,7 @@
     return h('label', {}, [label, input]);
   }
 
-  function editProfile(name) {
+  function editProfile(name, onSaved) {
     var p = name ? profiles()[name] : null;
     var picked = null;                         // a filament picked in the database
     var form = h('div', { 'class': 'fields', style: 'grid-template-columns:1fr 1fr' }, [
@@ -991,8 +993,10 @@
       if (note !== ((p && p.note) || '') ) parts.push('NOTE="' + note + '"');
       if (drop && drop.querySelector('input').checked) parts.push('CLEAR=BRAND');
       else if (picked) parts = parts.concat(brandParams(picked));
-      mr.gcode(parts.join(' ')).then(function () { toast(tx('Profil ') + nm + tx(' enregistré')); })
-        .catch(function (e) { toast(e.message, true); });
+      mr.gcode(parts.join(' ')).then(function () {
+        toast(tx('Profil ') + nm + tx(' enregistré'));
+        if (onSaved) onSaved(nm);
+      }).catch(function (e) { toast(e.message, true); });
     });
   }
 
@@ -1025,6 +1029,288 @@
           .catch(function (e) { toast(e.message, true); });
       });
   }
+
+  // ---------------------------------------------- guided path (new filament)
+  // Optional: the steps for a filament, in the order that makes the
+  // measurements agree (temperature, then the flow and K at it, then the
+  // retraction, then Orca). Each step's state comes from the profile; only
+  // what the printer cannot know (filament confirmed loaded, steps skipped,
+  // Orca profile downloaded) is kept in this browser.
+  var WIZ_KEY = 'iap.wizard';
+  var wiz = (function () {
+    try { return JSON.parse(window.localStorage.getItem(WIZ_KEY)) || {}; } catch (e) { return {}; }
+  })();
+  if (!wiz.data) wiz.data = {};
+  function wizSave() {
+    try { window.localStorage.setItem(WIZ_KEY, JSON.stringify(wiz)); } catch (e) { /* the page forgets it */ }
+  }
+  function wizMem(name) {
+    if (!wiz.data[name]) wiz.data[name] = { skip: {} };
+    if (!wiz.data[name].skip) wiz.data[name].skip = {};
+    return wiz.data[name];
+  }
+  // what the Orca profile is made of: a change means downloading it again
+  function orcaSig(p) {
+    p = p || {};
+    return JSON.stringify([p.temp || null, p.pa && p.pa.k, p.flow && p.flow.max_flow, p.retract && p.retract.length,
+      p.flow_ratio && p.flow_ratio.value, p.brand && p.brand.orca, p.material || null]);
+  }
+  function near(a, b) { return a == null || b == null || Math.abs(a - b) <= 2.5; }
+
+  // [{id, title, why, state: ok|todo|redo|opt|skip, summary, optional, cmd}]
+  // ctx: {loaded, temp: [t, source] | null, mem: {skip, sig, sigDate}}
+  function wizardSteps(name, p, ctx) {
+    ctx = ctx || {};
+    var mem = ctx.mem || { skip: {} };
+    var skip = mem.skip || {};
+    var l = ctx.loaded || {};
+    var steps = [];
+    function add(o) {
+      if (o.state !== 'ok' && skip[o.id] && o.id !== 'ident') o.state = 'skip';
+      steps.push(o);
+    }
+    var t = ctx.temp || null;
+    var pt = p ? (p.temp || (t ? t[0] : null)) : null;
+
+    add({ id: 'ident', title: tx('Identifier le filament'),
+      why: tx('Un nom (un mot), le matériau de l\'INDX et, si tu la trouves, la marque : elle donne la plage de température du fabricant et le profil parent d\'Orca. Il faut aussi une température de départ.'),
+      state: !p ? 'todo' : (pt ? 'ok' : 'todo'),
+      summary: !p ? tx('pas encore de profil')
+        : !pt ? tx('pas de température : donne-la avec Modifier')
+        : [p.material && p.material !== name ? p.material : null, Math.round(pt) + ' °C' + (p.temp ? '' : ' (' + t[1] + ')'),
+           p.brand && (p.brand.brand || p.brand.product) ? [p.brand.brand, p.brand.product].filter(Boolean).join(' ') : tx('sans marque')]
+          .filter(Boolean).join(' · ') });
+    // no profile yet: the rest of the path, as a preview
+    var preview = !p;
+    if (preview) p = {};
+    // the profile temperature, given: a nozzle already hot would set another
+    var tp = pt ? ' TEMP=' + Math.round(pt) : '';
+
+    var isLoaded = !!(l.material && (l.material === name || l.material === p.material));
+    add({ id: 'load', title: tx('Charger le filament'),
+      why: tx('Les mesures extrudent ce qui est dans l\'outil sur la tête : charge ce filament avec la macro de chargement de l\'INDX, rien sous la buse.'),
+      state: isLoaded || skip.load ? 'ok' : 'todo',
+      summary: isLoaded ? tx('chargé dans T') + l.tool
+        : skip.load ? tx('confirmé dans cette page')
+        : l.material ? tx('l\'INDX indique ') + l.material + tx(' dans T') + l.tool : tx('l\'INDX ne sait pas ce qui est chargé') });
+
+    var tt = p.temps || {};
+    add({ id: 'temps', title: tx('Choisir la température'), optional: true,
+      why: tx('INDX_FLOW_TEMPS mesure le débit max à plusieurs températures autour de celle du profil (dans la plage du fabricant) et garde la plus basse qui fond assez vite. Environ 1 min par température plus la chauffe. Il enregistre aussi le débit max.'),
+      state: tt.chosen ? 'ok' : 'opt',
+      summary: tt.chosen ? Math.round(tt.chosen) + tx(' °C retenus (testé ') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)'
+        : tx('température du profil : ') + (pt ? Math.round(pt) + ' °C' : '–'),
+      cmd: 'INDX_FLOW_TEMPS FILAMENT=' + name + tp });
+
+    var fl = p.flow || {};
+    add({ id: 'flow', title: tx('Débit max'),
+      why: tx('La limite de fusion de la hotend à la température du profil. La vitesse volumétrique max d\'Orca en découle (70 % de la limite). Environ 1 min.'),
+      state: fl.max_flow == null ? 'todo' : near(fl.temp, p.temp) ? 'ok' : 'redo',
+      summary: fl.max_flow == null ? tx('pas mesuré')
+        : num(fl.max_flow, 1) + ' mm³/s' + (fl.temp ? tx(' à ') + Math.round(fl.temp) + ' °C' : '') +
+          (near(fl.temp, p.temp) ? '' : tx(' : le profil est à ') + Math.round(p.temp) + ' °C'),
+      cmd: 'INDX_MAX_FLOW FILAMENT=' + name + tp });
+
+    var pa = p.pa || {};
+    add({ id: 'pa', title: tx('Pressure advance'),
+      why: tx('Le K dépend de la température : il se mesure une fois celle-ci choisie. Environ 3 min, extrusion dans le vide.'),
+      state: pa.k == null ? 'todo' : near(pa.temp, p.temp) ? 'ok' : 'redo',
+      summary: pa.k == null ? tx('pas mesuré')
+        : 'K ' + num(pa.k, 4) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') +
+          (near(pa.temp, p.temp) ? '' : tx(' : le profil est à ') + Math.round(p.temp) + ' °C'),
+      cmd: 'INDX_AUTO_PA FILAMENT=' + name + tp });
+
+    var rt = p.retract || {};
+    add({ id: 'retract', title: tx('Rétraction'), optional: true,
+      why: tx('Après le pressure advance, qui réduit la rétraction nécessaire. Environ 40 s et une dizaine de centimètres de filament. Un point de départ, à vérifier avec le test de rétraction d\'Orca.'),
+      state: rt.length == null ? 'opt' : 'ok',
+      summary: rt.length == null ? tx('pas mesurée') : num(rt.length, 2) + ' mm' + (rt.speed ? tx(' à ') + Math.round(rt.speed) + ' mm/s' : ''),
+      cmd: 'INDX_RETRACT_TEST FILAMENT=' + name + tp });
+
+    var sig = orcaSig(p);
+    add({ id: 'orca', title: tx('Importer le profil dans Orca'),
+      why: tx('Télécharge le profil filament, puis dans Orca : Fichier, Importer, Importer des configurations. Le test de flow ratio de l\'étape suivante se fait avec ce profil.'),
+      state: mem.sig ? 'ok' : 'todo',
+      summary: mem.sig ? tx('téléchargé le ') + dateShort(mem.sigDate) : tx('pas encore téléchargé') });
+
+    var fr = p.flow_ratio || {};
+    add({ id: 'ratio', title: tx('Flow ratio (test d\'Orca)'), optional: true,
+      why: tx('La cellule de charge voit une pression, pas le volume déposé. Dans Orca, avec le profil importé : Calibration, Flow rate ; imprime le test puis saisis ici le flow ratio trouvé.'),
+      state: fr.value != null ? 'ok' : 'opt',
+      summary: fr.value != null ? num(fr.value, 3) : tx('pas saisi') });
+
+    add({ id: 'final', title: tx('Profil Orca final'),
+      why: tx('Télécharge à nouveau le profil, qui reprend maintenant toutes les mesures, et importe-le dans Orca à la place du premier (même nom). Dans Orca, mets INDX_AUTO_PA_CHECK QUIET=1 en première ligne du G-code de démarrage de l\'imprimante : chaque impression dont les réglages ne suivent pas les mesures sera signalée.'),
+      state: mem.sig === sig ? 'ok' : mem.sig ? 'redo' : 'todo',
+      summary: mem.sig === sig ? tx('à jour (téléchargé le ') + dateShort(mem.sigDate) + ')'
+        : mem.sig ? tx('les mesures ont changé depuis le dernier téléchargement') : tx('pas encore téléchargé') });
+    if (preview) steps.forEach(function (x, i) { if (i) { x.preview = true; x.summary = ''; if (x.state === 'ok') x.state = 'todo'; } });
+    return steps;
+  }
+  function wizardCurrent(steps) {
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].state !== 'ok' && steps[i].state !== 'skip') return i;
+    }
+    return -1;
+  }
+
+  var WIZ_STATE = { ok: tx('fait'), todo: tx('à faire'), redo: tx('à refaire'), opt: tx('pas fait'), skip: tx('passé') };
+  var wizKey = null;
+  function renderWizardIfChanged() {
+    var key = JSON.stringify([wiz.open, wiz.name, wiz.name ? profiles()[wiz.name] : null, loaded(), !!(running || busyState()),
+      klippyReady(), printing(), IapLang.lang]);
+    if (key === wizKey) return;
+    wizKey = key;
+    renderWizard();
+  }
+  function openWizard(name) {
+    wiz.open = true;
+    wiz.name = name || null;
+    wizSave();
+    showTab('profiles');
+    renderWizard();
+    $('wizard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function closeWizard() {
+    wiz.open = false;
+    wizSave();
+    renderWizard();
+  }
+  function wizardRun(step, name) {
+    var l = loaded(), p = profiles()[name] || {};
+    var other = l.material && l.material !== name && l.material !== p.material;
+    ask(step.title + ' · ' + name, [
+      step.why,
+      other ? h('p', { 'class': 'warn' }, [tx('Attention : l\'INDX indique ') + l.material + tx(' dans T') + l.tool + tx('. La mesure extrude ce qui est vraiment dans l\'outil.')]) : null,
+      tx('Vérifie : un outil sur la tête, le filament chargé, rien sous la buse. La mesure se suit en haut de la page ; l\'arrêt d\'urgence y est aussi.'),
+      h('p', {}, [h('code', { text: step.cmd })])
+    ], tx('Lancer')).then(function (ok) {
+      if (!ok) return;
+      running = { kind: step.id === 'flow' || step.id === 'temps' ? 'flow' : 'pa', title: step.title + ' · ' + name, started: Date.now() };
+      $('run-log').innerHTML = '';
+      logLine('> ' + step.cmd);
+      updateStatus();
+      mr.gcode(step.cmd).then(function () {
+        logLine(tx('Terminé.'));
+        toast(step.cmd + tx(' : terminé'));
+      }).catch(function (err) {
+        logLine('!! ' + err.message, true);
+        toast(err.message, true);
+      }).then(function () {
+        running = null;
+        updateStatus();
+        loadResults();
+      });
+    });
+  }
+  function wizardDownload(name) {
+    orcaProfile(name).then(function (ok) {
+      if (!ok) return;
+      var m = wizMem(name);
+      m.sig = orcaSig(profiles()[name]);
+      m.sigDate = new Date().toISOString();
+      wizSave();
+      wizKey = null;
+      renderWizardIfChanged();
+    });
+  }
+  function wizardSkip(name, id, on) {
+    var m = wizMem(name);
+    if (on) m.skip[id] = true; else delete m.skip[id];
+    wizSave();
+    wizKey = null;
+    renderWizardIfChanged();
+  }
+
+  function renderWizard() {
+    var card = $('wizard');
+    if (!card) return;
+    card.hidden = !wiz.open;
+    if (!wiz.open) return;
+    var box = $('wiz-body');
+    box.innerHTML = '';
+    var sel = $('wiz-profile');
+    sel.innerHTML = '';
+    sel.appendChild(h('option', { value: '', text: tx('nouveau filament') }));
+    Object.keys(profiles()).sort().forEach(function (n) { sel.appendChild(h('option', { value: n, text: n })); });
+    var name = wiz.name && profiles()[wiz.name] ? wiz.name : (wiz.name || '');
+    sel.value = profiles()[name] ? name : '';
+    var p = name ? profiles()[name] : null;
+    if (name && !p) {
+      box.appendChild(h('p', { 'class': 'muted', text: tx('Profil ') + name + tx(' : en attente de l\'imprimante…') }));
+      return;
+    }
+    var steps = wizardSteps(name, p, { loaded: loaded(), temp: name ? autoTemp(name) : null, mem: name ? wizMem(name) : { skip: {} } });
+    var cur = wizardCurrent(steps);
+    var all = steps.length;
+    var done = steps.filter(function (x) { return x.state === 'ok' || x.state === 'skip'; }).length;
+    var busy = !!(running || busyState());
+    $('wiz-progress').textContent = p ? done + tx(' étapes sur ') + all + (cur < 0 ? tx(' : profil prêt.') : '') : '';
+    if (busy) {
+      box.appendChild(h('div', { 'class': 'banner' }, [tx('Une mesure est en cours : la suite attend sa fin. Elle se suit en haut de la page.')]));
+    }
+    var ol = h('ol', { 'class': 'wiz-steps' });
+    steps.forEach(function (x, i) {
+      var open = i === cur;
+      var acts = [];
+      if (x.preview) open = false;
+      function btn(label, fn, primary, needsIdle) {
+        var b = h('button', { type: 'button', 'class': (primary ? 'primary ' : '') + (open ? '' : 'small'), text: label, onclick: fn });
+        if (needsIdle) b.setAttribute('data-needs-idle', '1');
+        acts.push(b);
+        return b;
+      }
+      if (x.preview) {
+        // nothing to do before the profile exists
+      } else if (x.id === 'ident') {
+        if (!p) btn(tx('Créer le profil'), function () { editProfile(null, function (nm) { wiz.name = nm; wizSave(); wizKey = null; renderWizardIfChanged(); }); }, true);
+        else btn(tx('Modifier'), function () { editProfile(name); }, open);
+      } else if (x.id === 'load') {
+        if (x.state !== 'ok') btn(tx('C\'est chargé'), function () { wizardSkip(name, 'load', true); }, open);
+        else if (wizMem(name).skip.load) btn(tx('Annuler'), function () { wizardSkip(name, 'load', false); });
+      } else if (x.cmd) {
+        if (open || x.state === 'ok' || x.state === 'redo') {
+          btn(x.state === 'ok' ? tx('Refaire') : tx('Lancer'), function () { wizardRun(x, name); }, open, true);
+        }
+      } else if (x.id === 'orca' || x.id === 'final') {
+        if (open || x.state !== 'ok') btn(tx('Télécharger le profil Orca'), function () { wizardDownload(name); }, open);
+      } else if (x.id === 'ratio') {
+        btn(x.state === 'ok' ? tx('Changer') : tx('Saisir le flow ratio'), function () { editProfile(name); }, open);
+      }
+      if (!x.preview && x.id !== 'ident' && x.id !== 'final' && x.state !== 'ok') {
+        if (x.state === 'skip') btn(tx('Reprendre'), function () { wizardSkip(name, x.id, false); });
+        else if (open && x.id !== 'load') btn(tx('Passer'), function () { wizardSkip(name, x.id, true); });
+      }
+      var li = h('li', { 'class': 'wiz-step ' + x.state + (open ? ' current' : '') + (x.preview ? ' preview' : ''), 'data-step': x.id }, [
+        h('div', { 'class': 'wiz-num', text: String(i + 1) }),
+        h('div', { 'class': 'wiz-main' }, [
+          h('div', { 'class': 'wiz-head' }, [
+            h('b', { text: x.title }), x.optional ? h('span', { 'class': 'muted small', text: tx(' (facultatif)') }) : null,
+            x.preview ? null : h('span', { 'class': 'state ' + ({ ok: 'ok', todo: 'todo', redo: 'todo', opt: 'none', skip: 'info' }[x.state]), text: WIZ_STATE[x.state] })]),
+          x.summary ? h('div', { 'class': 'muted small', text: x.summary }) : null,
+          open ? h('p', { 'class': 'small wiz-why', text: x.why }) : null,
+          open && x.id === 'final' ? h('p', { 'class': 'small' }, [tx('G-code de démarrage d\'Orca, première ligne : '), h('code', { text: 'INDX_AUTO_PA_CHECK QUIET=1' })]) : null,
+          acts.length ? h('div', { 'class': 'actions' }, acts) : null
+        ])
+      ]);
+      ol.appendChild(li);
+    });
+    box.appendChild(ol);
+    if (p && cur < 0) {
+      box.appendChild(h('p', { 'class': 'small wiz-done', text: tx('Profil ') + name + tx(' prêt : Orca imprime avec tes mesures. Une étape peut être refaite à tout moment.') }));
+    }
+    if (!p) {
+      box.appendChild(h('p', { 'class': 'muted small', text: tx('Ou choisis un profil existant dans la liste pour reprendre son parcours.') }));
+    }
+    updateIdleButtons();
+  }
+  function updateIdleButtons() {
+    var can = klippyReady() && st.indx_auto_pa !== null && !printing() && !busyState() && !running;
+    document.querySelectorAll('#wizard [data-needs-idle]').forEach(function (b) { b.disabled = !can; });
+  }
+  $('btn-wizard').onclick = function () { openWizard(null); };
+  $('wiz-close').onclick = closeWizard;
+  $('wiz-profile').onchange = function () { wiz.name = this.value || null; wizSave(); wizKey = null; renderWizardIfChanged(); };
 
   // "save into the profile" on a saved measurement
   function profileButton(r, what, value) {
@@ -1386,7 +1672,7 @@
   function orcaProfile(n, base) {
     var p = profiles()[n];
     var br = p.brand || {};
-    Promise.all([
+    return Promise.all([
       br.ofd && !base ? ofdPreset(br.ofd).catch(function (e) { return { __error: e.message }; }) : null,
       orcaLibrary()
     ]).then(function (got) {
@@ -1423,8 +1709,9 @@
       return ask(base ? tx('Corriger « ') + base.name + tx(' »') : tx('Profil Orca : ') + n, [box], tx('Télécharger le .json')).then(function (ok) {
         $('dlg').classList.remove('wide');
         if (ok) { downloadJson(o.file, o.json); toast(o.file + tx(' téléchargé')); }
+        return !!ok;
       });
-    }).catch(function (e) { toast(e.message, true); });
+    }).catch(function (e) { toast(e.message, true); return false; });
   }
 
 
@@ -1839,5 +2126,6 @@
   updateStatus();
   mr.connect();
   window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca, ofdSearch: ofdSearch,
-                  orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn };   // for debugging from the console
+                  orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn,
+                  wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig };   // for debugging from the console
 })();

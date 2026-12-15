@@ -47,6 +47,7 @@
    - [Un profil se remplit tout seul](#un-profil-se-remplit-tout-seul)
    - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
    - [Appliquer le K d'un profil](#appliquer-le-k-dun-profil)
+   - [Parcours guidé d'un nouveau filament](#parcours-guidé-dun-nouveau-filament)
    - [Gérer les profils](#gérer-les-profils)
    - [Marque du filament (Open Filament Database)](#marque-du-filament-open-filament-database)
    - [Profil pour OrcaSlicer](#profil-pour-orcaslicer)
@@ -197,10 +198,11 @@ INDX_AUTO_PA TEMP=215 FILAMENT=PLA
 INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 ```
 
-Pour un filament, dans l'ordre : `INDX_FLOW_TEMPS ... PA=1` (température
-puis K), le test de flow ratio d'Orca (saisi dans le profil),
-`INDX_RETRACT_TEST`, puis le bouton **Orca** du profil pour importer le
-profil filament dans Orca. En première ligne du G-code de démarrage d'Orca,
+Pour un nouveau filament, le bouton **Parcours guidé** de l'onglet Profils
+donne les étapes dans l'ordre (voir
+[Parcours guidé](#parcours-guidé-dun-nouveau-filament)) : température, débit
+max, K, rétraction, import dans Orca, test de flow ratio d'Orca, profil Orca
+final. En première ligne du G-code de démarrage d'Orca,
 `INDX_AUTO_PA_CHECK QUIET=1` signale chaque impression dont les réglages ne
 suivent pas les mesures.
 
@@ -748,6 +750,44 @@ appelle `INDX_AUTO_PA_USE QUIET=1` **après** lui : à la fin de ton
 Le débit max ne s'applique pas dans Klipper : c'est un réglage du slicer
 (débit volumique max du profil filament).
 
+### Parcours guidé d'un nouveau filament
+
+Facultatif. Le bouton **Parcours guidé** de l'onglet Profils ouvre les
+étapes d'un filament dans l'ordre où les mesures s'accordent entre elles.
+Chaque étape montre son état, ce qu'elle fait et un bouton pour la lancer ;
+la suivante à faire est mise en avant.
+
+| # | Étape | Ce qu'elle lance | Fait quand |
+|---|---|---|---|
+| 1 | Identifier le filament | la fenêtre **Nouveau profil** : nom, matériau INDX, marque (Open Filament Database), température | le profil existe et a une température |
+| 2 | Charger le filament | rien : charge-le avec la macro de l'INDX, puis **C'est chargé** | l'INDX indique ce filament dans l'outil, ou tu l'as confirmé |
+| 3 | Choisir la température (facultatif) | `INDX_FLOW_TEMPS` | une température est retenue |
+| 4 | Débit max | `INDX_MAX_FLOW` | mesuré à la température du profil |
+| 5 | Pressure advance | `INDX_AUTO_PA` | K mesuré à la température du profil |
+| 6 | Rétraction (facultatif) | `INDX_RETRACT_TEST` | mesurée |
+| 7 | Importer le profil dans Orca | le profil Orca à télécharger | téléchargé une fois |
+| 8 | Flow ratio (facultatif) | la fenêtre **Modifier**, après le test Flow rate d'Orca imprimé avec ce profil | saisi |
+| 9 | Profil Orca final | le profil Orca, à réimporter (même nom), et `INDX_AUTO_PA_CHECK QUIET=1` à mettre en tête du G-code de démarrage d'Orca | téléchargé depuis la dernière mesure |
+
+À savoir :
+
+* **L'état vient du profil**, donc des mesures faites ailleurs (onglet
+  Mesurer, console) comptent aussi. Si la température du profil change, le
+  débit max et le K repassent à **à refaire**, et le profil Orca final aussi.
+* Chaque mesure reçoit `TEMP=` (la température du profil) : une buse déjà
+  chaude à une autre température ne la change pas.
+* Avant de lancer, la fenêtre de confirmation montre la commande et
+  prévient si l'INDX indique un autre filament dans l'outil.
+* La mesure se suit dans la carte en haut de la page, quel que soit
+  l'onglet, avec l'arrêt d'urgence.
+* **Passer** saute une étape, **Reprendre** la remet ; une étape faite peut
+  être refaite. La liste **Filament** reprend le parcours d'un profil
+  existant.
+* Ce que l'imprimante ne peut pas savoir (filament confirmé, étapes
+  passées, profil Orca téléchargé) est gardé dans le navigateur.
+* `INDX_FLOW_TEMPS` enregistre aussi le débit max : après l'étape 3,
+  l'étape 4 est en général déjà faite.
+
 ### Gérer les profils
 
 Dans l'onglet **Profils** de l'interface, ou dans la console :
@@ -917,7 +957,8 @@ cours.
   confirmation qui affiche la commande exacte.
 * **Pendant la mesure** : l'étape (origine, chauffe, balayage, analyse),
   une barre de progression, les messages de Klipper et un bouton d'**arrêt
-  d'urgence** (M112).
+  d'urgence** (M112), dans une carte en haut de la page qui reste visible
+  dans tous les onglets.
 * À la fin, la page ouvre la nouvelle mesure dans l'onglet Résultats.
 
 Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
@@ -933,6 +974,8 @@ Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
   formulaire pré-rempli avec ce filament), **Orca** (les réglages et le
   profil filament à importer, voir [Profil pour OrcaSlicer](#profil-pour-orcaslicer)),
   **Modifier**, **Supprimer** ;
+* **Parcours guidé**, les étapes d'un nouveau filament dans l'ordre (voir
+  [Parcours guidé](#parcours-guidé-dun-nouveau-filament)) ;
 * **Nouveau profil**, pour un filament pas encore mesuré ; dans la fenêtre
   d'un profil, la recherche de marque dans l'Open Filament Database (voir
   [Marque du filament](#marque-du-filament-open-filament-database)) et le
@@ -1788,7 +1831,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_check.py` | lecture du bloc de réglages d'un G-code Orca et d'un profil Orca, comparaison aux mesures, matériau du fichier différent de celui chargé, `STOP=1` |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, protection de la carte, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN, parcours guidé (états des étapes, profil créé, étape passée, mesure lancée, reprise après rechargement) |
 | `test_i18n.py` | chaque texte français du code a sa traduction, avec les mêmes `%s` / `%d` ; `INDX_AUTO_PA_LANGUAGE`, option `language:` et messages en anglais |
 | `test_docs.py` | chaque lien des README français et anglais mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
