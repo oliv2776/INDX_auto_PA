@@ -268,3 +268,21 @@ dialog.wide { max-width: min(880px, 94vw); }
 .wiz-step.preview { opacity: .55; padding: 5px 0; }
 .wiz-step.preview .wiz-num { width: 20px; height: 20px; font-size: 11px; }
 #dlg-body .warn { color: var(--warn-ink); background: var(--warn-bg); border-radius: 6px; padding: 6px 10px; }
+
+/* flow ratio test */
+.ft-wrap { margin: 8px 0; }
+.ft-bed { width: 100%; max-height: 300px; display: block; }
+.ft-block rect { fill: var(--surface-2); stroke: var(--border); stroke-width: .6; }
+.ft-block .ft-tab { fill: var(--muted); stroke: none; }
+.ft-block[role=button] { cursor: pointer; }
+.ft-block[role=button]:hover rect:not(.ft-tab), .ft-block:focus rect:not(.ft-tab) { stroke: var(--primary); stroke-width: 1.2; }
+.ft-block.sel rect:not(.ft-tab) { fill: var(--primary); stroke: var(--primary); }
+.ft-block.sel text { fill: #fff; }
+.ft-block:focus { outline: none; }
+.ft-n { font-size: 9px; font-weight: 700; text-anchor: middle; fill: var(--text); }
+.ft-r { font-size: 6px; text-anchor: middle; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.ft-front { font-size: 5px; text-anchor: middle; fill: var(--muted); }
+.ft-choice { font-weight: 600; }
+.ft-gcode label { margin-top: 6px; }
+textarea.gcode { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--surface); color: var(--text); resize: vertical; }

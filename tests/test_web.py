@@ -520,11 +520,11 @@ def test_wizard_step_states(server, browser):
       };
     }""")
     assert r["none"].startswith("ident:todo") and r["nonePreview"]
-    assert r["fresh"] == ("ident:ok load:todo temps:opt flow:todo pa:todo retract:opt orca:todo "
+    assert r["fresh"] == ("ident:ok load:todo temps:opt flow:todo pa:todo retract:opt "
                           "ratio:opt final:todo")
     assert r["freshCur"] == 2            # loaded: the temperature comes next
     assert "load:ok temps:skip flow:todo" in r["skipped"]
-    assert r["full"] == ("ident:ok load:ok temps:ok flow:ok pa:ok retract:ok orca:ok ratio:ok final:ok")
+    assert r["full"] == ("ident:ok load:ok temps:ok flow:ok pa:ok retract:ok ratio:ok final:ok")
     assert r["fullCur"] == -1
     # the profile temperature changed: flow and K to redo, Orca profile out of date
     assert "flow:redo pa:redo" in r["hotter"] and r["hotter"].endswith("final:redo")
@@ -539,7 +539,7 @@ def test_wizard_new_filament(server, browser):
     pg.click("#tab-btn-profiles")
     pg.click("#btn-wizard")
     pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=ident]")
-    assert len(pg.query_selector_all("#wizard .wiz-step.preview")) == 8
+    assert len(pg.query_selector_all("#wizard .wiz-step.preview")) == 7
     pg.click("#wizard .wiz-step.current button.primary")
     pg.fill("#dlg-body input[name=NAME]", "wiz pla")
     pg.fill("#dlg-body input[name=MATERIAL]", "PLA")
@@ -570,4 +570,52 @@ def test_wizard_new_filament(server, browser):
     pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=pa]", timeout=10000)
     pg.click("#wiz-close")
     assert pg.is_hidden("#wizard")
+    assert not errors, errors
+
+
+def test_flow_ratio_test_from_the_path(server, browser):
+    """Prepare the printed flow ratio test with a pasted start G-code, print
+    it through Moonraker, pick the smoothest block."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.click("#btn-wizard")
+    pg.select_option("#wiz-profile", "PLA")
+    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Préparer le test')")
+    pg.wait_for_selector("#dlg[open] .ft-gcode", timeout=8000)
+    # found in the newest Orca G-code of the printer
+    pg.click("#dlg .ft-gcode summary")
+    assert "fichier Orca link_bottom2_ABS.gcode" in pg.inner_text("#dlg-body")
+    assert pg.input_value("#dlg textarea[name=FT_START]").startswith("INDX_PRINT_START BED=[bed_temperature")
+    # pasted instead: kept, and used
+    pg.fill("#dlg textarea[name=FT_START]", "PRINT_START BED=[bed_temperature_initial_layer_single] EXTRUDER={nozzle_temperature[0]}")
+    pg.fill("#dlg textarea[name=FT_END]", "PRINT_END")
+    pg.select_option("#dlg select[name=FT_MODE]", "fine")
+    pg.fill("#dlg input[name=FT_CENTER]", "0.98")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#dlg[open] .ft-bed", timeout=10000)
+    body = pg.inner_text("#dlg-body")
+    assert "PRINT_START BED=60 EXTRUDER=215" in body and "collé dans cette page" in body
+    assert len(pg.query_selector_all("#dlg .ft-block")) == 9
+    pg.click("#dlg-ok")                 # print now
+    pg.wait_for_function("window.IAP.state.print_stats.state === 'printing'", timeout=5000)
+    assert pg.evaluate("window.IAP.state.print_stats.filename") == "indx_flow_ratio_PLA.gcode"
+    pg.wait_for_selector("#wizard .wiz-step[data-step=ratio] button:has-text('Choisir le meilleur bloc')")
+    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Choisir le meilleur bloc')")
+    pg.wait_for_selector("#dlg[open] .ft-block")
+    assert pg.is_disabled("#dlg-ok")
+    pg.click("#dlg .ft-block[data-n='6']")
+    assert "0.985" in pg.inner_text("#dlg .ft-choice")        # 0.96 + 5 x 0.005
+    pg.click("#dlg-ok")
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PLA.flow_ratio || {}).value === 0.985", timeout=5000)
+    assert "bloc 6" in pg.inner_text("#wizard .wiz-step[data-step=ratio]")
+    # what was pasted is shown the next time
+    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Refaire le test')")
+    pg.wait_for_selector("#dlg[open] .ft-gcode[open]", timeout=8000)
+    assert pg.input_value("#dlg textarea[name=FT_END]") == "PRINT_END"
+    pg.check("#dlg input[name=FT_RESET]")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#dlg[open] .ft-bed", timeout=10000)
+    assert "INDX_PRINT_START BED=60" in pg.inner_text("#dlg-body")
+    pg.click("#dlg button:has-text('Annuler')")
     assert not errors, errors

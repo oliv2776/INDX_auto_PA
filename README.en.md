@@ -48,6 +48,7 @@
    - [Filament and temperature of a measurement](#filament-and-temperature-of-a-measurement)
    - [Applying a profile's K](#applying-a-profiles-k)
    - [Guided path for a new filament](#guided-path-for-a-new-filament)
+   - [Printed flow ratio test (INDX_FLOW_RATIO_TEST)](#printed-flow-ratio-test-indx_flow_ratio_test)
    - [Managing profiles](#managing-profiles)
    - [Filament brand (Open Filament Database)](#filament-brand-open-filament-database)
    - [OrcaSlicer profile](#orcaslicer-profile)
@@ -200,8 +201,9 @@ INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 
 For a new filament, the **Guided path** button of the Profiles tab gives the
 steps in order (see [Guided path](#guided-path-for-a-new-filament)):
-temperature, max flow, K, retraction, import into Orca, Orca's flow ratio
-test, final Orca profile. As the first line of Orca's start G-code,
+temperature, max flow, K, retraction, printed flow ratio test (prepared by
+the tool, see [Printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test)),
+final Orca profile. As the first line of Orca's start G-code,
 `INDX_AUTO_PA_CHECK QUIET=1` flags every print whose settings do not follow
 the measurements.
 
@@ -641,8 +643,8 @@ Tune pressure advance first: it reduces the retraction needed.
   than needed only sucks back and slows the restarts.
 * Neither one sets the flow ratio: the amount of plastic per millimetre of
   line, which depends on the real filament diameter and the extruder. The
-  force sensor does not see it: use Orca's flow rate test and type the
-  result into the profile.
+  force sensor does not see it: see the
+  [printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test).
 
 ---
 
@@ -650,7 +652,7 @@ Tune pressure advance first: it reduces the retraction needed.
 
 A profile keeps, for one filament, the **K**, the **max flow**, the chosen
 **temperature** and the **retraction** measured (or typed in), the **flow
-ratio** typed in after Orca's test, the **brand** and the manufacturer's
+ratio** picked on the printed test (or typed in), the **brand** and the manufacturer's
 range, with the temperature and nozzle of each measurement. The profiles
 are in `~/printer_data/config/indx_auto_pa/profiles.json`.
 
@@ -755,9 +757,8 @@ one to do is highlighted.
 | 4 | Max flow | `INDX_MAX_FLOW` | measured at the profile temperature |
 | 5 | Pressure advance | `INDX_AUTO_PA` | K measured at the profile temperature |
 | 6 | Retraction (optional) | `INDX_RETRACT_TEST` | measured |
-| 7 | Import the profile into Orca | the Orca profile to download | downloaded once |
-| 8 | Flow ratio (optional) | the **Edit** dialog, after Orca's Flow rate test printed with this profile | typed in |
-| 9 | Final Orca profile | the Orca profile, to import again (same name), and `INDX_AUTO_PA_CHECK QUIET=1` to put at the top of Orca's start G-code | downloaded since the last measurement |
+| 7 | Flow ratio (optional) | `INDX_FLOW_RATIO_TEST`: prepare, print, pick the smoothest block (see [Printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test)); or typed in by hand | picked or typed in |
+| 8 | Final Orca profile | the Orca profile, to import again (same name), and `INDX_AUTO_PA_CHECK QUIET=1` to put at the top of Orca's start G-code | downloaded since the last measurement |
 
 Good to know:
 
@@ -777,6 +778,99 @@ Good to know:
 * `INDX_FLOW_TEMPS` saves the max flow too: after step 3, step 4 is usually
   already done.
 
+### Printed flow ratio test (INDX_FLOW_RATIO_TEST)
+
+The flow ratio (the amount of plastic per millimetre of line) only shows in
+a print. `INDX_FLOW_RATIO_TEST` prepares Orca's flow ratio test without
+going through Orca: a row of flat 28 mm blocks, each printed with its own
+flow ratio. The one whose top is the smoothest gives the filament's value.
+
+The G-code is written to the printer's G-code folder
+(`indx_flow_ratio_<FILAMENT>.gcode`), with:
+
+* **Orca's extrusion rule**: E per mm = (width − height × (1 − π/4)) ×
+  height / filament section × flow ratio, checked line by line against
+  Orca 2.5 files. The value picked is therefore the one to put in Orca's
+  filament profile (with Orca's process flow ratio at 1, which the command
+  checks);
+* the **line widths, layer heights, speeds and accelerations** of the
+  newest Orca G-code in the folder (or of `FROM=`);
+* the **profile's measurements**: temperature (`TEMP=`, else the
+  profile's), K, retraction, and speeds capped at the max volumetric speed
+  Orca would use (70 % of the melting limit);
+* the **bed** of the Orca file when it is of the same material, else the
+  middle of the manufacturer's range, else a value per material (`BED=` to
+  give it);
+* **one object per block** (`EXCLUDE_OBJECT_DEFINE`) before the start: the
+  adaptive mesh only covers the blocks, and a failed block can be cancelled
+  from Mainsail.
+
+Each block has 5 layers: the first, 3 solid layers, then the top in
+parallel lines. Block 1 has a tab, at the front left; the next ones go
+left to right, row by row towards the back.
+
+**The start and end G-code** are Orca's, with their variables
+(`[bed_temperature_initial_layer_single]`,
+`{nozzle_temperature_initial_layer[0]}`, `{if ...}{endif}`...) replaced by
+the test's values. They come, in this order:
+
+1. from the `flow_test_start:` and `flow_test_end:` options of
+   `[indx_auto_pa]`;
+2. from what was **pasted in the page**: the **Prepare the test** dialog
+   shows them and lets you paste Orca's (Printer settings, Machine G-code).
+   They are kept in `config/indx_auto_pa/orca_start.gcode` and
+   `orca_end.gcode`;
+3. from the newest Orca G-code sent to the printer.
+
+An `INDX_AUTO_PA_CHECK` line of the start is removed (the test has no Orca
+settings to compare). An expression the test cannot replace (a sum like
+`{nozzle_temperature[0] + 5}`) stops the preparation with a message: paste
+a start without it, or set the option.
+
+In the page, the **Flow ratio (printed test)** step of the
+[guided path](#guided-path-for-a-new-filament), or the **Test flow ratio**
+button of the Calibrations tab:
+
+1. **Prepare the test**: normal (±0.05 by 0.01, 11 blocks) or fine (±0.02
+   by 0.005, 9 blocks), around the profile's flow ratio (else that of the
+   newest Orca file of this material, else 1). The next dialog shows the
+   file, the time, the filament, the start line and the plan of the
+   blocks.
+2. **Print now**: the print starts through Moonraker, as from Mainsail
+   (bed clean and empty).
+3. **Pick the best block**: the plan of the bed, seen from above, front at
+   the bottom; click the smoothest block, then **Save**. Too little flow:
+   grooves between the top lines; too much: ridges, a rough surface.
+   Between two equally good blocks, the lower one.
+4. After a normal test, **Refine** runs a fine test around the value
+   picked. A block at the edge is flagged: the best one may lie beyond.
+
+In the console:
+
+```
+INDX_FLOW_RATIO_TEST FILAMENT=PLA                     # prepares the test
+INDX_FLOW_RATIO_TEST FILAMENT=PLA PRINT=1             # prepares it and starts the print
+INDX_FLOW_RATIO_TEST FILAMENT=PLA PICK=7              # block 7: its flow ratio goes into the profile
+INDX_FLOW_RATIO_TEST FILAMENT=PLA CENTER=0.97 STEP=0.005 COUNT=9   # fine test
+```
+
+| Parameter | Default | Role |
+|---|---|---|
+| `FILAMENT=` | the loaded filament | the filament's profile |
+| `TEMP=` | the profile's, else the load temperature, else the INDX preset | nozzle (°C) |
+| `BED=` | see above | bed (°C) |
+| `CENTER=` | the profile's flow ratio, else the Orca file's of the same material, else 1 | flow ratio of the middle block |
+| `STEP=` | 0.01 | between two blocks |
+| `COUNT=` | 11 | number of blocks (3 to 15) |
+| `FROM=` | the newest Orca G-code | Orca G-code whose settings to use |
+| `PRINT=` | 0 | 1: starts the print |
+| `PICK=` | – | saves the flow ratio of block n into the profile |
+| `INFO=` | 0 | 1: only tells where the start and end would come from (for the page) |
+
+The flow ratio picked is marked "test" in the profile (with the block
+number). The Orca export uses it and `INDX_AUTO_PA_CHECK` flags a
+difference of more than 0.005.
+
 ### Managing profiles
 
 In the **Profiles** tab of the interface, or in the console:
@@ -792,8 +886,9 @@ INDX_AUTO_PA_PROFILE NAME=PLA DELETE=1                # deletes the profile
 
 A typed-in value is marked "manuel"; a later measurement replaces it. The
 flow ratio cannot be measured with the load cell (it sees a pressure, not
-the volume laid down): run Orca's flow ratio test (Calibration, Flow rate)
-and type in the result (`FLOW_RATIO=`, or the field of the edit dialog).
+the volume laid down): it is picked on the
+[printed test](#printed-flow-ratio-test-indx_flow_ratio_test), or typed in
+after Orca's test (`FLOW_RATIO=`, or the field of the edit dialog).
 The Orca export uses it and `INDX_AUTO_PA_CHECK` flags a difference of more
 than 0.005. In the Results tab, **Put into the profile** replaces the profile's value with that of an older measurement.
 
@@ -847,7 +942,7 @@ profiles from the printer: you import the file, or copy the values by hand.
 | Pressure advance | the profile's K |
 | Max volumetric speed | 70 % of the measured melting limit (the plastic comes out cooler near the limit) |
 | Retraction (filament overrides) | length and speed from `INDX_RETRACT_TEST` |
-| Flow ratio | the one typed into the profile (Orca's test) |
+| Flow ratio | the profile's (printed test, or typed in) |
 | Part fan | the material's real powers, converted for Klipper's `[fan]` |
 
 The fan follows your config: with `min_power` (Kalico), a non-zero Orca
@@ -880,7 +975,7 @@ the filament's Auto PA profile:
 | pressure advance | off in Orca, or K more than 8 % (0.002 at least) away from the measured K |
 | max volumetric speed | above 70 % of the measured melting limit ("margin" when it is well below) |
 | retraction | more than 0.1 mm away from `INDX_RETRACT_TEST`'s |
-| flow ratio | more than 0.005 away from the one typed into the profile |
+| flow ratio | more than 0.005 away from the profile's |
 | manufacturer's range | Orca's temperature is outside it (profile with a brand) |
 
 The profile compared: the one named in the Orca profile
@@ -1024,8 +1119,8 @@ A button runs the missing command (scanner calibration,
 `SHAPER_CALIBRATE`, twist map...), after a confirmation that shows it.
 These commands move or heat the printer and some ask questions in
 Mainsail: follow them in its console. The filament buttons open the
-measurement form with the filament filled in, or the profile dialog for
-the flow ratio.
+measurement form with the filament filled in, or the preparation of the
+printed flow ratio test.
 
 When values wait for `SAVE_CONFIG`, a banner says so, with the button
 (Klipper restarts).
@@ -1432,6 +1527,7 @@ a file (`config/indx_auto_pa/chamber_skip`) that the wait watches.
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | says why the scanner calibration fails; with `SAVE=1`, does it, reading spoiled steps again ([details](#checking-the-scanner-indx_eddy_check)), with `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | waits until the chamber reaches the material's temperature ([details](#chamber-soak-indx_chamber_soak)), with `[indx_chamber_soak]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | tool fan, until the next restart ([details](#tool-fan-indx_heatsink_speed)) |
+| `INDX_FLOW_RATIO_TEST [FILAMENT=] [TEMP=] [BED=] [CENTER=] [STEP=] [COUNT=] [FROM=] [PRINT=1] [PICK=]` | prepares the flow ratio test to print, or saves the block picked ([details](#printed-flow-ratio-test-indx_flow_ratio_test)) |
 | `INDX_AUTO_PA_LANGUAGE [LANG=fr\|en]` | language of the console messages and reports ([details](#french-or-english)) |
 
 Macros of `indx_auto_pa.cfg`, shown in Mainsail's macro panel: `AUTO_PA`
@@ -1486,6 +1582,7 @@ All options are optional. The values shown are the defaults.
 | `park_z` | 50 | height of the measurement (mm) |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | results folder. The interface only sees it inside the config folder |
 | `keep_results` | 10 | number of results kept, PA and max flow together |
+| `flow_test_start` / `flow_test_end` | – | start and end G-code of the flow ratio test, with Orca's variables. Empty: those pasted in the page, else those of the newest Orca G-code ([details](#printed-flow-ratio-test-indx_flow_ratio_test)) |
 | `language` | fr | language of the messages and reports, `fr` or `en`. The page's button and `INDX_AUTO_PA_LANGUAGE` come first ([details](#french-or-english)) |
 
 ### Section [indx_heatsink_speed]
@@ -1535,13 +1632,14 @@ For a measurement value, from strongest to weakest:
 | `last` | last PA: `k_opt`, `estimates`, `filament`, `temp`, `tool`, `applied`, `notes`… |
 | `last_flow` | last max flow: `max_flow`, `limit_flow`, `limit_source`, `above_range`, `markers`… |
 | `last_temps`, `last_retract` | last `INDX_FLOW_TEMPS` (temperatures, flows, choice) and `INDX_RETRACT_TEST` |
+| `flow_info` | answer of `INDX_FLOW_RATIO_TEST INFO=1`: `start`, `end`, `start_source`, `end_source` (`option`, `pasted` or the G-code's name), `pasted` |
 | `last_check` | last `INDX_AUTO_PA_CHECK`: `file`, `orca_profile`, `profile`, `rows` (`key`, `orca`, `measured`, `state`, `advice`), `differences` |
 | `activity` | `state` (`idle`, `homing`, `heating`, `sweep`, `flow`, `analysis`…), `eta_s`, `elapsed_s` |
 | `defaults` | values used when a parameter is missing |
 | `has_load_cell` | load cell found |
 | `results_path` | results folder, relative to the config folder |
 | `language` | language of the messages: `fr` or `en` |
-| `profiles` | the profiles, by name: `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
+| `profiles` | the profiles, by name: `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`, `source`: `manuel` or `test`, `block`), `flow_test` (`file`, `ratios`, `blocks`, `temp`, `bed`, `start`, `picked`…), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
 | `loaded` | the filament loaded in the tool on the head, according to the INDX: `tool`, `material`, `temp`, `nozzle`, `name` |
 | `presets` | the INDX presets: name and temperature |
 
@@ -1590,7 +1688,9 @@ a max flow.
 The other commands also write their measurements in this folder:
 `retract_<filament>_<T>C_<date>` (`.json`, `.csv`, `.npz`) for retraction,
 `eddy_check_<date>.csv` for the scanner. The `orca/` subfolder keeps the
-Orca profiles dropped in the interface to be compared.
+Orca profiles dropped in the interface to be compared; `orca_start.gcode`
+and `orca_end.gcode`, the start and end pasted for the flow ratio test. The
+test itself is in the G-code folder: `indx_flow_ratio_<filament>.gcode`.
 
 `profiles.json`, in the same folder, holds the [filament
 profiles](#filament-profiles). It is never deleted with old measurements.
@@ -1742,7 +1842,9 @@ start.
   retraction, the chamber soak and the Orca check only on the simulator,
   fake Klippy, fake Moonraker and a browser.
 * The **flow ratio** cannot be measured with the load cell (it sees a
-  pressure, not the volume laid down): it is typed in after Orca's test.
+  pressure, not the volume laid down): it is picked by eye on the printed
+  test. The test itself (rendered start, blocks, print) has only been
+  checked on files and the fake Moonraker, not printed yet.
 * The brand search reads the Open Filament Database **from the browser**:
   without Internet on the computer, it does not answer.
 * The English translation is new: a message may still appear in French
@@ -1772,6 +1874,8 @@ start.
    active outside a print.
 3. The force varies by several hundred grams between the two flows.
 4. The K found is close to a printed PA test at the same speed.
+5. The printed flow ratio test starts with your `INDX_PRINT_START`, its
+   blocks are in place and the adaptive mesh only covers them.
 
 ---
 
@@ -1781,7 +1885,7 @@ start.
 
 | path | content |
 |---|---|
-| `klipper_extras/indx_auto_pa/` | Kalico module: commands (`__init__.py`), PA analysis (`analysis.py`), max flow analysis (`flow.py`), retraction (`retract.py`), profiles (`profiles.py`), Orca settings (`slicer.py`), HTML reports and curves (`report.py`) |
+| `klipper_extras/indx_auto_pa/` | Kalico module: commands (`__init__.py`), PA analysis (`analysis.py`), max flow analysis (`flow.py`), retraction (`retract.py`), profiles (`profiles.py`), Orca settings (`slicer.py`), printed flow ratio test (`flowtest.py`), HTML reports and curves (`report.py`) |
 | `klipper_extras/indx_heatsink_speed.py` | tool fan plugin |
 | `klipper_extras/indx_eddy_check.py` | scanner calibration diagnosis |
 | `klipper_extras/indx_chamber_soak.py` | chamber soak on a sensor |
@@ -1823,8 +1927,9 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_eddy_check.py` | scanner diagnosis: clean signal, touching nozzle, passing jump, weak signal far from the bed, noise, missing data; `SAVE=1`: steps read again, table in Kalico's format |
 | `test_heatsink.py` | speed cap, `on_temp` threshold, Kalico's rules kept, stuck detection, board protection, against a copy of Kalico's fan |
 | `test_config.py` | documented options known to the module, extension declaration following the INDX Suite's rules, no value cut by a `;` or a `#`, macros that compile as in Klipper |
-| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button, guided path (step states, profile created, step skipped, measurement run, resumed after a reload) |
+| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button, guided path (step states, profile created, step skipped, measurement run, resumed after a reload), flow ratio test (pasted start, print, block picked) |
 | `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
+| `test_flowtest.py` | flow ratio test: extrusion rule against a real Orca line, rendering of Orca's start (`[var]`, `{var[i]}`, `{if}`), bed, every line of every block at its flow ratio, speeds under the max flow, objects before the start, command (`PRINT=1`, `PICK=`, pasted start, `INFO=1`, errors) |
 | `test_docs.py` | every link of the French and English READMEs leads to a section or a file that exists, and every section is in the table of contents |
 
 ### Trying the interface without a printer

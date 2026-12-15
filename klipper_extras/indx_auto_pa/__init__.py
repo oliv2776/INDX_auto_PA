@@ -36,6 +36,7 @@ import time
 
 from . import analysis as an
 from . import flow as fl
+from . import flowtest as ft
 from . import profiles as pf
 from . import report as rp
 from . import retract as rt
@@ -118,6 +119,10 @@ class IndxAutoPA:
         I18N.setup(self.printer, self.language)
         self.flow_temp_drop = config.getfloat("flow_temp_drop", 3.0, above=0.0)
         self.flow_abort_drop = config.getfloat("flow_abort_drop", 15.0, above=0.0)
+        # INDX_FLOW_RATIO_TEST: start / end G-code (Orca's placeholders); empty:
+        # those of the newest Orca G-code in the G-code folder
+        self.flow_test_start = config.get("flow_test_start", "") or ""
+        self.flow_test_end = config.get("flow_test_end", "") or ""
 
         config_file = self.printer.get_start_args().get("config_file", "")
         config_dir = os.path.dirname(config_file) or os.path.expanduser(
@@ -159,10 +164,13 @@ class IndxAutoPA:
                                          "LANG=fr|en (without LANG: the current one)")
         self.gcode.register_command("INDX_AUTO_PA_CHECK", self.cmd_INDX_AUTO_PA_CHECK,
                                     desc=T(self.cmd_INDX_AUTO_PA_CHECK_help))
+        self.gcode.register_command("INDX_FLOW_RATIO_TEST", self.cmd_INDX_FLOW_RATIO_TEST,
+                                    desc=T(self.cmd_INDX_FLOW_RATIO_TEST_help))
         self._last_flow = {}
         self._last_temps = {}
         self._last_retract = {}
         self._last_check = {}
+        self._flow_info = {}
 
     # -- load cell -----------------------------------------------------------
     def _handle_ready(self):
@@ -770,6 +778,7 @@ class IndxAutoPA:
             "last_temps": self._last_temps,
             "last_retract": self._last_retract,
             "last_check": self._last_check,
+            "flow_info": self._flow_info,
             "defaults": self._defaults(),
             "profiles": self.profiles.status(),
             "loaded": self._loaded(),
@@ -1555,6 +1564,236 @@ class IndxAutoPA:
             raise gcmd.error("INDX_AUTO_PA_LANGUAGE: %s" % e)
         gcmd.respond_info({"fr": "INDX_AUTO_PA : messages en français",
                            "en": "INDX_AUTO_PA: messages in English"}[lang])
+
+    # -- INDX_FLOW_RATIO_TEST ------------------------------------------------
+    cmd_INDX_FLOW_RATIO_TEST_help = (
+        "Prépare le test de flow ratio d'un filament (blocs à flow ratio croissant, comme le "
+        "test d'Orca) dans le dossier des G-code, avec les réglages du dernier G-code d'Orca. "
+        "FILAMENT= TEMP= BED= CENTER= STEP=0.01 COUNT=11 FROM=<G-code> PRINT=1 ; puis "
+        "PICK=<n° du bloc le plus lisse>")
+
+    def _latest_orca(self, skip=None):
+        """The newest Orca G-code in the G-code folder (its settings), or None."""
+        root = self._gcodes_dir()
+        if not root or not os.path.isdir(root):
+            return None, None
+        files = []
+        for d, _dirs, names in os.walk(root):
+            for n in names:
+                if n.lower().endswith(".gcode") and not n.startswith("indx_flow_ratio"):
+                    p = os.path.join(d, n)
+                    try:
+                        files.append((os.path.getmtime(p), p))
+                    except OSError:
+                        pass
+        for _, p in sorted(files, reverse=True)[:25]:
+            try:
+                info = sl.read_gcode(p)
+            except (OSError, ValueError):
+                continue
+            if info.get("block") and "orca" in str(info.get("slicer") or "").lower() \
+                    and sl.value(info["settings"], "machine_start_gcode"):
+                return info, p
+        return None, None
+
+    def _pasted(self, which):
+        """The start / end G-code pasted from Orca in the web page
+        (config/indx_auto_pa/orca_start.gcode, orca_end.gcode), or ''."""
+        try:
+            with open(os.path.join(self.results_dir, "orca_%s.gcode" % which), encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def _flow_templates(self, settings, path):
+        """(start, end, where each comes from): the [indx_auto_pa] options,
+        else what was pasted in the page, else the newest Orca G-code."""
+        root = self._gcodes_dir()
+        src_file = os.path.relpath(path, root) if path and root and path.startswith(root) else None
+        out = []
+        for which, opt in (("start", self.flow_test_start), ("end", self.flow_test_end)):
+            if opt.strip():
+                out.append((opt, "option"))
+            elif self._pasted(which):
+                out.append((self._pasted(which), "pasted"))
+            else:
+                tpl = (sl.value(settings, "machine_%s_gcode" % which) or "").replace("\\n", "\n")
+                out.append((tpl, src_file if tpl else None))
+        return out[0][0], out[1][0], out[0][1], out[1][1]
+
+    def _flow_test_area(self, settings):
+        area = ft.bed_area(settings)
+        if area:
+            return area
+        th = self._status("toolhead")
+        lo, hi = th.get("axis_minimum"), th.get("axis_maximum")
+        if lo and hi:
+            return float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])
+        return 0.0, 0.0, 300.0, 300.0
+
+    def cmd_INDX_FLOW_RATIO_TEST(self, gcmd):
+        raw = gcmd.get("FILAMENT", "").strip()
+        loaded = self._loaded()
+        name = pf.clean_name(raw) if raw else (loaded.get("material") or None)
+        if raw and not name:
+            raise gcmd.error(T("%s : FILAMENT=%s : un mot, lettres, chiffres, _ - + . "
+                             "(40 au plus)") % ("INDX_FLOW_RATIO_TEST", raw))
+        if not name:
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : donne FILAMENT="))
+        prof = self.profiles.get(name)
+        pick = gcmd.get_int("PICK", None, minval=1, maxval=15)
+        if pick is not None:
+            test = (prof or {}).get("flow_test") or {}
+            blocks = test.get("blocks") or []
+            if not blocks:
+                raise gcmd.error(T("INDX_FLOW_RATIO_TEST : pas de test préparé pour %s") % name)
+            if pick > len(blocks):
+                raise gcmd.error(T("INDX_FLOW_RATIO_TEST : le test a %d blocs") % len(blocks))
+            value = blocks[pick - 1]["ratio"]
+            self.profiles.record_flow_ratio(name, value, block=pick, test=test.get("file"),
+                                            temp=test.get("temp"))
+            gcmd.respond_info(T("Profil %s : flow ratio %.3f enregistré (bloc %d).") % (name, value, pick))
+            step = test.get("step") or 0
+            if step > 0.0055:
+                gcmd.respond_info(T("Pour affiner : INDX_FLOW_RATIO_TEST FILAMENT=%s CENTER=%.3f "
+                                    "STEP=0.005 COUNT=9") % (name, value))
+            if pick in (1, len(blocks)):
+                gcmd.respond_info(T("Attention : c'est un bloc du bord. Le meilleur peut être au-delà : "
+                                    "refais le test centré sur %.3f.") % value)
+            return
+        if gcmd.get_int("INFO", 0, minval=0, maxval=1):
+            # what the test would use, for the web page's dialog
+            src = gcmd.get("FROM", "").strip()
+            info, path = (sl.read_gcode(self._check_path(gcmd, src)), self._check_path(gcmd, src)) \
+                if src else self._latest_orca()
+            start_tpl, end_tpl, start_src, end_src = self._flow_templates((info or {}).get("settings") or {}, path)
+            self._flow_info = {"filament": name, "start": start_tpl, "end": end_tpl,
+                               "start_source": start_src, "end_source": end_src,
+                               "pasted": bool(self._pasted("start") or self._pasted("end")),
+                               "nonce": gcmd.get("NONCE", "")}
+            gcmd.respond_info(T("INDX_FLOW_RATIO_TEST : démarrage %s, fin %s") % (
+                start_src or T("aucun"), end_src or T("aucune")))
+            return
+        do_print = gcmd.get_int("PRINT", 0, minval=0, maxval=1)
+        if do_print and self._status("print_stats").get("state") in ("printing", "paused"):
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : une impression est en cours"))
+        material = (prof or {}).get("material") or name
+        # the Orca settings: FROM=, else the newest Orca G-code
+        src = gcmd.get("FROM", "").strip()
+        if src:
+            path = self._check_path(gcmd, src)
+            info = sl.read_gcode(path)
+        else:
+            info, path = self._latest_orca()
+        settings = (info or {}).get("settings") or {}
+        # temperature: TEMP=, the profile, the load temperature, INDX's preset
+        temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
+        if temp is None and prof and prof.get("temp"):
+            temp = float(prof["temp"])
+        if temp is None and loaded.get("temp") and loaded.get("material") == material:
+            temp = float(loaded["temp"])
+        if temp is None:
+            pre = self._indx_presets().get(material)
+            if isinstance(pre, dict) and pre.get("temp"):
+                temp = float(pre["temp"])
+        if temp is None:
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : pas de température pour %s : donne TEMP=") % name)
+        bed1, bed2, bed_why = ft.bed_temp(settings, material, prof)
+        bed = gcmd.get_float("BED", None, minval=0.0, maxval=150.0)
+        if bed is not None:
+            bed1 = bed2 = bed
+            bed_why = "BED="
+        if bed1 is None:
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : pas de température de plateau pour %s : donne BED=") % material)
+        # flow ratios around the current one
+        center = gcmd.get_float("CENTER", None, minval=0.5, maxval=1.5)
+        if center is None:
+            fr = ((prof or {}).get("flow_ratio") or {}).get("value")
+            if fr is None and sl.same_material(material, sl.value(settings, "filament_type")):
+                fr = sl.number(settings, "filament_flow_ratio")
+            center = float(fr) if fr else 1.0
+        step = gcmd.get_float("STEP", 0.01, minval=0.002, maxval=0.05)
+        count = gcmd.get_int("COUNT", 11, minval=3, maxval=15)
+        rlist = ft.ratios(center, step, count)
+        # start and end G-code: the options, else Orca's (rendered)
+        start_tpl, end_tpl, start_src, end_src = self._flow_templates(settings, path)
+        if not start_tpl.strip():
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : pas de G-code de démarrage : colle celui "
+                             "d'Orca dans la page (Préparer le test), envoie une fois un G-code "
+                             "d'Orca à l'imprimante, ou mets flow_test_start: dans [indx_auto_pa]"))
+        pa = (prof or {}).get("pa") or {}
+        k = pa.get("k")
+        if k is None and str(sl.value(settings, "enable_pressure_advance")) in ("1", "true") \
+                and sl.same_material(material, sl.value(settings, "filament_type")):
+            k = sl.number(settings, "pressure_advance")
+        rt = (prof or {}).get("retract") or {}
+        nozzle = sl.number(settings, "nozzle_diameter") or (loaded.get("nozzle") or 0.4)
+        over = {"nozzle_temperature_initial_layer": [temp], "nozzle_temperature": [temp],
+                "first_layer_temperature": [temp], "temperature": [temp],
+                "bed_temperature_initial_layer_single": bed1, "bed_temperature_initial_layer": [bed1],
+                "bed_temperature": [bed2], "filament_type": [material],
+                "filament_flow_ratio": [center], "nozzle_diameter": [nozzle],
+                "total_layer_count": ft.LAYERS, "layer_num": ft.LAYERS, "max_layer_z": 1.0,
+                "layer_z": 1.0}
+        if rt.get("length") is not None:
+            over["retraction_length"] = [rt["length"]]
+        variables = ft.variables(settings, over)
+        try:
+            start = ft.render(start_tpl.replace("\\n", "\n"), variables)
+            end = ft.render(end_tpl.replace("\\n", "\n"), variables)
+        except ft.TemplateError as e:
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : le G-code de démarrage ou de fin d'Orca "
+                             "utilise %s, que ce test ne sait pas remplacer. Colle dans la page un "
+                             "démarrage sans cette expression, ou mets flow_test_start: (et "
+                             "flow_test_end:) dans [indx_auto_pa]") % ("{%s}" % e))
+        try:
+            out = ft.generate({
+                "name": name, "material": material, "temp": temp, "bed": bed1, "bed_other": bed2,
+                "ratios": rlist, "k": k, "retract": rt.get("length"), "retract_speed": rt.get("speed"),
+                "max_vol": sl.orca_max_vol((prof or {}).get("flow")), "settings": settings,
+                "start": start, "end": end, "area": self._flow_test_area(settings),
+                "fan": ft.DEFAULT_FAN.get(ft.material_key(material), 0.0)})
+        except ValueError as e:
+            raise gcmd.error("INDX_FLOW_RATIO_TEST : %s" % e)
+        root = self._gcodes_dir()
+        if not root:
+            raise gcmd.error(T("INDX_FLOW_RATIO_TEST : pas de [virtual_sdcard] : dossier des G-code inconnu"))
+        fname = "indx_flow_ratio_%s.gcode" % name
+        dest = os.path.join(root, fname)
+        tmp = dest + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(out["gcode"])
+        os.replace(tmp, dest)
+        pfr = sl.number(settings, "print_flow_ratio")
+        rec = {"file": fname, "ratios": rlist, "center": center, "step": step, "temp": temp,
+               "bed": bed1, "blocks": out["blocks"], "area": out["area"], "start": out["start"],
+               "time_s": out["time_s"], "filament_mm": out["filament_mm"], "widths": out["widths"],
+               "from": os.path.relpath(path, root) if path and root and path.startswith(root) else None,
+               "start_source": start_src, "end_source": end_src, "picked": None}
+        self.profiles.record_flow_test(name, rec, material=material)
+        lines = [T("INDX_FLOW_RATIO_TEST %s : %s prêt dans le dossier des G-code") % (name, fname),
+                 T("  %d blocs, flow ratio %s, environ %d min et %.1f m de filament") % (
+                     len(rlist), " ".join("%d=%.3f" % (i + 1, r) for i, r in enumerate(rlist)),
+                     max(1, round(out["time_s"] / 60.0)), out["filament_mm"] / 1000.0),
+                 T("  buse %.0f °C, plateau %.0f °C (%s), K %s, réglages Orca de %s") % (
+                     temp, bed1, bed_why, "%.4f" % k if k is not None else "–",
+                     rec["from"] or T("aucun fichier (valeurs par défaut)")),
+                 T("  démarrage (%s) : %s") % (
+                     {"option": "flow_test_start", "pasted": T("collé dans la page")}.get(start_src, start_src),
+                     out["start"]),
+                 T("  Le bloc 1 a une languette, devant à gauche ; puis de gauche à droite, rangée "
+                   "par rangée vers l'arrière."),
+                 T("  Après l'impression : INDX_FLOW_RATIO_TEST FILAMENT=%s PICK=<n° du bloc le plus "
+                   "lisse>") % name]
+        if pfr and abs(pfr - 1.0) > 1e-6:
+            lines.append(T("  Attention : le flow ratio du process d'Orca vaut %.3f ; la valeur choisie "
+                           "suppose qu'il vaut 1.") % pfr)
+        if not info:
+            lines.append(T("  Pas de G-code d'Orca dans le dossier : largeurs et vitesses par défaut ; "
+                           "la valeur trouvée vaut pour Orca si ses largeurs sont proches."))
+        gcmd.respond_info("\n".join(lines))
+        if do_print:
+            self.gcode.run_script_from_command('SDCARD_PRINT_FILE FILENAME="%s"' % fname)
 
     # -- INDX_AUTO_PA_CHECK --------------------------------------------------
     cmd_INDX_AUTO_PA_CHECK_help = (

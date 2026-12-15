@@ -99,7 +99,7 @@
       indx_auto_pa: null,
       indx_chamber_soak: null,
       extruder: ['temperature', 'target'],
-      print_stats: ['state'],
+      print_stats: ['state', 'filename'],
       webhooks: ['state', 'state_message']
     };
     return mr.call('printer.objects.subscribe', { objects: objects }).then(function (res) {
@@ -892,9 +892,9 @@
           : h('td', { 'class': 'muted', text: '–' }),
         kCell, fCell, rCell,
         p.flow_ratio && p.flow_ratio.value != null
-          ? h('td', { title: tx('saisi à la main') + (p.flow_ratio.date ? tx(' le ') + dateShort(p.flow_ratio.date) : '') },
+          ? h('td', { title: (p.flow_ratio.source === 'test' ? tx('test imprimé, bloc ') + p.flow_ratio.block : tx('saisi à la main')) + (p.flow_ratio.date ? tx(' le ') + dateShort(p.flow_ratio.date) : '') },
               [h('b', { text: num(p.flow_ratio.value, 3) }), h('span', { 'class': 'muted', text: ' ' + dateShort(p.flow_ratio.date) })])
-          : h('td', { 'class': 'muted', text: '–', title: tx('Pas mesuré : fais le test de flow ratio d\'Orca et saisis le résultat avec Modifier') }),
+          : h('td', { 'class': 'muted', text: '–', title: tx('Pas mesuré : le parcours guidé prépare le test imprimé, ou saisis le résultat du test d\'Orca avec Modifier') }),
         h('td', { 'class': 'muted', text: p.note || '' }),
         h('td', {}, [h('div', { 'class': 'actions', style: 'justify-content:flex-end' }, [
           useBtn,
@@ -1128,16 +1128,18 @@
       cmd: 'INDX_RETRACT_TEST FILAMENT=' + name + tp });
 
     var sig = orcaSig(p);
-    add({ id: 'orca', title: tx('Importer le profil dans Orca'),
-      why: tx('Télécharge le profil filament, puis dans Orca : Fichier, Importer, Importer des configurations. Le test de flow ratio de l\'étape suivante se fait avec ce profil.'),
-      state: mem.sig ? 'ok' : 'todo',
-      summary: mem.sig ? tx('téléchargé le ') + dateShort(mem.sigDate) : tx('pas encore téléchargé') });
-
     var fr = p.flow_ratio || {};
-    add({ id: 'ratio', title: tx('Flow ratio (test d\'Orca)'), optional: true,
-      why: tx('La cellule de charge voit une pression, pas le volume déposé. Dans Orca, avec le profil importé : Calibration, Flow rate ; imprime le test puis saisis ici le flow ratio trouvé.'),
-      state: fr.value != null ? 'ok' : 'opt',
-      summary: fr.value != null ? num(fr.value, 3) : tx('pas saisi') });
+    var ftst = p.flow_test || {};
+    var waiting = ftst.file && !ftst.picked && fr.value == null;
+    add({ id: 'ratio', title: tx('Flow ratio (test imprimé)'), optional: true, flowTest: ftst,
+      why: tx('La cellule de charge voit une pression, pas le volume déposé : il faut imprimer. L\'outil prépare les blocs du test de flow ratio d\'Orca, avec les largeurs de ligne, les vitesses et le G-code de démarrage de ton dernier fichier Orca, et tes mesures (température, K, débit max, rétraction). Imprime-le, puis clique sur le bloc dont le dessus est le plus lisse : ni sillons entre les lignes, ni bourrelets.'),
+      state: fr.value != null ? 'ok' : waiting ? 'todo' : 'opt',
+      summary: fr.value != null
+        ? num(fr.value, 3) + (fr.source === 'test' ? tx(' (bloc ') + fr.block + tx(' du test)') : tx(' (saisi)'))
+        : waiting ? tx('test prêt : ') + ftst.blocks.length + tx(' blocs de ') + num(ftst.ratios[0], 3) + tx(' à ') +
+            num(ftst.ratios[ftst.ratios.length - 1], 3) + tx(', environ ') + Math.max(1, Math.round(ftst.time_s / 60)) + ' min' +
+            (ctx.printing === ftst.file ? tx(' · impression en cours') : '')
+        : tx('pas de test préparé') });
 
     add({ id: 'final', title: tx('Profil Orca final'),
       why: tx('Télécharge à nouveau le profil, qui reprend maintenant toutes les mesures, et importe-le dans Orca à la place du premier (même nom). Dans Orca, mets INDX_AUTO_PA_CHECK QUIET=1 en première ligne du G-code de démarrage de l\'imprimante : chaque impression dont les réglages ne suivent pas les mesures sera signalée.'),
@@ -1158,7 +1160,7 @@
   var wizKey = null;
   function renderWizardIfChanged() {
     var key = JSON.stringify([wiz.open, wiz.name, wiz.name ? profiles()[wiz.name] : null, loaded(), !!(running || busyState()),
-      klippyReady(), printing(), IapLang.lang]);
+      klippyReady(), printing(), (st.print_stats || {}).filename, IapLang.lang]);
     if (key === wizKey) return;
     wizKey = key;
     renderWizard();
@@ -1222,6 +1224,197 @@
     renderWizardIfChanged();
   }
 
+  // ------------------------------------------------ flow ratio test print
+  // INDX_FLOW_RATIO_TEST writes the test into the G-code folder (profile's
+  // flow_test: file, blocks, start line...); the page prints it through
+  // Moonraker and shows the bed to pick the smoothest block.
+  function flowTestDiagram(test, selected, onPick) {
+    var NS = 'http://www.w3.org/2000/svg';
+    var bl = test.blocks || [];
+    if (!bl.length) return h('div');
+    var size = bl[0].size || 28, tab = 6;
+    var x0 = Math.min.apply(null, bl.map(function (b) { return b.x; })) - tab - 8;
+    var y0 = Math.min.apply(null, bl.map(function (b) { return b.y; })) - 14;
+    var x1 = Math.max.apply(null, bl.map(function (b) { return b.x + size; })) + 8;
+    var y1 = Math.max.apply(null, bl.map(function (b) { return b.y + size; })) + 8;
+    var W = x1 - x0, H = y1 - y0;
+    function el(tag, attrs, text) {
+      var e = document.createElementNS(NS, tag);
+      Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+      if (text != null) e.textContent = text;
+      return e;
+    }
+    var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'ft-bed', role: 'group', 'aria-label': tx('Plateau vu de dessus') });
+    function fy(y) { return y1 - y; }          // the front of the bed at the bottom
+    bl.forEach(function (b, i) {
+      var attrs = { 'class': 'ft-block' + (selected === b.n ? ' sel' : ''), 'data-n': String(b.n), role: onPick ? 'button' : 'img',
+        'aria-label': tx('Bloc ') + b.n + tx(' : ') + num(b.ratio, 3) };
+      if (onPick) attrs.tabindex = '0';
+      var g = el('g', attrs);
+      if (i === 0) g.appendChild(el('rect', { x: b.x - tab - x0, y: fy(b.y + tab), width: tab, height: tab, 'class': 'ft-tab' }));
+      g.appendChild(el('rect', { x: b.x - x0, y: fy(b.y + size), width: size, height: size, rx: 1.5 }));
+      g.appendChild(el('text', { x: b.x - x0 + size / 2, y: fy(b.y + size / 2) - 1, 'class': 'ft-n' }, String(b.n)));
+      g.appendChild(el('text', { x: b.x - x0 + size / 2, y: fy(b.y + size / 2) + 7, 'class': 'ft-r' }, num(b.ratio, 3)));
+      if (onPick) {
+        g.addEventListener('click', function () { onPick(b); });
+        g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onPick(b); } });
+      }
+      svg.appendChild(g);
+    });
+    svg.appendChild(el('text', { x: W / 2, y: H - 3, 'class': 'ft-front' }, tx('avant de l\'imprimante')));
+    return h('div', { 'class': 'ft-wrap' }, [svg]);
+  }
+
+  function waitFor(test, ms) {
+    var t0 = Date.now();
+    return new Promise(function (resolve) {
+      (function poll() {
+        var v = test();
+        if (v || Date.now() - t0 > ms) resolve(v); else setTimeout(poll, 200);
+      })();
+    });
+  }
+
+  // what the test will start and end with: asked to the printer
+  // (INDX_FLOW_RATIO_TEST INFO=1 -> flow_info), shown and editable; a
+  // change is saved as config/<results>/orca_start.gcode / orca_end.gcode,
+  // which come before the newest Orca G-code
+  var SRC_TXT = { option: tx('option flow_test_start de [indx_auto_pa]'), pasted: tx('collé dans cette page') };
+  function srcText(src) { return src ? (SRC_TXT[src] || tx('fichier Orca ') + src) : tx('rien trouvé'); }
+  function flowTestPrepare(name, opt) {
+    opt = opt || {};
+    var nonce = String(Date.now());
+    mr.gcode('INDX_FLOW_RATIO_TEST FILAMENT=' + name + ' INFO=1 NONCE=' + nonce).then(function () {
+      return waitFor(function () { var f = st.indx_auto_pa && st.indx_auto_pa.flow_info; return f && f.nonce === nonce ? f : null; }, 5000);
+    }).then(function (info) { flowTestDialog(name, opt, info || {}); })
+      .catch(function (e) { toast(e.message, true); });
+  }
+  function flowTestDialog(name, opt, info) {
+    var p = profiles()[name] || {};
+    var fr = (p.flow_ratio || {}).value;
+    var t = autoTemp(name);
+    var mode = h('select', { name: 'FT_MODE' }, [
+      h('option', { value: 'normal', text: tx('normal : ±0,05 par 0,01 (11 blocs)') }),
+      h('option', { value: 'fine', text: tx('fin : ±0,02 par 0,005 (9 blocs)'), selected: opt.fine ? 'selected' : null })]);
+    var center = h('input', { name: 'FT_CENTER', type: 'number', min: 0.5, max: 1.5, step: 0.001,
+      value: opt.center != null ? opt.center : '', placeholder: fr != null ? num(fr, 3) : tx('auto') });
+    var isOpt = info.start_source === 'option';
+    var startTa = h('textarea', { name: 'FT_START', rows: 3, spellcheck: 'false', 'class': 'gcode' });
+    var endTa = h('textarea', { name: 'FT_END', rows: 2, spellcheck: 'false', 'class': 'gcode' });
+    startTa.value = info.start || '';
+    endTa.value = info.end || '';
+    if (isOpt) { startTa.readOnly = true; endTa.readOnly = true; }
+    var reset = info.pasted && !isOpt ? h('label', { 'class': 'check small' }, [h('input', { type: 'checkbox', name: 'FT_RESET' }),
+      tx(' Oublier ce qui a été collé et reprendre le dernier G-code d\'Orca')]) : null;
+    var gbox = h('details', { 'class': 'ft-gcode', open: (!info.start || info.pasted) ? 'open' : null }, [
+      h('summary', { text: tx('G-code de démarrage et de fin') }),
+      h('p', { 'class': 'small muted', text: isOpt
+        ? tx('Ils viennent des options flow_test_start et flow_test_end de [indx_auto_pa], qui passent devant.')
+        : tx('Copie-les depuis Orca : Réglages de l\'imprimante, G-code machine, « G-code de démarrage » et « G-code de fin », tels quels, avec leurs variables. Ce que tu colles ici est gardé et passe devant le dernier G-code d\'Orca.') }),
+      h('label', {}, [tx('Démarrage (') + srcText(info.start_source) + ')', startTa]),
+      h('label', {}, [tx('Fin (') + srcText(info.end_source) + ')', endTa]),
+      reset]);
+    var body = [
+      tx('Le test est écrit dans le dossier des G-code de l\'imprimante. Rien ne bouge avant de l\'imprimer.'),
+      h('div', { 'class': 'fields', style: 'grid-template-columns:1fr 1fr' }, [
+        h('label', {}, [tx('Test'), mode]),
+        h('label', {}, [tx('Flow ratio au centre'), center])]),
+      h('p', { 'class': 'small muted', text: tx('Au centre, par défaut : le flow ratio du profil, sinon celui du dernier fichier Orca de ce matériau, sinon 1. Buse : ') +
+        (t ? Math.round(t[0]) + ' °C' : '–') + tx('. Le plateau suit le fichier Orca, sinon le matériau.') }),
+      gbox];
+    $('dlg').classList.add('wide');
+    ask(tx('Préparer le test de flow ratio · ') + name, body, tx('Préparer')).then(function (ok) {
+      $('dlg').classList.remove('wide');
+      if (!ok) return;
+      var saving = Promise.resolve();
+      if (!isOpt) {
+        var resetOn = reset && reset.querySelector('input').checked;
+        var sNew = resetOn ? '' : startTa.value.trim(), eNew = resetOn ? '' : endTa.value.trim();
+        var changed = resetOn || sNew !== String(info.start || '').trim() || eNew !== String(info.end || '').trim();
+        if (changed) {
+          if (!resetOn && !sNew) { toast(tx('Le G-code de démarrage est vide.'), true); return; }
+          saving = Promise.all([mr.upload(resultsPath(), 'orca_start.gcode', sNew), mr.upload(resultsPath(), 'orca_end.gcode', eNew)]);
+        }
+      }
+      var fine = mode.value === 'fine';
+      var cmd = 'INDX_FLOW_RATIO_TEST FILAMENT=' + name + (t ? ' TEMP=' + Math.round(t[0]) : '') +
+        (fine ? ' STEP=0.005 COUNT=9' : '') +
+        (String(center.value).trim() !== '' && isFinite(parseFloat(center.value)) ? ' CENTER=' + parseFloat(center.value).toFixed(3) : '');
+      var before = (p.flow_test || {}).date;
+      saving.then(function () { return mr.gcode(cmd); }).then(function () {
+        return waitFor(function () { var x = (profiles()[name] || {}).flow_test; return x && x.date !== before ? x : null; }, 5000);
+      }).then(function (test) {
+        if (!test) return;
+        wizKey = null;
+        renderWizardIfChanged();
+        flowTestReady(name, test);
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+
+  function flowTestSummary(test) {
+    return [
+      h('p', {}, [h('b', { text: test.file }), ' · ' + test.blocks.length + tx(' blocs, environ ') + Math.max(1, Math.round(test.time_s / 60)) +
+        tx(' min, ') + (test.filament_mm / 1000).toFixed(1) + tx(' m de filament')]),
+      h('p', { 'class': 'small' }, [tx('Buse ') + Math.round(test.temp) + tx(' °C, plateau ') + Math.round(test.bed) + ' °C' +
+        (test.from ? tx(', réglages Orca de ') + test.from : tx(', réglages par défaut (pas de fichier Orca)'))]),
+      h('p', { 'class': 'small' }, [tx('Démarrage (') + srcText(test.start_source) + ') : ', h('code', { text: test.start })]),
+      flowTestDiagram(test, null, null),
+      h('p', { 'class': 'small muted', text: tx('Le bloc 1 a une languette, devant à gauche. Chaque bloc fait 5 couches ; le dessus est celui à juger.') })];
+  }
+
+  function flowTestReady(name, test) {
+    ask(tx('Test prêt · ') + name, flowTestSummary(test).concat([tx('Plateau propre et vide ? L\'impression commence par ton G-code de démarrage.')]),
+      tx('Imprimer maintenant')).then(function (ok) { if (ok) startFlowTest(test); });
+  }
+
+  function flowTestPrint(name) {
+    var test = ((profiles()[name] || {}).flow_test) || {};
+    if (!test.file) return;
+    ask(tx('Imprimer le test · ') + name, flowTestSummary(test).concat([tx('Plateau propre et vide ? L\'impression commence par ton G-code de démarrage.')]),
+      tx('Imprimer')).then(function (ok) { if (ok) startFlowTest(test); });
+  }
+
+  function startFlowTest(test) {
+    mr.call('printer.print.start', { filename: test.file }).then(function () {
+      toast(tx('Impression lancée : ') + test.file + tx('. Suis-la dans Mainsail ; reviens ici pour choisir le bloc.'));
+    }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function flowTestPick(name) {
+    var test = ((profiles()[name] || {}).flow_test) || {};
+    if (!test.blocks) return;
+    var chosen = null;
+    var info = h('p', { 'class': 'ft-choice', text: tx('Clique sur le bloc dont le dessus est le plus lisse.') });
+    var holder = h('div');
+    function draw() {
+      holder.innerHTML = '';
+      holder.appendChild(flowTestDiagram(test, chosen && chosen.n, function (b) {
+        chosen = b;
+        info.textContent = tx('Bloc ') + b.n + tx(' : flow ratio ') + num(b.ratio, 3) +
+          (b.n === 1 || b.n === test.blocks.length ? tx('. C\'est un bloc du bord : le meilleur peut être au-delà, refais le test centré sur cette valeur.') : '.');
+        $('dlg-ok').disabled = false;
+        draw();
+      }));
+    }
+    draw();
+    var help = h('ul', { 'class': 'small' }, [
+      h('li', { text: tx('Trop peu de flow : sillons ou jours entre les lignes du dessus.') }),
+      h('li', { text: tx('Trop de flow : bourrelets, surface rugueuse, matière qui déborde sur les bords.') }),
+      h('li', { text: tx('Entre deux blocs aussi bons : prends le plus bas.') })]);
+    $('dlg').classList.add('wide');
+    var p = ask(tx('Choisir le meilleur bloc · ') + name, [info, holder, help], tx('Enregistrer'));
+    $('dlg-ok').disabled = true;
+    p.then(function (ok) {
+      $('dlg').classList.remove('wide');
+      $('dlg-ok').disabled = false;
+      if (!ok || !chosen) return;
+      mr.gcode('INDX_FLOW_RATIO_TEST FILAMENT=' + name + ' PICK=' + chosen.n).then(function () {
+        toast(tx('Profil ') + name + tx(' : flow ratio ') + num(chosen.ratio, 3));
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+
   function renderWizard() {
     var card = $('wizard');
     if (!card) return;
@@ -1240,7 +1433,8 @@
       box.appendChild(h('p', { 'class': 'muted', text: tx('Profil ') + name + tx(' : en attente de l\'imprimante…') }));
       return;
     }
-    var steps = wizardSteps(name, p, { loaded: loaded(), temp: name ? autoTemp(name) : null, mem: name ? wizMem(name) : { skip: {} } });
+    var steps = wizardSteps(name, p, { loaded: loaded(), temp: name ? autoTemp(name) : null, mem: name ? wizMem(name) : { skip: {} },
+      printing: printing() ? (st.print_stats || {}).filename : null });
     var cur = wizardCurrent(steps);
     var all = steps.length;
     var done = steps.filter(function (x) { return x.state === 'ok' || x.state === 'skip'; }).length;
@@ -1272,10 +1466,22 @@
         if (open || x.state === 'ok' || x.state === 'redo') {
           btn(x.state === 'ok' ? tx('Refaire') : tx('Lancer'), function () { wizardRun(x, name); }, open, true);
         }
-      } else if (x.id === 'orca' || x.id === 'final') {
+      } else if (x.id === 'final') {
         if (open || x.state !== 'ok') btn(tx('Télécharger le profil Orca'), function () { wizardDownload(name); }, open);
       } else if (x.id === 'ratio') {
-        btn(x.state === 'ok' ? tx('Changer') : tx('Saisir le flow ratio'), function () { editProfile(name); }, open);
+        var t_ = x.flowTest || {};
+        var fr_ = (p.flow_ratio || {});
+        if (x.state === 'todo') {
+          btn(tx('Choisir le meilleur bloc'), function () { flowTestPick(name); }, open);
+          btn(tx('Imprimer le test'), function () { flowTestPrint(name); }, false, true);
+          btn(tx('Préparer à nouveau'), function () { flowTestPrepare(name); }, false, true);
+        } else {
+          btn(x.state === 'ok' ? tx('Refaire le test') : tx('Préparer le test'), function () { flowTestPrepare(name); }, open && x.state !== 'ok', true);
+          if (x.state === 'ok' && fr_.source === 'test' && (t_.step || 0) > 0.0055) {
+            btn(tx('Affiner (pas de 0,005)'), function () { flowTestPrepare(name, { center: fr_.value, fine: true }); }, false, true);
+          }
+          btn(x.state === 'ok' ? tx('Changer à la main') : tx('Saisir à la main'), function () { editProfile(name); });
+        }
       }
       if (!x.preview && x.id !== 'ident' && x.id !== 'final' && x.state !== 'ok') {
         if (x.state === 'skip') btn(tx('Reprendre'), function () { wizardSkip(name, x.id, false); });
@@ -1999,7 +2205,7 @@
           { what: tx('Débit max'), state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : tx('pas mesuré'), kind: 'flow' },
           { what: tx('Rétraction'), state: rl ? 'ok' : miss, text: rl ? num(p.retract.length, 2) + ' mm' : tx('pas mesurée'), kind: 'retract' },
           { what: tx('Température'), state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + tx(' °C retenus') : tx('pas testée'), kind: 'temps' },
-          { what: 'Flow ratio', state: fr ? 'ok' : miss, text: fr ? num(p.flow_ratio.value, 3) : tx('pas saisi (test d\'Orca)'), kind: 'flow_ratio' }
+          { what: 'Flow ratio', state: fr ? 'ok' : miss, text: fr ? num(p.flow_ratio.value, 3) : tx('pas fait (test imprimé)'), kind: 'flow_ratio' }
         ] });
     });
     if (frows.length) groups.push({ title: 'Filaments (Auto PA)', rows: frows, filaments: true });
@@ -2091,8 +2297,8 @@
             h('div', { 'class': 'actions' }, r.parts.map(function (x) {
               var what = { pa: 'PA', flow: tx('débit'), retract: tx('rétraction'), temps: tx('températures'), flow_ratio: tx('flow ratio') }[x.kind];
               if (x.kind === 'flow_ratio') {
-                return h('button', { type: 'button', 'class': 'small', title: tx('Le résultat du test de flow ratio d\'Orca, dans le profil'),
-                  text: (x.state === 'ok' ? tx('Changer ') : tx('Saisir ')) + what, onclick: function () { editProfile(r.filament); } });
+                return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', title: tx('Prépare le test de flow ratio à imprimer (INDX_FLOW_RATIO_TEST)'),
+                  text: (x.state === 'ok' ? tx('Refaire ') : tx('Tester ')) + what, onclick: function () { flowTestPrepare(r.filament); } });
               }
               return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1',
                 text: (x.state === 'ok' ? tx('Refaire ') : (x.kind === 'temps' ? tx('Tester ') : tx('Mesurer '))) + what,
@@ -2127,5 +2333,6 @@
   mr.connect();
   window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca, ofdSearch: ofdSearch,
                   orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn,
-                  wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig };   // for debugging from the console
+                  wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig,
+                  flowTestPick: flowTestPick };   // for debugging from the console
 })();

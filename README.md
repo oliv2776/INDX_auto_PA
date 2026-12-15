@@ -48,6 +48,7 @@
    - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
    - [Appliquer le K d'un profil](#appliquer-le-k-dun-profil)
    - [Parcours guidé d'un nouveau filament](#parcours-guidé-dun-nouveau-filament)
+   - [Test de flow ratio imprimé (INDX_FLOW_RATIO_TEST)](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)
    - [Gérer les profils](#gérer-les-profils)
    - [Marque du filament (Open Filament Database)](#marque-du-filament-open-filament-database)
    - [Profil pour OrcaSlicer](#profil-pour-orcaslicer)
@@ -201,8 +202,9 @@ INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 Pour un nouveau filament, le bouton **Parcours guidé** de l'onglet Profils
 donne les étapes dans l'ordre (voir
 [Parcours guidé](#parcours-guidé-dun-nouveau-filament)) : température, débit
-max, K, rétraction, import dans Orca, test de flow ratio d'Orca, profil Orca
-final. En première ligne du G-code de démarrage d'Orca,
+max, K, rétraction, test de flow ratio imprimé (préparé par l'outil, voir
+[Test de flow ratio imprimé](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)),
+profil Orca final. En première ligne du G-code de démarrage d'Orca,
 `INDX_AUTO_PA_CHECK QUIET=1` signale chaque impression dont les réglages ne
 suivent pas les mesures.
 
@@ -652,8 +654,8 @@ Règle le pressure advance d'abord : il réduit la rétraction nécessaire.
   ralentir les reprises.
 * Aucune des deux ne règle le débit (flow ratio) : c'est la quantité de
   plastique par millimètre de trait, qui dépend du diamètre réel du filament
-  et de l'extrudeur. Le capteur de force ne le voit pas : test de débit
-  d'Orca.
+  et de l'extrudeur. Le capteur de force ne le voit pas : voir le
+  [test de flow ratio imprimé](#test-de-flow-ratio-imprimé-indx_flow_ratio_test).
 
 ---
 
@@ -661,7 +663,7 @@ Règle le pressure advance d'abord : il réduit la rétraction nécessaire.
 
 Un profil garde, pour un filament, le **K**, le **débit max**, la
 **température** retenue, la **rétraction** mesurés (ou saisis à la main), le
-**flow ratio** saisi après le test d'Orca, la **marque** et la plage du
+**flow ratio** choisi sur le test imprimé (ou saisi), la **marque** et la plage du
 fabricant, avec la température et la buse de chaque mesure. Les profils sont
 dans `~/printer_data/config/indx_auto_pa/profiles.json`.
 
@@ -765,9 +767,8 @@ la suivante à faire est mise en avant.
 | 4 | Débit max | `INDX_MAX_FLOW` | mesuré à la température du profil |
 | 5 | Pressure advance | `INDX_AUTO_PA` | K mesuré à la température du profil |
 | 6 | Rétraction (facultatif) | `INDX_RETRACT_TEST` | mesurée |
-| 7 | Importer le profil dans Orca | le profil Orca à télécharger | téléchargé une fois |
-| 8 | Flow ratio (facultatif) | la fenêtre **Modifier**, après le test Flow rate d'Orca imprimé avec ce profil | saisi |
-| 9 | Profil Orca final | le profil Orca, à réimporter (même nom), et `INDX_AUTO_PA_CHECK QUIET=1` à mettre en tête du G-code de démarrage d'Orca | téléchargé depuis la dernière mesure |
+| 7 | Flow ratio (facultatif) | `INDX_FLOW_RATIO_TEST` : préparer, imprimer, choisir le bloc le plus lisse (voir [Test de flow ratio imprimé](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) ; ou saisi à la main | choisi ou saisi |
+| 8 | Profil Orca final | le profil Orca, à réimporter (même nom), et `INDX_AUTO_PA_CHECK QUIET=1` à mettre en tête du G-code de démarrage d'Orca | téléchargé depuis la dernière mesure |
 
 À savoir :
 
@@ -788,6 +789,99 @@ la suivante à faire est mise en avant.
 * `INDX_FLOW_TEMPS` enregistre aussi le débit max : après l'étape 3,
   l'étape 4 est en général déjà faite.
 
+### Test de flow ratio imprimé (INDX_FLOW_RATIO_TEST)
+
+Le flow ratio (la quantité de plastique par millimètre de trait) ne se voit
+qu'en imprimant. `INDX_FLOW_RATIO_TEST` prépare le test de flow ratio
+d'Orca sans passer par Orca : une rangée de blocs plats de 28 mm, chacun
+imprimé avec son propre flow ratio. Celui dont le dessus est le plus lisse
+donne la valeur du filament.
+
+Le G-code est écrit dans le dossier des G-code de l'imprimante
+(`indx_flow_ratio_<FILAMENT>.gcode`), avec :
+
+* la **règle d'extrusion d'Orca** : E par mm = (largeur − hauteur ×
+  (1 − π/4)) × hauteur / section du filament × flow ratio, vérifiée ligne
+  par ligne sur des fichiers d'Orca 2.5. La valeur choisie est donc celle à
+  mettre dans le profil filament d'Orca (avec le flow ratio du process
+  d'Orca à 1, ce que la commande vérifie) ;
+* les **largeurs de ligne, hauteurs de couche, vitesses et accélérations**
+  du dernier G-code d'Orca du dossier (ou de `FROM=`) ;
+* les **mesures du profil** : température (`TEMP=` sinon celle du profil),
+  K, rétraction, et des vitesses limitées à la vitesse volumétrique max
+  qu'Orca utiliserait (70 % de la limite de fusion) ;
+* le **plateau** du fichier Orca s'il est du même matériau, sinon le milieu
+  de la plage du fabricant, sinon une valeur par matériau (`BED=` pour la
+  donner) ;
+* un **objet par bloc** (`EXCLUDE_OBJECT_DEFINE`) avant le démarrage : le
+  maillage adaptatif ne couvre que les blocs, et un bloc raté peut être
+  annulé depuis Mainsail.
+
+Chaque bloc a 5 couches : la première, 3 couches pleines, puis le dessus en
+lignes parallèles. Le bloc 1 a une languette, devant à gauche ; les suivants
+vont de gauche à droite, rangée par rangée vers l'arrière.
+
+**Le G-code de démarrage et de fin** sont ceux d'Orca, avec leurs
+variables (`[bed_temperature_initial_layer_single]`,
+`{nozzle_temperature_initial_layer[0]}`, `{if ...}{endif}`...) remplacées par
+les valeurs du test. Ils viennent, dans l'ordre :
+
+1. des options `flow_test_start:` et `flow_test_end:` de `[indx_auto_pa]` ;
+2. de ce qui a été **collé dans la page** : la fenêtre **Préparer le test**
+   les montre et permet de coller ceux d'Orca (Réglages de l'imprimante,
+   G-code machine). Ils sont gardés dans
+   `config/indx_auto_pa/orca_start.gcode` et `orca_end.gcode` ;
+3. du dernier G-code d'Orca envoyé à l'imprimante.
+
+Une ligne `INDX_AUTO_PA_CHECK` du démarrage est retirée (le test n'a pas de
+réglages d'Orca à comparer). Une expression que le test ne sait pas
+remplacer (un calcul comme `{nozzle_temperature[0] + 5}`) arrête la
+préparation avec un message : colle un démarrage sans elle, ou mets l'option.
+
+Dans la page, l'étape **Flow ratio (test imprimé)** du
+[parcours guidé](#parcours-guidé-dun-nouveau-filament), ou le bouton
+**Tester flow ratio** de l'onglet Calibrations :
+
+1. **Préparer le test** : normal (±0,05 par 0,01, 11 blocs) ou fin (±0,02
+   par 0,005, 9 blocs), autour du flow ratio du profil (sinon celui du
+   dernier fichier Orca de ce matériau, sinon 1). La fenêtre suivante
+   montre le fichier, la durée, le filament, la ligne de démarrage et le
+   plan des blocs.
+2. **Imprimer maintenant** : l'impression part par Moonraker, comme depuis
+   Mainsail (plateau propre et vide).
+3. **Choisir le meilleur bloc** : le plan du plateau, vu de dessus, avant
+   en bas ; un clic sur le bloc le plus lisse, puis **Enregistrer**. Trop
+   peu de flow : sillons entre les lignes du dessus ; trop : bourrelets,
+   surface rugueuse. Entre deux blocs aussi bons, le plus bas.
+4. Après un test normal, **Affiner** refait un test fin autour de la valeur
+   choisie. Un bloc du bord est signalé : le meilleur peut être au-delà.
+
+Dans la console :
+
+```
+INDX_FLOW_RATIO_TEST FILAMENT=PLA                     # prépare le test
+INDX_FLOW_RATIO_TEST FILAMENT=PLA PRINT=1             # prépare et lance l'impression
+INDX_FLOW_RATIO_TEST FILAMENT=PLA PICK=7              # bloc 7 : son flow ratio va dans le profil
+INDX_FLOW_RATIO_TEST FILAMENT=PLA CENTER=0.97 STEP=0.005 COUNT=9   # test fin
+```
+
+| Paramètre | Par défaut | Rôle |
+|---|---|---|
+| `FILAMENT=` | le filament chargé | profil du filament |
+| `TEMP=` | celle du profil, sinon de chargement, sinon le préréglage INDX | buse (°C) |
+| `BED=` | voir plus haut | plateau (°C) |
+| `CENTER=` | flow ratio du profil, sinon du fichier Orca du même matériau, sinon 1 | flow ratio du bloc du milieu |
+| `STEP=` | 0,01 | écart entre deux blocs |
+| `COUNT=` | 11 | nombre de blocs (3 à 15) |
+| `FROM=` | le dernier G-code d'Orca | G-code d'Orca dont reprendre les réglages |
+| `PRINT=` | 0 | 1 : lance l'impression |
+| `PICK=` | – | enregistre le flow ratio du bloc n dans le profil |
+| `INFO=` | 0 | 1 : seulement dire d'où viendraient le démarrage et la fin (pour la page) |
+
+Le flow ratio choisi est marqué « test » dans le profil (avec le numéro du
+bloc). L'export Orca le reprend et `INDX_AUTO_PA_CHECK` signale un écart de
+plus de 0,005.
+
 ### Gérer les profils
 
 Dans l'onglet **Profils** de l'interface, ou dans la console :
@@ -803,9 +897,9 @@ INDX_AUTO_PA_PROFILE NAME=PLA DELETE=1                # supprime le profil
 
 Une valeur saisie à la main est marquée « manuel » ; une mesure suivante la
 remplace. Le flow ratio ne se mesure pas avec la cellule de charge (elle voit
-une pression, pas le volume déposé) : fais le test de flow ratio d'Orca
-(Calibration, Flow rate) et saisis le résultat (`FLOW_RATIO=`, ou le champ
-de la fenêtre Modifier). L'export Orca le reprend et `INDX_AUTO_PA_CHECK`
+une pression, pas le volume déposé) : il se choisit sur le
+[test imprimé](#test-de-flow-ratio-imprimé-indx_flow_ratio_test), ou se saisit
+après le test d'Orca (`FLOW_RATIO=`, ou le champ de la fenêtre Modifier). L'export Orca le reprend et `INDX_AUTO_PA_CHECK`
 signale un écart de plus de 0,005. Dans l'onglet Résultats, **Mettre dans le profil** remplace la
 valeur du profil par celle d'une mesure plus ancienne.
 
@@ -859,7 +953,7 @@ on importe le fichier, ou on recopie les valeurs à la main.
 | Pressure advance | le K du profil |
 | Vitesse volumétrique max | 70 % de la limite de fusion mesurée (le plastique sort plus froid près de la limite) |
 | Rétraction (remplacements du filament) | longueur et vitesse de `INDX_RETRACT_TEST` |
-| Flow ratio | celui saisi dans le profil (test d'Orca) |
+| Flow ratio | celui du profil (test imprimé, ou saisi) |
 | Ventilateur | les puissances réelles du matériau, converties pour le `[fan]` de Klipper |
 
 Le ventilateur tient compte de la config : avec `min_power` (Kalico), une
@@ -893,7 +987,7 @@ profil Auto PA du filament :
 | pressure advance | désactivé dans Orca, ou K à plus de 8 % (0,002 au moins) du K mesuré |
 | vitesse volumétrique max | au-dessus de 70 % de la limite de fusion mesurée (« marge » quand elle est bien en dessous) |
 | rétraction | plus de 0,1 mm d'écart avec celle d'`INDX_RETRACT_TEST` |
-| flow ratio | plus de 0,005 d'écart avec celui saisi dans le profil |
+| flow ratio | plus de 0,005 d'écart avec celui du profil |
 | plage du fabricant | la température d'Orca en sort (profil avec une marque) |
 
 Le profil comparé : celui nommé dans le profil Orca (`<NOM> INDX Auto PA`),
@@ -1033,7 +1127,7 @@ Un bouton lance la commande qui manque (calibration du scanner,
 montre. Ces commandes font bouger ou chauffer l'imprimante et certaines
 posent des questions dans Mainsail : suis-les dans sa console. Les boutons
 des filaments ouvrent le formulaire de mesure avec le filament rempli, ou la
-fenêtre du profil pour le flow ratio.
+préparation du test de flow ratio imprimé.
 
 Quand des valeurs attendent `SAVE_CONFIG`, un bandeau le dit, avec le
 bouton (Klipper redémarre).
@@ -1447,6 +1541,7 @@ l'attente surveille.
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | attend que l'enceinte atteigne la température du matériau ([détails](#attente-de-lenceinte-indx_chamber_soak)), avec `[indx_chamber_soak]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
+| `INDX_FLOW_RATIO_TEST [FILAMENT=] [TEMP=] [BED=] [CENTER=] [STEP=] [COUNT=] [FROM=] [PRINT=1] [PICK=]` | prépare le test de flow ratio à imprimer, ou enregistre le bloc choisi ([détails](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) |
 | `INDX_AUTO_PA_LANGUAGE [LANG=fr\|en]` | langue des messages de la console et des rapports ([détails](#français-ou-anglais)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
@@ -1498,6 +1593,7 @@ défaut.
 | `park_z` | 50 | hauteur de la mesure (mm) |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
 | `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
+| `flow_test_start` / `flow_test_end` | – | G-code de démarrage et de fin du test de flow ratio, avec les variables d'Orca. Vides : ceux collés dans la page, sinon ceux du dernier G-code d'Orca ([détails](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) |
 | `language` | fr | langue des messages et des rapports, `fr` ou `en`. Le bouton de la page et `INDX_AUTO_PA_LANGUAGE` passent devant ([détails](#français-ou-anglais)) |
 
 ### Section [indx_heatsink_speed]
@@ -1552,8 +1648,9 @@ Pour une valeur de mesure, du plus fort au plus faible :
 | `results_path` | dossier des résultats, relatif au dossier de config |
 | `language` | langue des messages : `fr` ou `en` |
 | `last_temps`, `last_retract` | derniers `INDX_FLOW_TEMPS` (températures, débits, choix) et `INDX_RETRACT_TEST` |
+| `flow_info` | réponse d'`INDX_FLOW_RATIO_TEST INFO=1` : `start`, `end`, `start_source`, `end_source` (`option`, `pasted` ou le nom du G-code), `pasted` |
 | `last_check` | dernier `INDX_AUTO_PA_CHECK` : `file`, `orca_profile`, `profile`, `rows` (`key`, `orca`, `measured`, `state`, `advice`), `differences` |
-| `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
+| `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`, `source` : `manuel` ou `test`, `block`), `flow_test` (`file`, `ratios`, `blocks`, `temp`, `bed`, `start`, `picked`…), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
 | `loaded` | le filament chargé dans l'outil sur la tête, d'après l'INDX : `tool`, `material`, `temp`, `nozzle`, `name` |
 | `presets` | les préréglages de l'INDX : nom et température |
 
@@ -1603,7 +1700,10 @@ pour un débit max.
 Les autres commandes écrivent aussi leurs mesures dans ce dossier :
 `retract_<filament>_<T>C_<date>` (`.json`, `.csv`, `.npz`) pour la
 rétraction, `eddy_check_<date>.csv` pour le scanner. Le sous-dossier
-`orca/` garde les profils Orca glissés dans l'interface pour être comparés.
+`orca/` garde les profils Orca glissés dans l'interface pour être comparés ;
+`orca_start.gcode` et `orca_end.gcode`, le démarrage et la fin collés pour le
+test de flow ratio. Le test lui-même est dans le dossier des G-code :
+`indx_flow_ratio_<filament>.gcode`.
 
 `profiles.json`, dans le même dossier, contient les [profils de
 filament](#profils-de-filament). Il n'est jamais supprimé avec les anciennes
@@ -1753,7 +1853,9 @@ certains ventilateurs ne démarrent pas.
   d'Orca seulement sur simulateur, faux Klippy, faux Moonraker et
   navigateur.
 * Le **flow ratio** ne se mesure pas avec la cellule de charge (elle voit
-  une pression, pas le volume déposé) : il se saisit après le test d'Orca.
+  une pression, pas le volume déposé) : il se choisit à l'œil sur le test
+  imprimé. Le test lui-même (démarrage rendu, blocs, impression) n'a été
+  vérifié que sur des fichiers et le faux Moonraker, pas encore imprimé.
 * La recherche de marque lit l'Open Filament Database **depuis le
   navigateur** : sans Internet sur l'ordinateur, elle ne répond pas.
 * Le **retard du filtre** de la cellule de charge (`sensor_delay: 0.003`)
@@ -1780,6 +1882,8 @@ certains ventilateurs ne démarrent pas.
    quand le PA est actif hors impression.
 3. La force varie de plusieurs centaines de grammes entre les deux débits.
 4. Le K trouvé est proche d'un test de PA imprimé à la même vitesse.
+5. Le test de flow ratio imprimé démarre avec ton `INDX_PRINT_START`, ses
+   blocs sont à leur place et le maillage adaptatif ne couvre qu'eux.
 
 ---
 
@@ -1789,7 +1893,7 @@ certains ventilateurs ne démarrent pas.
 
 | chemin | contenu |
 |---|---|
-| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), rétraction (`retract.py`), profils (`profiles.py`), réglages d'Orca (`slicer.py`), rapports HTML et courbes (`report.py`) |
+| `klipper_extras/indx_auto_pa/` | module Kalico : commandes (`__init__.py`), analyse PA (`analysis.py`), analyse débit max (`flow.py`), rétraction (`retract.py`), profils (`profiles.py`), réglages d'Orca (`slicer.py`), test de flow ratio imprimé (`flowtest.py`), rapports HTML et courbes (`report.py`) |
 | `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
 | `klipper_extras/indx_eddy_check.py` | diagnostic de la calibration du scanner |
 | `klipper_extras/indx_chamber_soak.py` | attente de l'enceinte sur une sonde |
@@ -1831,8 +1935,9 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_check.py` | lecture du bloc de réglages d'un G-code Orca et d'un profil Orca, comparaison aux mesures, matériau du fichier différent de celui chargé, `STOP=1` |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, protection de la carte, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN, parcours guidé (états des étapes, profil créé, étape passée, mesure lancée, reprise après rechargement) |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN, parcours guidé (états des étapes, profil créé, étape passée, mesure lancée, reprise après rechargement), test de flow ratio (démarrage collé, impression, choix du bloc) |
 | `test_i18n.py` | chaque texte français du code a sa traduction, avec les mêmes `%s` / `%d` ; `INDX_AUTO_PA_LANGUAGE`, option `language:` et messages en anglais |
+| `test_flowtest.py` | test de flow ratio : règle d'extrusion contre une vraie ligne d'Orca, rendu du démarrage d'Orca (`[var]`, `{var[i]}`, `{if}`), plateau, chaque ligne de chaque bloc à son flow ratio, vitesses sous le débit max, objets avant le démarrage, commande (`PRINT=1`, `PICK=`, démarrage collé, `INFO=1`, erreurs) |
 | `test_docs.py` | chaque lien des README français et anglais mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante

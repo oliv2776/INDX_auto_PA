@@ -139,7 +139,8 @@ class Sim:
               "INDX_AUTO_PA_PROFILE": self.mod.cmd_INDX_AUTO_PA_PROFILE,
               "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE,
               "INDX_AUTO_PA_CHECK": self.mod.cmd_INDX_AUTO_PA_CHECK,
-              "INDX_AUTO_PA_LANGUAGE": self.mod.cmd_INDX_AUTO_PA_LANGUAGE}.get(cmd)
+              "INDX_AUTO_PA_LANGUAGE": self.mod.cmd_INDX_AUTO_PA_LANGUAGE,
+              "INDX_FLOW_RATIO_TEST": self.mod.cmd_INDX_FLOW_RATIO_TEST}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return
@@ -155,6 +156,8 @@ class Server:
         self.sim = Sim(config_dir)
         self.clients = set()
         self.busy = None   # fake activity while a command runs
+        self.printed = []  # files started with printer.print.start
+        self.print_state = {"state": "standby", "filename": ""}
         self.chamber = {"active": False, "sensor": "temperature_sensor chamber",
                         "temperature_now": 31.0, "targets": {"ABS": 45.0}, "last": None}
 
@@ -169,6 +172,7 @@ class Server:
     def status(self):
         s = self.sim.status()
         s["indx_chamber_soak"] = dict(self.chamber)
+        s["print_stats"] = dict(self.print_state)
         if self.busy is not None:
             s["indx_auto_pa"]["activity"] = dict(self.busy, elapsed_s=round(time.monotonic() - self.busy["t0"], 1))
         return s
@@ -267,6 +271,21 @@ class Server:
                 result = "ok"
             elif method == "printer.emergency_stop":
                 result = "ok"
+            elif method == "printer.print.start":
+                # a short fake print of the file
+                fn = params["filename"]
+                if not os.path.isfile(os.path.join(gcodes_dir(self.config_dir), fn)):
+                    raise FileNotFoundError(fn)
+                self.printed.append(fn)
+                self.print_state = {"state": "printing", "filename": fn}
+
+                async def finish():
+                    await asyncio.sleep(3)
+                    self.print_state = {"state": "complete", "filename": fn}
+                asyncio.ensure_future(finish())
+                result = "ok"
+            elif method == "server.mock.printed":
+                result = list(self.printed)
             else:
                 raise ValueError("Method not found: %s" % method)
             await ws.send_str(json.dumps({"jsonrpc": "2.0", "result": result, "id": mid}))
@@ -357,6 +376,8 @@ def main():
     if a.fresh and os.path.isdir(g):
         shutil.rmtree(g)
     os.makedirs(g, exist_ok=True)
+    shutil.copy(os.path.join(ROOT, "tests", "fixtures", "orca_abs_voron.gcode"),
+                os.path.join(g, "link_bottom2_ABS.gcode"))
     shutil.copy(os.path.join(ROOT, "tests", "fixtures", "orca_sunlu_pla.gcode"),
                 os.path.join(g, "benchy_SUNLU_PLA.gcode"))
     srv = Server(a.config)

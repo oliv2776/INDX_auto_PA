@@ -79,10 +79,12 @@ class ProfileStore:
     def __init__(self, folder):
         self.path = os.path.join(folder, FILE_NAME)
         self.profiles = {}
+        self._snapshot = None
         self.load()
 
     # -- file -----------------------------------------------------------
     def load(self):
+        self._snapshot = None
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -107,6 +109,7 @@ class ProfileStore:
             json.dump({"version": VERSION, "profiles": self.profiles}, f,
                       indent=1, ensure_ascii=False, sort_keys=True)
         os.replace(tmp, self.path)
+        self._snapshot = None
 
     # -- access ---------------------------------------------------------
     def get(self, name):
@@ -251,6 +254,27 @@ class ProfileStore:
         self.save()
         return p
 
+    def record_flow_test(self, name, info, material=None):
+        """INDX_FLOW_RATIO_TEST: the test file made for this filament (its
+        blocks and their flow ratios), until one is picked."""
+        p = self._entry(name, material)
+        p["flow_test"] = dict(info, date=_now())
+        p["updated"] = _now()
+        self.save()
+        return p
+
+    def record_flow_ratio(self, name, value, block=None, test=None, temp=None):
+        """The flow ratio of the test's smoothest block."""
+        p = self._entry(name)
+        p["flow_ratio"] = {"value": round(float(value), 4), "source": "test", "block": block,
+                           "test": test, "temp": temp, "date": _now()}
+        ft = p.get("flow_test")
+        if ft:
+            ft["picked"] = block
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def delete(self, name):
         n = clean_name(name)
         if not n or n not in self.profiles:
@@ -260,4 +284,9 @@ class ProfileStore:
         return True
 
     def status(self):
-        return dict(self.profiles)
+        """A copy made after each change: Klipper sends a status field again
+        only when it differs from the last one sent, and a profile changed
+        in place would compare equal to itself."""
+        if self._snapshot is None:
+            self._snapshot = json.loads(json.dumps(self.profiles))
+        return self._snapshot
