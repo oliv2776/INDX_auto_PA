@@ -144,3 +144,47 @@ def test_unreadable_file_is_set_aside(tmp_path):
     open(os.path.join(d, "profiles.json"), "w").write("{oops")
     store = pf.ProfileStore(d)
     assert store.profiles == {} and os.path.exists(os.path.join(d, "profiles.json.bad"))
+
+
+def test_brand_fields_range_warning_and_temps(tmp_path):
+    from indx_auto_pa import profiles as pf_
+    st = pf_.ProfileStore(str(tmp_path))
+    p = st.set_brand("sunlu_pla+", material="PLA", brand="SUNLU", product="PLA+",
+                     temp_min=205.0, temp_max=235.0, bed_min=50.0, bed_max=60.0,
+                     density=1.23, ofd="brands/sunlu/materials/PLA/filaments/pla+.json",
+                     orca="SUNLU PLA+ @System")
+    assert p["name"] == "SUNLU_PLA+" and p["material"] == "PLA"
+    assert p["brand"]["orca"] == "SUNLU PLA+ @System" and p["brand"]["density"] == 1.23
+    # reloaded from disk
+    assert pf_.ProfileStore(str(tmp_path)).get("SUNLU_PLA+")["brand"]["temp_max"] == 235.0
+    assert pf_.range_warning(p, 220) is None
+    assert "au-dessus de la plage de SUNLU PLA+ (205-235 °C)" in pf_.range_warning(p, 245)
+    assert "sous la plage" in pf_.range_warning(p, 195)
+    # "" clears one field, CLEAR=BRAND (clear_brand) all of them
+    p = st.set_brand("SUNLU_PLA+", orca="")
+    assert "orca" not in p["brand"] and p["brand"]["brand"] == "SUNLU"
+    with pytest.raises(ValueError):
+        st.set_brand("SUNLU_PLA+", temp_min=250.0)
+    p = st.edit("SUNLU_PLA+", clear_brand=True)
+    assert "brand" not in p
+    # INDX_FLOW_TEMPS defaults kept inside the range
+    assert pf_.range_temps(230.0, 205.0, 235.0) == [220.0, 225.0, 230.0, 235.0]
+    assert pf_.range_temps(None, 205.0, 235.0) == [210.0, 215.0, 220.0, 225.0, 230.0]
+    assert pf_.range_temps(245.0, None, None) == [235.0, 240.0, 245.0, 250.0, 255.0]
+    assert pf_.range_temps(None, None, None) == []
+    narrow = pf_.range_temps(260.0, 200.0, 220.0)
+    assert narrow and min(narrow) >= 200.0 and max(narrow) <= 220.0 and len(narrow) >= 2
+
+
+def test_profile_command_brand(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {
+        "NAME": "SUNLU_PLA+", "MATERIAL": "PLA", "TEMP": 250, "BRAND": "SUNLU", "PRODUCT": "PLA+ 2.0",
+        "TEMP_MIN": 205, "TEMP_MAX": 235, "DENSITY": 1.23, "ORCA": "SUNLU PLA+ 2.0 @System"}))
+    out = printer.gcode.responses[-1]
+    assert "[SUNLU PLA+ 2.0 205-235 °C]" in out
+    assert "Attention : 250 °C est au-dessus de la plage de SUNLU PLA+ 2.0" in out
+    st = mod.get_status(0)["profiles"]["SUNLU_PLA+"]
+    assert st["brand"]["orca"] == "SUNLU PLA+ 2.0 @System"
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "SUNLU_PLA+", "CLEAR": "BRAND"}))
+    assert "brand" not in mod.get_status(0)["profiles"]["SUNLU_PLA+"]

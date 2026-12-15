@@ -284,6 +284,16 @@ class Server:
             raise web.HTTPNotFound()
         return web.FileResponse(p)
 
+    async def ofd_file(self, request):
+        # a few filaments of the Open Filament Database (tests/fixtures/ofd),
+        # served like its static API, with its CORS header
+        rel = request.match_info["path"]
+        base = os.path.join(ROOT, "tests", "fixtures", "ofd")
+        p = os.path.realpath(os.path.join(base, rel))
+        if not p.startswith(os.path.realpath(base)) or not os.path.isfile(p):
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers={"Access-Control-Allow-Origin": "*"})
+
     async def web_file(self, request):
         rel = request.match_info["path"] or "index.html"
         base = os.path.join(ROOT, "web")
@@ -330,6 +340,7 @@ def main():
     app.router.add_get("/websocket", srv.ws_handler)
     app.router.add_get("/server/files/config/{path:.*}", srv.config_file)
     app.router.add_post("/server/files/upload", srv.upload)
+    app.router.add_get("/ofd/{path:.*}", srv.ofd_file)
     app.router.add_get("/server/indx_auto_pa/web/{path:.*}", srv.web_file)
 
     async def start_bg(app_):

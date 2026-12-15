@@ -94,3 +94,18 @@ def test_flow_temps_needs_temperatures(tmp_path):
     printer, mod = _setup(tmp_path, {"flow": True})
     with pytest.raises(Exception):
         mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {"FILAMENT": "XYZ", "TEMPS": "240"}))
+
+
+def test_flow_temps_stays_in_the_manufacturer_range(tmp_path):
+    printer, mod = _setup(tmp_path, {"flow": True})
+    mod.profiles.set_brand("SUNLU_ABS", material="ABS", brand="SUNLU", product="ABS",
+                           temp_min=230.0, temp_max=250.0)
+    mod.profiles.edit("SUNLU_ABS", temp=245.0)
+    mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {"FILAMENT": "SUNLU_ABS"}))
+    out = "\n".join(printer.gcode.responses)
+    assert "plage du fabricant (230-250 °C)" in out
+    assert "débit max à 235, 240, 245, 250 °C" in out          # 255 dropped
+    # measuring outside the range says so
+    printer.gcode.responses.clear()
+    mod._resolve_filament(FakeGcmd(printer, {"FILAMENT": "SUNLU_ABS", "TEMP": 262}), "X")
+    assert "262 °C est au-dessus de la plage de SUNLU ABS (230-250 °C)" in printer.gcode.responses[-1]

@@ -285,7 +285,10 @@ def test_orca_button_downloads_profile(server, browser):
     assert d.suggested_filename == "PETG INDX Auto PA.json"
     import json
     data = json.loads(open(d.path(), encoding="utf-8").read())
-    assert data["type"] == "filament" and data["fan_min_speed"] == ["6"]   # (0.25 - 0.2) / 0.8
+    assert data["from"] == "User" and data["fan_min_speed"] == ["6"]   # (0.25 - 0.2) / 0.8
+    # a user preset as Orca writes it: no system-profile keys, or the import is refused
+    for key in ("type", "instantiation", "compatible_printers", "setting_id", "filament_id"):
+        assert key not in data, key
     assert not errors, errors
 
 
@@ -304,4 +307,91 @@ def test_chamber_soak_progress_and_skip(server, browser):
     assert "/ 45" in pg.inner_text("#st-chamber")
     pg.click("#btn-chamber-skip")
     pg.wait_for_selector("#chamber-wait", state="hidden", timeout=10000)
+    assert not errors, errors
+
+
+def _ofd_url(server):
+    return server + "?ofd=" + server.split("/server/")[0] + "/ofd/"
+
+
+def test_ofd_search_and_brand_helpers(server, browser):
+    errors = []
+    pg = _page(browser, _ofd_url(server), errors)
+    names = pg.evaluate("""async () => {
+        const idx = await (await fetch('/ofd/orcaslicer/index.json')).json();
+        return [window.IAP.ofdSearch(idx, 'sunlu pla+').map(e => e.filament),
+                window.IAP.ofdSearch(idx, 'amazon petg').map(e => e.brand),
+                window.IAP.ofdSearch(idx, 'zzz').length];
+    }""")
+    assert names[0][0] == "PLA+ 2.0" and names[1] == ["Amazon Basics"] and names[2] == 0
+    b = pg.evaluate("""() => {
+        const lib = {names: ['SUNLU PLA+ 2.0 @System', 'SUNLU PLA+ @System']};
+        const e = {brand: 'SUNLU', filament: 'PLA+ 2.0', material: 'PLA',
+                   path: 'brands/sunlu/materials/PLA/filaments/pla+_20.json'};
+        const fil = {density: 1.23, min_print_temperature: 205, max_print_temperature: 235,
+                     slicer_settings: {orcaslicer: {profile_name: 'SUNLU PLA+ 2.0'}}};
+        const preset = {nozzle_temperature: ['220'], filament_density: ['1.23']};
+        return [window.IAP.brandFromOfd(e, preset, fil, lib),
+                window.IAP.orcaParentFor({brand: 'Amazon Basics', filament: 'PETG', material: 'PETG'}, {}, lib)];
+    }""")
+    assert b[0]["orca"] == "SUNLU PLA+ 2.0 @System" and b[0]["temp"] == 220
+    assert b[0]["temp_min"] == 205 and b[0]["density"] == 1.23 and b[1] is None
+    o = pg.evaluate("""() => window.IAP.buildOrca({
+        name: 'SUNLU_PLA+', material: 'PLA', temp: 245,
+        brand: {brand: 'SUNLU', product: 'PLA+ 2.0', temp_min: 205, temp_max: 235, density: 1.23,
+                ofd: 'brands/sunlu/materials/PLA/filaments/pla+_20.json', orca: 'SUNLU PLA+ 2.0 @System'}
+    }, {fan: {min_power: 0.2}, lib: {orcaslicer: 'v2.5.4', names: ['SUNLU PLA+ 2.0 @System']},
+        preset: {name: 'SUNLU PLA+ 2.0 (OFD)', from: 'User', inherits: 'Generic PLA @System',
+                 filament_vendor: ['SUNLU'], filament_density: ['1.23'], nozzle_temperature: ['220'],
+                 hot_plate_temp: ['60'], filament_notes: ['x'], filament_settings_id: ['SUNLU PLA+ 2.0 (OFD)']}})""")
+    j = o["json"]
+    assert j["inherits"] == "SUNLU PLA+ 2.0 @System" and o["parent"]["kind"] == "brand"
+    assert [x["name"] for x in o["parents"]] == ["SUNLU PLA+ 2.0 @System", "Generic PLA @System"]
+    assert j["filament_vendor"] == ["SUNLU"] and j["hot_plate_temp"] == ["60"]
+    assert j["nozzle_temperature"] == ["245"]                         # measured wins
+    assert j["filament_notes"][0].startswith("Profil généré par INDX Auto PA")
+    assert j["name"] == "SUNLU_PLA+ INDX Auto PA" and "type" not in j
+    notes = " ".join(o["notes"])
+    assert "245 °C est au-dessus de la plage de SUNLU PLA+ 2.0 (205-235 °C)" in notes
+    g = pg.evaluate("""() => window.IAP.buildOrca({name: 'X', material: 'PLA', brand: {orca: 'Gone @System'}},
+                                                 {lib: {names: []}, parent: 'Generic PLA @System'}).json.inherits""")
+    assert g == "Generic PLA @System"        # a brand profile this Orca lacks is not offered
+    assert not errors, errors
+
+
+def test_brand_picked_in_the_dialog(server, browser):
+    errors = []
+    pg = _page(browser, _ofd_url(server), errors)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#prof-list table", timeout=10000)
+    pg.click("#btn-new-profile")
+    pg.fill("#dlg input[name=BRAND_Q]", "sunlu pla")
+    pg.wait_for_selector("#dlg .brand-hit", timeout=10000)
+    pg.locator("#dlg .brand-hit", has_text="PLA+ 2.0").click()
+    pg.wait_for_function("document.querySelector('#dlg .brand-pick').innerText.includes('profil Orca de la marque')",
+                         timeout=10000)
+    info = pg.inner_text("#dlg .brand-pick")
+    assert "SUNLU PLA+ 2.0" in info and "buse 205-235 °C" in info and "SUNLU PLA+ 2.0 @System" in info
+    assert pg.input_value("#dlg input[name=NAME]") == "SUNLU_PLA+_2.0"
+    assert pg.input_value("#dlg input[name=MATERIAL]") == "PLA"
+    assert pg.input_value("#dlg input[name=TEMP]") == "220"
+    pg.fill("#dlg input[name=TEMP]", "245")                        # above the range
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('SUNLU_PLA+_2.0')",
+                         timeout=10000)
+    row = pg.locator("#prof-list tr", has_text="SUNLU_PLA+_2.0")
+    assert "SUNLU PLA+ 2.0" in row.inner_text() and "hors plage" in row.inner_text()
+    # the Orca export inherits the brand's profile and keeps the manufacturer's values
+    row.get_by_role("button", name="Orca").click()
+    pg.wait_for_selector("#dlg[open] table.orca-rows")
+    text = pg.inner_text("#dlg")
+    assert "SUNLU PLA+ 2.0 @System (marque)" in pg.inner_html("#dlg select[name=PARENT]")
+    assert "Open Filament Database" in text and "HORS de la plage du fabricant 205-235" in text
+    pg.select_option("#dlg select[name=PARENT]", "Generic PLA @System")
+    with pg.expect_download() as dl:
+        pg.click("#dlg-ok")
+    import json
+    data = json.loads(open(dl.value.path(), encoding="utf-8").read())
+    assert data["inherits"] == "Generic PLA @System" and data["filament_vendor"] == ["SUNLU"]
+    assert data["nozzle_temperature"] == ["245"] and data["filament_density"] == ["1.23"]
     assert not errors, errors

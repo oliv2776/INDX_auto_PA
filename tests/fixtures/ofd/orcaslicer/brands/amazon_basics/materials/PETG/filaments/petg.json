@@ -1,0 +1,46 @@
+{
+ "name": "Amazon Basics PETG (OFD)",
+ "from": "User",
+ "inherits": "Generic PETG @System",
+ "is_custom_defined": "0",
+ "filament_settings_id": [
+  "Amazon Basics PETG (OFD)"
+ ],
+ "version": "2.3.0.0",
+ "filament_vendor": [
+  "Amazon Basics"
+ ],
+ "filament_type": [
+  "PETG"
+ ],
+ "filament_density": [
+  "1.27"
+ ],
+ "nozzle_temperature": [
+  "235"
+ ],
+ "nozzle_temperature_initial_layer": [
+  "235"
+ ],
+ "filament_notes": [
+  "test fixture"
+ ],
+ "hot_plate_temp": [
+  "75"
+ ],
+ "hot_plate_temp_initial_layer": [
+  "75"
+ ],
+ "textured_plate_temp": [
+  "75"
+ ],
+ "textured_plate_temp_initial_layer": [
+  "75"
+ ],
+ "eng_plate_temp": [
+  "75"
+ ],
+ "eng_plate_temp_initial_layer": [
+  "75"
+ ]
+}

@@ -30,6 +30,46 @@ def clean_name(name):
     return n if NAME_RE.match(n) else None
 
 
+BRAND_FIELDS = ("brand", "product", "temp_min", "temp_max", "bed_min", "bed_max",
+                "density", "ofd", "orca")
+
+
+def range_warning(p, temp):
+    """A sentence when temp is outside the manufacturer's range of the
+    profile's brand, else None."""
+    b = (p or {}).get("brand") or {}
+    lo, hi = b.get("temp_min"), b.get("temp_max")
+    if temp is None or (lo is None and hi is None):
+        return None
+    who = " ".join(x for x in (b.get("brand"), b.get("product")) if x) or "le fabricant"
+    rng = "%s-%s °C" % ("%.0f" % lo if lo is not None else "?", "%.0f" % hi if hi is not None else "?")
+    if lo is not None and temp < lo - 0.5:
+        return "%.0f °C est sous la plage de %s (%s)" % (temp, who, rng)
+    if hi is not None and temp > hi + 0.5:
+        return "%.0f °C est au-dessus de la plage de %s (%s)" % (temp, who, rng)
+    return None
+
+
+def range_temps(base, lo, hi, step=5.0, span=10.0):
+    """INDX_FLOW_TEMPS' default temperatures: base-span..base+span by step,
+    kept inside the manufacturer's range [lo, hi] when there is one; base
+    defaults to the middle of the range (rounded to 5)."""
+    if base is None and lo is not None and hi is not None:
+        base = 5.0 * round((lo + hi) / 10.0)
+    if base is None:
+        return []
+    temps = [base + d for d in (-span, -span / 2, 0.0, span / 2, span)]
+    if lo is not None:
+        temps = [t for t in temps if t >= lo - 0.5]
+    if hi is not None:
+        temps = [t for t in temps if t <= hi + 0.5]
+    if len(temps) < 2 and lo is not None and hi is not None and hi - lo >= step:
+        n = int((hi - lo) // step)
+        temps = [lo + i * (hi - lo) / max(1, min(n, 4)) for i in range(min(n, 4) + 1)]
+        temps = [5.0 * round(t / 5.0) for t in temps]
+    return sorted(set(temps))
+
+
 def _now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -150,8 +190,36 @@ class ProfileStore:
         self.save()
         return p
 
+    def set_brand(self, name, material=None, **fields):
+        """The filament's brand and the manufacturer's data, from the Open
+        Filament Database (picked in the web page) or typed: brand, product,
+        temp_min, temp_max, bed_min, bed_max, density, ofd (its API path),
+        orca (the OrcaSlicer system profile to inherit from). None leaves a
+        field as it is, "" clears it."""
+        p = self._entry(name, material)
+        b = dict(p.get("brand") or {})
+        for k in BRAND_FIELDS:
+            if k not in fields or fields[k] is None:
+                continue
+            v = fields[k]
+            if v == "":
+                b.pop(k, None)
+            else:
+                b[k] = v
+        lo, hi = b.get("temp_min"), b.get("temp_max")
+        if lo is not None and hi is not None and lo > hi:
+            raise ValueError("plage de température inversée (%s > %s)" % (lo, hi))
+        if b:
+            b["date"] = _now()
+            p["brand"] = b
+        else:
+            p.pop("brand", None)
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def edit(self, name, material=None, temp=None, nozzle=None, note=None,
-             k=None, max_flow=None, clear_pa=False, clear_flow=False):
+             k=None, max_flow=None, clear_pa=False, clear_flow=False, clear_brand=False):
         p = self._entry(name, material)
         if temp is not None:
             p["temp"] = temp
@@ -163,6 +231,8 @@ class ProfileStore:
             p.pop("pa", None)
         if clear_flow:
             p.pop("flow", None)
+        if clear_brand:
+            p.pop("brand", None)
         if k is not None:
             self.record_pa(p["name"], k, temp=temp if temp is not None else p.get("temp"),
                            source="manuel")

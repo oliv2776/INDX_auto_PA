@@ -1,0 +1,46 @@
+{
+ "name": "SUNLU PLA+ 2.0 (OFD)",
+ "from": "User",
+ "inherits": "Generic PLA @System",
+ "is_custom_defined": "0",
+ "filament_settings_id": [
+  "SUNLU PLA+ 2.0 (OFD)"
+ ],
+ "version": "2.3.0.0",
+ "filament_vendor": [
+  "SUNLU"
+ ],
+ "filament_type": [
+  "PLA"
+ ],
+ "filament_density": [
+  "1.23"
+ ],
+ "nozzle_temperature": [
+  "220"
+ ],
+ "nozzle_temperature_initial_layer": [
+  "220"
+ ],
+ "filament_notes": [
+  "test fixture"
+ ],
+ "hot_plate_temp": [
+  "60"
+ ],
+ "hot_plate_temp_initial_layer": [
+  "60"
+ ],
+ "textured_plate_temp": [
+  "60"
+ ],
+ "textured_plate_temp_initial_layer": [
+  "60"
+ ],
+ "eng_plate_temp": [
+  "60"
+ ],
+ "eng_plate_temp_initial_layer": [
+  "60"
+ ]
+}

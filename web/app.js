@@ -872,9 +872,13 @@
       if (pa.k == null) useBtn.disabled = true;
       t.appendChild(h('tr', {}, [
         h('td', {}, [h('b', { text: n }), p.material && p.material !== n ? h('span', { 'class': 'muted', text: ' ' + p.material }) : null,
-          isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: 'chargé' }) : null]),
+          isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: 'chargé' }) : null,
+          p.brand && (p.brand.brand || p.brand.product) ? h('div', { 'class': 'muted small', title: brandSummary(p.brand), text: [p.brand.brand, p.brand.product].filter(Boolean).join(' ') }) : null]),
         h('td', { text: p.nozzle ? String(p.nozzle) : '–' }),
-        p.temp ? h('td', { text: Math.round(p.temp) + ' °C', title: tt.chosen ? 'testée de ' + tt.rows.map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C le ' + dateShort(tt.date) : '' })
+        p.temp ? h('td', { title: (tt.chosen ? 'testée de ' + tt.rows.map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C le ' + dateShort(tt.date) : '') +
+                                 (p.brand && p.brand.temp_min != null ? ' fabricant ' + p.brand.temp_min + '-' + p.brand.temp_max + ' °C' : ''),
+                          style: 'white-space:nowrap' },
+            [Math.round(p.temp) + ' °C', rangeWarn(p, p.temp) ? h('span', { 'class': 'badge warn', style: 'margin-left:6px', title: rangeWarn(p, p.temp), text: 'hors plage' }) : null])
           : h('td', { 'class': 'muted', text: '–' }),
         kCell, fCell, rCell,
         h('td', { 'class': 'muted', text: p.note || '' }),
@@ -899,6 +903,7 @@
 
   function editProfile(name) {
     var p = name ? profiles()[name] : null;
+    var picked = null;                         // a filament picked in the database
     var form = h('div', { 'class': 'fields', style: 'grid-template-columns:1fr 1fr' }, [
       name ? null : field('Nom', 'NAME', '', { maxlength: 40, list: 'fil-list', required: 'required' }),
       field('Matériau INDX', 'MATERIAL', p ? p.material : '', { maxlength: 40, list: 'fil-list' }),
@@ -908,10 +913,58 @@
       field('Débit max (mm³/s)', 'MAX_FLOW', p && p.flow ? p.flow.max_flow : '', { type: 'number', min: 0, max: 200, step: 0.1 }),
       field('Note', 'NOTE', p ? p.note : '', { maxlength: 60 })
     ]);
-    var hint = h('p', { 'class': 'muted small', text: 'Un K ou un débit max changé ici est noté « saisi à la main ». Vider un champ ne l\'efface pas : utilise Supprimer.' });
-    ask(name ? 'Profil ' + name : 'Nouveau profil', [form, hint], 'Enregistrer').then(function (ok) {
+    function input(n) { return form.querySelector('[name=' + n + ']'); }
+
+    // brand: search the Open Filament Database
+    var q = h('input', { name: 'BRAND_Q', type: 'search', placeholder: 'ex. sunlu pla+, amazon basics petg', autocomplete: 'off' });
+    var list = h('div', { 'class': 'brand-results', role: 'listbox' });
+    var info = h('p', { 'class': 'small muted brand-pick', text: p && p.brand ? brandSummary(p.brand) : 'Aucune marque : le profil Orca hérite du profil générique du matériau.' });
+    var drop = p && p.brand ? h('label', { 'class': 'check small' }, [h('input', { type: 'checkbox', name: 'BRAND_CLEAR' }), ' Retirer la marque de ce profil']) : null;
+    var timer = null;
+    q.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });
+    q.addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        list.innerHTML = '';
+        if (q.value.trim().length < 2) return;
+        list.appendChild(h('div', { 'class': 'muted small', text: 'Recherche…' }));
+        ofdIndex().then(function (idx) {
+          var hits = ofdSearch(idx, q.value);
+          list.innerHTML = '';
+          if (!hits.length) list.appendChild(h('div', { 'class': 'muted small', text: 'Rien dans la base pour « ' + q.value + ' ».' }));
+          hits.forEach(function (e) {
+            list.appendChild(h('button', { type: 'button', 'class': 'brand-hit', role: 'option', onclick: function () { pick(e); } },
+              [h('b', { text: e.brand }), ' ' + e.filament + ' ', h('span', { 'class': 'muted', text: e.material })]));
+          });
+        }).catch(function (err) {
+          list.innerHTML = '';
+          list.appendChild(h('div', { 'class': 'small warn', text: 'Open Filament Database injoignable depuis ce navigateur (' + err.message + ').' }));
+        });
+      }, 250);
+    });
+    function pick(e) {
+      list.innerHTML = '';
+      info.textContent = 'Lecture de ' + e.brand + ' ' + e.filament + '…';
+      Promise.all([ofdPreset(e.path).catch(function () { return null; }),
+                   ofdFilament(e.path).catch(function () { return null; }), orcaLibrary()])
+        .then(function (got) {
+          picked = brandFromOfd(e, got[0], got[1], got[2]);
+          q.value = e.brand + ' ' + e.filament;
+          info.textContent = brandSummary(picked);
+          var mat = cleanName(picked.material);
+          if (mat && !String(input('MATERIAL').value || '').trim()) input('MATERIAL').value = mat;
+          if (mat && p && p.material !== mat) input('MATERIAL').value = mat;
+          if (!name && !String(input('NAME').value || '').trim()) input('NAME').value = cleanName(e.brand + '_' + e.filament) || '';
+          if (picked.temp && !String(input('TEMP').value || '').trim()) input('TEMP').value = picked.temp;
+          if (drop) drop.querySelector('input').checked = false;
+        });
+    }
+    var brandBox = h('div', { 'class': 'brand-box' }, [
+      h('label', {}, ['Marque et filament (Open Filament Database)', q]), list, info, drop]);
+    var hint = h('p', { 'class': 'muted small', text: 'Un K ou un débit max changé ici est noté « saisi à la main ». Vider un champ ne l\'efface pas : utilise Supprimer. La marque donne la plage de température du fabricant et le profil parent pour Orca ; tes mesures restent prioritaires.' });
+    ask(name ? 'Profil ' + name : 'Nouveau profil', [brandBox, form, hint], 'Enregistrer').then(function (ok) {
       if (!ok) return;
-      function v(n) { var e = form.querySelector('[name=' + n + ']'); return e ? String(e.value || '').trim() : ''; }
+      function v(n) { var e = input(n) || brandBox.querySelector('[name=' + n + ']'); return e ? String(e.value || '').trim() : ''; }
       var nm = name || cleanName(v('NAME'));
       if (!nm) { toast('Nom de profil invalide : un mot, lettres, chiffres, _ - + .', true); return; }
       var parts = ['INDX_AUTO_PA_PROFILE', 'NAME=' + nm];
@@ -923,9 +976,22 @@
       });
       var note = v('NOTE').replace(/["\;#]/g, '');
       if (note !== ((p && p.note) || '') ) parts.push('NOTE="' + note + '"');
+      if (drop && drop.querySelector('input').checked) parts.push('CLEAR=BRAND');
+      else if (picked) parts = parts.concat(brandParams(picked));
       mr.gcode(parts.join(' ')).then(function () { toast('Profil ' + nm + ' enregistré'); })
         .catch(function (e) { toast(e.message, true); });
     });
+  }
+
+  // INDX_AUTO_PA_PROFILE parameters for a brand (quotes, # and ; removed:
+  // G-code would cut the line there)
+  function brandParams(b) {
+    function txt(v) { return '"' + String(v == null ? '' : v).replace(/["#;*]/g, '').slice(0, 80) + '"'; }
+    var out = ['BRAND=' + txt(b.brand), 'PRODUCT=' + txt(b.product), 'OFD=' + txt(b.ofd), 'ORCA=' + txt(b.orca)];
+    [['TEMP_MIN', b.temp_min], ['TEMP_MAX', b.temp_max], ['BED_MIN', b.bed_min], ['BED_MAX', b.bed_max], ['DENSITY', b.density]].forEach(function (x) {
+      out.push(x[0] + '=' + (x[1] != null ? x[1] : '""'));
+    });
+    return out;
   }
 
   function deleteProfile(name) {
@@ -1034,27 +1100,57 @@
     var F = fam ? ORCA_FAMILIES[fam] : null;
     var fm = fanModel(ctx.fan);
     var name = p.name + ' INDX Auto PA' + (p.nozzle && Math.abs(p.nozzle - 0.4) > 1e-6 ? ' ' + p.nozzle : '');
+    var br = p.brand || {}, preset = ctx.preset || null;
+    var lib = (ctx.lib && ctx.lib.names) || null;
+    // the parent: the brand's own Orca profile, else the one the Open
+    // Filament Database picked (a refined generic), else the family's generic
+    var parents = orcaParents(p, ctx);
+    var parent = (ctx.parent && parents.filter(function (x) { return x.name === ctx.parent; })[0]) || parents[0];
+    // a user preset, as Orca writes its own: no type, setting_id,
+    // instantiation or compatible_printers (those mark a system profile and
+    // the import is refused)
     var rows = [], notes = [], json = {
-      type: 'filament', name: name, from: 'User', inherits: F ? F.inherits : 'Generic PLA @System',
-      filament_settings_id: [name], version: ORCA_VERSION, compatible_printers: [],
-      filament_extruder_variant: ['Direct Drive Standard'],
-      filament_type: [F ? F.type : (cleanName(p.material) || 'PLA')]
+      name: name, from: 'User', inherits: parent.name, is_custom_defined: '0',
+      filament_settings_id: [name], version: ORCA_VERSION,
+      filament_extruder_variant: ['Direct Drive Standard']
     };
     function set(group, label, keys, value, from) {
       (Array.isArray(keys) ? keys : [keys]).forEach(function (k) { json[k] = [String(value)]; });
       rows.push({ group: group, label: label, key: (Array.isArray(keys) ? keys : [keys]).join(', '), value: value, from: from });
     }
-    if (!F) notes.push('Matériau ' + (p.material || p.name) + ' non reconnu : le profil hérite de Generic PLA et le ventilateur n\'est pas réglé. Choisis le bon profil parent dans Orca.');
+    // the manufacturer's values from the Open Filament Database first: what
+    // was measured here goes over them
+    var who = [br.brand, br.product].filter(Boolean).join(' ');
+    if (preset) {
+      Object.keys(preset).forEach(function (k) {
+        if (OFD_ENVELOPE.indexOf(k) < 0) json[k] = preset[k];
+      });
+      if (preset.filament_vendor) rows.push({ group: 'Filament', label: 'Marque', key: 'filament_vendor', value: preset.filament_vendor[0], from: 'Open Filament Database' });
+      if (preset.filament_density) rows.push({ group: 'Filament', label: 'Densité (g/cm³)', key: 'filament_density', value: preset.filament_density[0], from: 'fabricant (Open Filament Database)' });
+      if (preset.hot_plate_temp) rows.push({ group: 'Filament', label: 'Plateau (°C)', key: 'hot_plate_temp, textured_plate_temp, eng_plate_temp', value: preset.hot_plate_temp[0], from: 'fabricant' + (br.bed_min != null ? ', ' + br.bed_min + '-' + br.bed_max + ' °C' : '') });
+      if (preset.chamber_temperature) rows.push({ group: 'Filament', label: 'Enceinte (°C)', key: 'chamber_temperature', value: preset.chamber_temperature[0], from: 'fabricant' });
+    } else if (br.brand) {
+      json.filament_vendor = [br.brand];
+      if (br.density) set('Filament', 'Densité (g/cm³)', 'filament_density', br.density, 'fabricant (enregistrée dans le profil)');
+      if (ctx.presetError) notes.push('Open Filament Database injoignable (' + ctx.presetError + ') : seules la marque et la densité enregistrées sont reprises.');
+    }
+    if (!json.filament_type) json.filament_type = [F ? F.type : (cleanName(p.material) || 'PLA')];
+    if (!F) notes.push('Matériau ' + (p.material || p.name) + ' non reconnu : le ventilateur n\'est pas réglé. Vérifie le profil parent dans Orca.');
 
     // temperature
     var pa = p.pa || {}, fl = p.flow || {}, rt = p.retract || {}, tt = p.temps || {};
     var temp = p.temp || pa.temp || fl.temp;
     if (temp) {
       temp = Math.round(temp);
+      var warn = rangeWarn(p, temp);
       set('Filament', 'Température de buse (et première couche)', ['nozzle_temperature', 'nozzle_temperature_initial_layer'], temp,
-          tt.chosen ? 'choisie par INDX_FLOW_TEMPS (' + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)' : 'température du profil');
-      json.nozzle_temperature_range_low = [String(temp - 15)];
-      json.nozzle_temperature_range_high = [String(temp + 15)];
+          (tt.chosen ? 'choisie par INDX_FLOW_TEMPS (' + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)' : 'température du profil') +
+          (br.temp_min != null && br.temp_max != null ? (warn ? ' ; HORS de la plage du fabricant ' : ' ; fabricant ') + br.temp_min + '-' + br.temp_max + ' °C' : ''));
+      json.nozzle_temperature_range_low = [String(br.temp_min != null ? Math.min(br.temp_min, temp) : temp - 15)];
+      json.nozzle_temperature_range_high = [String(br.temp_max != null ? Math.max(br.temp_max, temp) : temp + 15)];
+      if (warn) notes.push('Attention : ' + warn + '. La mesure dit que ça fond bien, mais le fabricant ne garantit plus rien (couleur, odeur, tenue). Vérifie sur une pièce.');
+    } else if (preset && preset.nozzle_temperature) {
+      notes.push('Pas de température mesurée : celle du fabricant (' + preset.nozzle_temperature[0] + ' °C) est reprise. Lance INDX_FLOW_TEMPS pour la choisir sur ta buse.');
     } else {
       notes.push('Pas de température dans le profil : Orca garde celle du profil parent.');
     }
@@ -1121,7 +1217,126 @@
     notes.push('Non mesuré ici : le flow ratio. Fais la calibration de débit d\'Orca (Calibration, Flow rate).');
     json.filament_notes = ['Profil généré par INDX Auto PA le ' + new Date().toISOString().slice(0, 10) + ' depuis le profil ' + p.name + '. ' +
       rows.filter(function (r) { return r.from; }).map(function (r) { return r.label + ' ' + r.value + ' : ' + r.from; }).join(' ; ') + '.'];
-    return { name: name, file: orcaFileName(name), json: json, rows: rows, notes: notes, family: fam, fan: F ? why : null };
+    if (parent.why) notes.unshift('Profil parent : ' + parent.name + ' (' + parent.why + ').');
+    return { name: name, file: orcaFileName(name), json: json, rows: rows, notes: notes, family: fam,
+             fan: F ? why : null, parent: parent, parents: parents };
+  }
+
+  // keys of an Open Filament Database preset that are its own, not settings
+  var OFD_ENVELOPE = ['name', 'from', 'inherits', 'is_custom_defined', 'filament_settings_id', 'version',
+    'filament_notes', 'type', 'instantiation', 'compatible_printers', 'setting_id', 'filament_id'];
+
+  // the parents an export can inherit from, best first
+  function orcaParents(p, ctx) {
+    var br = p.brand || {}, preset = ctx.preset || null;
+    var lib = (ctx.lib && ctx.lib.names) || null;
+    var fam = orcaFamily(p.material || p.name);
+    var F = fam ? ORCA_FAMILIES[fam] : null;
+    var out = [];
+    if (br.orca && (!lib || lib.indexOf(br.orca) >= 0)) {
+      out.push({ name: br.orca, kind: 'brand', why: 'le profil de la marque dans Orca' + (ctx.lib && ctx.lib.orcaslicer ? ' ' + ctx.lib.orcaslicer.replace(/^v/, '') : '') + ' ; si l\'import échoue, mets Orca à jour ou choisis le parent générique' });
+    }
+    if (preset && preset.inherits) out.push({ name: preset.inherits, kind: 'ofd', why: 'choisi par l\'Open Filament Database pour ce filament' });
+    var gen = F ? F.inherits : 'Generic PLA @System';
+    if (!out.some(function (x) { return x.name === gen; })) out.push({ name: gen, kind: 'generic', why: '' });
+    return out;
+  }
+
+  // a sentence when temp is outside the manufacturer's range, else null
+  function rangeWarn(p, temp) {
+    var b = (p && p.brand) || {};
+    if (temp == null || (b.temp_min == null && b.temp_max == null)) return null;
+    var who = [b.brand, b.product].filter(Boolean).join(' ') || 'le fabricant';
+    var rng = (b.temp_min != null ? Math.round(b.temp_min) : '?') + '-' + (b.temp_max != null ? Math.round(b.temp_max) : '?') + ' °C';
+    if (b.temp_min != null && temp < b.temp_min - 0.5) return Math.round(temp) + ' °C est sous la plage de ' + who + ' (' + rng + ')';
+    if (b.temp_max != null && temp > b.temp_max + 0.5) return Math.round(temp) + ' °C est au-dessus de la plage de ' + who + ' (' + rng + ')';
+    return null;
+  }
+
+  // ------------------------------------------- Open Filament Database
+  // The browser reads it (the printer needs no network): the index of its
+  // OrcaSlicer presets to search, then for the filament picked, its preset
+  // and its API record (the manufacturer's ranges). ?ofd=<url> in the page
+  // address points at another copy (tests, a mirror).
+  var OFD_BASE = (function () {
+    var m = /[?&]ofd=([^&]+)/.exec(location.search);
+    return (m ? decodeURIComponent(m[1]) : 'https://api.openfilamentdatabase.org/').replace(/\/?$/, '/');
+  })();
+  var ofdIdx = null, orcaLib = null;
+  function getJson(url) {
+    return fetch(url, { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+  function ofdIndex() {
+    if (!ofdIdx) ofdIdx = getJson(OFD_BASE + 'orcaslicer/index.json').catch(function (e) { ofdIdx = null; throw e; });
+    return ofdIdx;
+  }
+  function orcaLibrary() {
+    if (!orcaLib) orcaLib = getJson('orca_library.json').catch(function () { return { names: [] }; });
+    return orcaLib;
+  }
+  function ofdPreset(path) { return getJson(OFD_BASE + 'orcaslicer/' + path); }
+  function ofdFilament(path) { return getJson(OFD_BASE + 'api/v1/' + path.replace(/\.json$/, '/index.json')); }
+  function norm(v) {
+    return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\+/g, ' plus ').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // index entries matching every word of q, the best 12
+  function ofdSearch(index, q) {
+    var words = norm(q).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    var hits = [];
+    ((index && index.profiles) || []).forEach(function (e) {
+      var brand = norm(e.brand), text = brand + ' ' + norm(e.filament) + ' ' + norm(e.material);
+      var pad = ' ' + text + ' ';
+      if (!words.every(function (w) { return text.indexOf(w) >= 0; })) return;
+      var score = 0;
+      words.forEach(function (w) {
+        if (pad.indexOf(' ' + w + ' ') >= 0) score += 2;          // whole word
+        if (brand.indexOf(w) === 0) score += 3;                   // the brand
+      });
+      score -= text.length / 200;                                 // shorter first
+      hits.push({ e: e, score: score });
+    });
+    hits.sort(function (a, b) { return b.score - a.score; });
+    return hits.slice(0, 12).map(function (x) { return x.e; });
+  }
+  // the brand's own profile in Orca's library, if there is one
+  function orcaParentFor(entry, fil, lib) {
+    var names = (lib && lib.names) || [];
+    var byNorm = {};
+    names.forEach(function (n) { byNorm[norm(n.replace(/ @System$/, ''))] = n; });
+    var ss = (fil && fil.slicer_settings && fil.slicer_settings.orcaslicer) || {};
+    var cands = [ss.profile_name, entry.brand + ' ' + entry.filament, entry.brand + ' ' + entry.material + ' ' + entry.filament];
+    for (var i = 0; i < cands.length; i++) {
+      if (cands[i] && byNorm[norm(cands[i])]) return byNorm[norm(cands[i])];
+    }
+    return null;
+  }
+  function numOrNull(v) { v = parseFloat(v); return isFinite(v) ? v : null; }
+  // what the profile keeps of a filament picked in the database
+  function brandFromOfd(entry, preset, fil, lib) {
+    fil = fil || {}; preset = preset || {};
+    var first = function (k) { return preset[k] ? numOrNull(preset[k][0]) : null; };
+    return {
+      brand: entry.brand, product: entry.filament, material: entry.material,
+      temp_min: numOrNull(fil.min_print_temperature), temp_max: numOrNull(fil.max_print_temperature),
+      bed_min: numOrNull(fil.min_bed_temperature), bed_max: numOrNull(fil.max_bed_temperature),
+      density: numOrNull(fil.density) != null ? numOrNull(fil.density) : first('filament_density'),
+      ofd: entry.path, orca: orcaParentFor(entry, fil, lib) || '',
+      temp: first('nozzle_temperature')
+    };
+  }
+  function brandSummary(b) {
+    if (!b) return '';
+    var bits = [[b.brand, b.product].filter(Boolean).join(' ')];
+    if (b.temp_min != null || b.temp_max != null) bits.push('buse ' + (b.temp_min != null ? b.temp_min : '?') + '-' + (b.temp_max != null ? b.temp_max : '?') + ' °C');
+    if (b.bed_min != null || b.bed_max != null) bits.push('plateau ' + (b.bed_min != null ? b.bed_min : '?') + '-' + (b.bed_max != null ? b.bed_max : '?') + ' °C');
+    if (b.density) bits.push('densité ' + b.density);
+    bits.push(b.orca ? 'profil Orca de la marque : ' + b.orca : 'pas de profil de la marque dans Orca');
+    return bits.join(' · ');
   }
 
   function orcaCtx() {
@@ -1137,23 +1352,42 @@
   }
   function orcaProfile(n) {
     var p = profiles()[n];
-    var o = buildOrca(p, orcaCtx());
-    var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Onglet', 'Réglage', 'Valeur', 'D\'où vient la valeur'].map(function (x) { return h('th', { text: x }); }))]);
-    o.rows.forEach(function (r) {
-      t.appendChild(h('tr', {}, [h('td', { text: r.group }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
-        h('td', {}, [h('b', { text: String(r.value) })]), h('td', { 'class': 'muted small', text: r.from || '' })]));
-    });
-    var body = [
-      h('p', { 'class': 'small', text: 'Profil filament « ' + o.name + ' », hérité de ' + o.json.inherits + '. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.' }),
-      o.fan ? h('p', { 'class': 'small muted', text: 'Ventilateur de pièce ([fan] de Klipper) : ' + o.fan + '. Les valeurs Orca ci-dessous donnent les % réels indiqués.' }) : null,
-      h('div', { 'class': 'table-wrap' }, [t])
-    ].filter(Boolean);
-    if (o.notes.length) body.push(h('ul', { 'class': 'small orca-notes' }, o.notes.map(function (x) { return h('li', { text: x }); })));
-    $('dlg').classList.add('wide');
-    ask('Profil Orca : ' + n, body, 'Télécharger le .json').then(function (ok) {
-      $('dlg').classList.remove('wide');
-      if (ok) { downloadJson(o.file, o.json); toast(o.file + ' téléchargé'); }
-    });
+    var br = p.brand || {};
+    Promise.all([
+      br.ofd ? ofdPreset(br.ofd).catch(function (e) { return { __error: e.message }; }) : null,
+      orcaLibrary()
+    ]).then(function (got) {
+      var ctx = orcaCtx();
+      if (got[0] && got[0].__error) ctx.presetError = got[0].__error;
+      else ctx.preset = got[0];
+      ctx.lib = got[1];
+      var box = h('div');
+      var o = null;
+      function render() {
+        o = buildOrca(p, ctx);
+        box.innerHTML = '';
+        var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Onglet', 'Réglage', 'Valeur', 'D\'où vient la valeur'].map(function (x) { return h('th', { text: x }); }))]);
+        o.rows.forEach(function (r) {
+          t.appendChild(h('tr', {}, [h('td', { text: r.group }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
+            h('td', {}, [h('b', { text: String(r.value) })]), h('td', { 'class': 'muted small', text: r.from || '' })]));
+        });
+        var sel = h('select', { name: 'PARENT', onchange: function () { ctx.parent = sel.value; render(); } },
+          o.parents.map(function (x) { return h('option', { value: x.name, selected: x.name === o.parent.name ? 'selected' : null, text: x.name + (x.kind === 'brand' ? ' (marque)' : x.kind === 'ofd' ? ' (Open Filament Database)' : ' (générique)') }); }));
+        [h('p', { 'class': 'small', text: 'Profil filament « ' + o.name + ' »' + (br.brand ? ', ' + [br.brand, br.product].filter(Boolean).join(' ') : '') + '. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.' }),
+         o.parents.length > 1 ? h('label', { 'class': 'small orca-parent' }, ['Profil parent ', sel]) : h('p', { 'class': 'small', text: 'Profil parent : ' + o.parent.name }),
+         o.fan ? h('p', { 'class': 'small muted', text: 'Ventilateur de pièce ([fan] de Klipper) : ' + o.fan + '. Les valeurs Orca ci-dessous donnent les % réels indiqués.' }) : null,
+         h('div', { 'class': 'table-wrap' }, [t]),
+         o.notes.length ? h('ul', { 'class': 'small orca-notes' }, o.notes.map(function (x) { return h('li', { text: x }); })) : null,
+         br.ofd ? h('p', { 'class': 'small muted' }, ['Données du fabricant : ', h('a', { href: 'https://openfilamentdatabase.org', target: '_blank', rel: 'noopener', text: 'Open Filament Database' }), ' (MIT).']) : null
+        ].forEach(function (x) { if (x) box.appendChild(x); });
+      }
+      render();
+      $('dlg').classList.add('wide');
+      return ask('Profil Orca : ' + n, [box], 'Télécharger le .json').then(function (ok) {
+        $('dlg').classList.remove('wide');
+        if (ok) { downloadJson(o.file, o.json); toast(o.file + ' téléchargé'); }
+      });
+    }).catch(function (e) { toast(e.message, true); });
   }
 
 
@@ -1444,5 +1678,6 @@
   // ------------------------------------------------------------------ start
   updateStatus();
   mr.connect();
-  window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca };   // for debugging from the console
+  window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca, ofdSearch: ofdSearch,
+                  orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn };   // for debugging from the console
 })();

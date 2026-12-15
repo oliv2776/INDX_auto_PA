@@ -1,0 +1,16 @@
+{
+ "id": "pla+_20",
+ "name": "PLA+ 2.0",
+ "density": 1.23,
+ "min_print_temperature": 205,
+ "max_print_temperature": 235,
+ "min_bed_temperature": 50,
+ "max_bed_temperature": 65,
+ "slicer_settings": {
+  "orcaslicer": {
+   "profile_name": "SUNLU PLA+ 2.0",
+   "id": "GFSNL04"
+  }
+ },
+ "variants": []
+}

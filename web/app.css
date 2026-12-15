@@ -224,3 +224,13 @@ dialog.wide { max-width: min(880px, 94vw); }
 
 .chamber-wait { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; border-left: 4px solid var(--s1); }
 .chamber-wait[hidden] { display: none; }
+.brand-box { margin-bottom: 12px; }
+.brand-box label { display: flex; flex-direction: column; gap: 4px; }
+.brand-results { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; margin-top: 4px; }
+.brand-hit { text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+.brand-hit:hover, .brand-hit:focus { border-color: var(--s1); }
+.brand-pick { margin: 6px 0 0; }
+.badge.warn { background: var(--warn-bg); color: var(--warn-ink); white-space: nowrap; }
+.small.warn { color: var(--warn-ink); }
+.orca-parent { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 6px 0; }
+.orca-parent select { flex: 1; }

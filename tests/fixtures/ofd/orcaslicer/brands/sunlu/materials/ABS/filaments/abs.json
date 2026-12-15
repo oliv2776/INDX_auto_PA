@@ -1,0 +1,46 @@
+{
+ "name": "SUNLU ABS (OFD)",
+ "from": "User",
+ "inherits": "Generic ABS @System",
+ "is_custom_defined": "0",
+ "filament_settings_id": [
+  "SUNLU ABS (OFD)"
+ ],
+ "version": "2.3.0.0",
+ "filament_vendor": [
+  "SUNLU"
+ ],
+ "filament_type": [
+  "ABS"
+ ],
+ "filament_density": [
+  "1.05"
+ ],
+ "nozzle_temperature": [
+  "240"
+ ],
+ "nozzle_temperature_initial_layer": [
+  "240"
+ ],
+ "filament_notes": [
+  "test fixture"
+ ],
+ "hot_plate_temp": [
+  "100"
+ ],
+ "hot_plate_temp_initial_layer": [
+  "100"
+ ],
+ "textured_plate_temp": [
+  "100"
+ ],
+ "textured_plate_temp_initial_layer": [
+  "100"
+ ],
+ "eng_plate_temp": [
+  "100"
+ ],
+ "eng_plate_temp_initial_layer": [
+  "100"
+ ]
+}

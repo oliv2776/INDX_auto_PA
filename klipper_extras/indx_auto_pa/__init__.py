@@ -301,6 +301,9 @@ class IndxAutoPA:
                     why = None
                 if why:
                     notes.append("TEMP=%.0f (%s)" % (target, why))
+        warn = pf.range_warning(prof, target)
+        if warn:
+            notes.append("attention, %s" % warn)
         if notes:
             gcmd.respond_info("%s : %s" % (cmd, ", ".join(notes)))
         # the nozzle of the tool on the head: the one the measurement uses
@@ -1156,11 +1159,16 @@ class IndxAutoPA:
                 raise gcmd.error("INDX_FLOW_TEMPS : TEMPS=240,245,250 (des nombres séparés "
                                  "par des virgules)")
         else:
-            base = fil["temp"]
-            if not base:
+            br = ((self.profiles.get(fil["profile"]) if fil["profile"] else None) or {}).get("brand") or {}
+            temps = pf.range_temps(fil["temp"] or None, br.get("temp_min"), br.get("temp_max"))
+            if not temps:
                 raise gcmd.error("INDX_FLOW_TEMPS : donne TEMPS=240,245,250 (ou TEMP= pour "
                                  "tester de TEMP-10 à TEMP+10)")
-            temps = [base + d for d in (-10.0, -5.0, 0.0, 5.0, 10.0)]
+            if br.get("temp_min") is not None or br.get("temp_max") is not None:
+                gcmd.respond_info("INDX_FLOW_TEMPS : températures gardées dans la plage du "
+                                  "fabricant (%s-%s °C)" % (
+                                      "%.0f" % br["temp_min"] if br.get("temp_min") is not None else "?",
+                                      "%.0f" % br["temp_max"] if br.get("temp_max") is not None else "?"))
         if len(temps) < 2 or len(temps) > 8:
             raise gcmd.error("INDX_FLOW_TEMPS : de 2 à 8 températures")
         if temps[0] < 150.0 or temps[-1] > 350.0:
@@ -1211,6 +1219,10 @@ class IndxAutoPA:
             lines.append("  => aucune température mesurée")
         else:
             lines.append("  => %.0f °C : %s" % (chosen["temp"], why))
+            warn = pf.range_warning(self.profiles.get(fil["profile"]) if fil["profile"] else None,
+                                    chosen["temp"])
+            if warn:
+                lines.append("  Attention : %s." % warn)
             lines.append("  Ce choix ne regarde que la fusion : à vérifier sur une pièce (tenue "
                          "entre couches, surplombs, brillance). Le K se mesure à la température "
                          "retenue.")
@@ -1418,8 +1430,9 @@ class IndxAutoPA:
     # -- filament profiles ---------------------------------------------------
     cmd_INDX_AUTO_PA_PROFILE_help = (
         "Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
-        "[MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie, "
-        "NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW efface une valeur")
+        "[MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
+        "[BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] "
+        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|BRAND efface")
 
     def cmd_INDX_AUTO_PA_PROFILE(self, gcmd):
         raw = gcmd.get("NAME", "").strip()
@@ -1436,9 +1449,10 @@ class IndxAutoPA:
             gcmd.respond_info("INDX_AUTO_PA : profil %s supprimé" % name)
             return
         clear = gcmd.get("CLEAR", "").strip().upper()
-        if clear not in ("", "PA", "FLOW", "ALL"):
-            raise gcmd.error("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW ou ALL")
+        if clear not in ("", "PA", "FLOW", "BRAND", "ALL"):
+            raise gcmd.error("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, BRAND ou ALL")
         note = gcmd.get("NOTE", None)
+        brand = self._brand_params(gcmd)
         try:
             p = self.profiles.edit(
                 name, material=gcmd.get("MATERIAL", None),
@@ -1447,10 +1461,41 @@ class IndxAutoPA:
                 note=note,
                 k=gcmd.get_float("K", None, minval=0.0, maxval=2.0),
                 max_flow=gcmd.get_float("MAX_FLOW", None, above=0.0, maxval=200.0),
-                clear_pa=clear in ("PA", "ALL"), clear_flow=clear in ("FLOW", "ALL"))
+                clear_pa=clear in ("PA", "ALL"), clear_flow=clear in ("FLOW", "ALL"),
+                clear_brand=clear in ("BRAND", "ALL"))
+            if brand:
+                p = self.profiles.set_brand(name, **brand)
         except ValueError as e:
             raise gcmd.error("INDX_AUTO_PA_PROFILE : %s" % e)
-        gcmd.respond_info("INDX_AUTO_PA : profil " + self._profile_line(p))
+        lines = ["INDX_AUTO_PA : profil " + self._profile_line(p)]
+        warn = pf.range_warning(p, p.get("temp"))
+        if warn:
+            lines.append("  Attention : %s." % warn)
+        gcmd.respond_info("\n".join(lines))
+
+    def _brand_params(self, gcmd):
+        """BRAND= PRODUCT= TEMP_MIN= TEMP_MAX= BED_MIN= BED_MAX= DENSITY= OFD=
+        ORCA= of INDX_AUTO_PA_PROFILE (an empty value clears the field)."""
+        out = {}
+        for key, field in (("BRAND", "brand"), ("PRODUCT", "product"), ("OFD", "ofd"),
+                           ("ORCA", "orca")):
+            v = gcmd.get(key, None)
+            if v is not None:
+                v = v.strip().replace(";", "").replace("#", "").replace("*", "")[:80]
+                out[field] = v
+        for key, field, lo, hi in (("TEMP_MIN", "temp_min", 100.0, 450.0),
+                                   ("TEMP_MAX", "temp_max", 100.0, 450.0),
+                                   ("BED_MIN", "bed_min", 0.0, 150.0),
+                                   ("BED_MAX", "bed_max", 0.0, 150.0),
+                                   ("DENSITY", "density", 0.5, 3.0)):
+            raw = gcmd.get(key, None)
+            if raw is None:
+                continue
+            if raw.strip() == "":
+                out[field] = ""
+            else:
+                out[field] = gcmd.get_float(key, minval=lo, maxval=hi)
+        return out
 
     cmd_INDX_AUTO_PA_USE_help = (
         "Applique le K du profil du filament (NAME=, sinon le filament chargé dans "
@@ -1499,6 +1544,12 @@ class IndxAutoPA:
         tt = p.get("temps") or {}
         if tt.get("chosen") is not None:
             parts.append("(température testée : %.0f °C)" % tt["chosen"])
+        br = p.get("brand") or {}
+        if br.get("brand") or br.get("product"):
+            rng = ""
+            if br.get("temp_min") is not None and br.get("temp_max") is not None:
+                rng = " %.0f-%.0f °C" % (br["temp_min"], br["temp_max"])
+            parts.append("[%s%s]" % (" ".join(x for x in (br.get("brand"), br.get("product")) if x), rng))
         if p.get("note"):
             parts.append("— %s" % p["note"])
         return " ".join(parts)

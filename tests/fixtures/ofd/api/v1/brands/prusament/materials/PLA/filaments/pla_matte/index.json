@@ -1,0 +1,8 @@
+{
+ "id": "pla_matte",
+ "name": "PLA Matte",
+ "density": 1.24,
+ "min_print_temperature": 200,
+ "max_print_temperature": 220,
+ "variants": []
+}

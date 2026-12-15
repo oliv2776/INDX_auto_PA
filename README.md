@@ -46,6 +46,7 @@
    - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
    - [Appliquer le K d'un profil](#appliquer-le-k-dun-profil)
    - [Gérer les profils](#gérer-les-profils)
+   - [Marque du filament (Open Filament Database)](#marque-du-filament-open-filament-database)
    - [Profil pour OrcaSlicer](#profil-pour-orcaslicer)
 
 **Partie 4 : Interface**
@@ -552,7 +553,7 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # puis le K à la température
 
 | Paramètre | Par défaut | Rôle |
 |---|---|---|
-| `TEMPS=` | la température du filament −10, −5, 0, +5, +10 °C | de 2 à 8 températures |
+| `TEMPS=` | la température du filament −10, −5, 0, +5, +10 °C, gardées dans la plage du fabricant si le profil a une marque | de 2 à 8 températures |
 | `TARGET=` | – | débit voulu (mm³/s) |
 | `APPLY=` | 1 | 1 : la température retenue devient celle du profil, avec son débit max ; 0 : seulement noter les mesures |
 | `PA=` | 0 | 1 : mesure ensuite le K à la température retenue (`INDX_AUTO_PA`) |
@@ -726,6 +727,36 @@ Dans une macro : `printer.indx_auto_pa.profiles["PLA"].pa.k`,
 `printer.indx_auto_pa.profiles["PLA"].flow.max_flow`,
 `printer.indx_auto_pa.loaded.material`.
 
+### Marque du filament (Open Filament Database)
+
+Dans la fenêtre **Nouveau profil** ou **Modifier**, le champ **Marque et
+filament** cherche dans l'[Open Filament Database](https://openfilamentdatabase.org)
+(base ouverte des filaments par marque, licence MIT) : tape par exemple
+`sunlu pla+` ou `amazon basics petg` et choisis la ligne. Le profil garde :
+
+* la marque et le produit ;
+* la plage de température de buse et de plateau du fabricant, et la densité ;
+* le profil de la marque dans la bibliothèque de filaments d'Orca, s'il y en
+  a un (par exemple `SUNLU PLA+ 2.0 @System`) ;
+* et propose le nom, le matériau et la température du fabricant s'ils sont
+  vides.
+
+C'est le navigateur qui lit la base, pas l'imprimante : elle n'a pas besoin
+d'Internet. La liste des profils de marque d'Orca est celle d'OrcaSlicer
+2.5.4 (`web/orca_library.json`, refaite avec `scripts/orca_library.py`).
+
+Tes mesures restent prioritaires sur les valeurs du fabricant. La plage du
+fabricant sert à :
+
+* `INDX_FLOW_TEMPS` sans `TEMPS=` : les températures testées restent dans la
+  plage ;
+* un avertissement quand une mesure ou la température du profil en sort
+  (console, badge **hors plage** dans le tableau, fenêtre Orca).
+
+Dans la console : `INDX_AUTO_PA_PROFILE NAME=SUNLU_PLA+ BRAND=SUNLU
+PRODUCT="PLA+ 2.0" TEMP_MIN=205 TEMP_MAX=235 DENSITY=1.23`, et `CLEAR=BRAND`
+pour l'enlever.
+
 ### Profil pour OrcaSlicer
 
 Dans l'onglet **Profils**, le bouton **Orca** d'un profil affiche les
@@ -736,7 +767,8 @@ on importe le fichier, ou on recopie les valeurs à la main.
 
 | Réglage Orca | Valeur |
 |---|---|
-| Profil parent | `Generic <matériau> @System` (PLA, PETG, TPU, ABS, ASA, PC, PA) |
+| Profil parent | le profil de la marque dans Orca s'il existe, sinon celui que l'Open Filament Database choisit (par exemple `Generic PLA Matte @System`), sinon `Generic <matériau> @System` ; un menu de la fenêtre permet de changer |
+| Marque, densité, plateau, enceinte | ceux du fabricant (Open Filament Database), quand le profil a une marque |
 | Température de buse | celle du profil (choisie par `INDX_FLOW_TEMPS`, ou celle de la mesure) |
 | Pressure advance | le K du profil |
 | Vitesse volumétrique max | 70 % de la limite de fusion mesurée (le plastique sort plus froid près de la limite) |
@@ -753,8 +785,12 @@ interfaces de support.
 
 Le profil s'appelle `<NOM> INDX Auto PA` (avec la buse si ce n'est pas
 0,4) : un nouvel import remplace l'ancien. La fenêtre signale ce qui manque
-ou ne colle pas (K mesuré à une autre température, pas de débit max, flow
-ratio à calibrer dans Orca).
+ou ne colle pas (K mesuré à une autre température, température hors de la
+plage du fabricant, pas de débit max, flow ratio à calibrer dans Orca).
+
+Si l'import échoue avec un profil de marque comme parent (« 0 imported »),
+ton Orca est plus ancien que la liste : mets-le à jour ou choisis le parent
+générique dans le menu.
 
 ---
 
@@ -1213,7 +1249,7 @@ l'attente surveille.
 | `INDX_AUTO_PA_RESULT` | affiche les derniers résultats (PA et débit max) |
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
-| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils)) |
+| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |

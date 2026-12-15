@@ -1,0 +1,51 @@
+{
+ "version": "test",
+ "profile_count": 4,
+ "name_suffix": " (OFD)",
+ "profiles": [
+  {
+   "brand": "SUNLU",
+   "brand_slug": "sunlu",
+   "material": "PLA",
+   "filament": "PLA+ 2.0",
+   "filament_slug": "pla+_20",
+   "profile_name": "SUNLU PLA+ 2.0 (OFD)",
+   "inherits": "Generic PLA @System",
+   "path": "brands/sunlu/materials/PLA/filaments/pla+_20.json",
+   "source": "https://api.openfilamentdatabase.org/api/v1/brands/sunlu/materials/PLA/filaments/pla+_20/index.json"
+  },
+  {
+   "brand": "SUNLU",
+   "brand_slug": "sunlu",
+   "material": "ABS",
+   "filament": "ABS",
+   "filament_slug": "abs",
+   "profile_name": "SUNLU ABS (OFD)",
+   "inherits": "Generic ABS @System",
+   "path": "brands/sunlu/materials/ABS/filaments/abs.json",
+   "source": "https://api.openfilamentdatabase.org/api/v1/brands/sunlu/materials/ABS/filaments/abs/index.json"
+  },
+  {
+   "brand": "Amazon Basics",
+   "brand_slug": "amazon_basics",
+   "material": "PETG",
+   "filament": "PETG",
+   "filament_slug": "petg",
+   "profile_name": "Amazon Basics PETG (OFD)",
+   "inherits": "Generic PETG @System",
+   "path": "brands/amazon_basics/materials/PETG/filaments/petg.json",
+   "source": "https://api.openfilamentdatabase.org/api/v1/brands/amazon_basics/materials/PETG/filaments/petg/index.json"
+  },
+  {
+   "brand": "Prusament",
+   "brand_slug": "prusament",
+   "material": "PLA",
+   "filament": "PLA Matte",
+   "filament_slug": "pla_matte",
+   "profile_name": "Prusament PLA Matte (OFD)",
+   "inherits": "Generic PLA Matte @System",
+   "path": "brands/prusament/materials/PLA/filaments/pla_matte.json",
+   "source": "https://api.openfilamentdatabase.org/api/v1/brands/prusament/materials/PLA/filaments/pla_matte/index.json"
+  }
+ ]
+}
