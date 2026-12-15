@@ -80,7 +80,7 @@
       $('tab-btn-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
     });
     if (name === 'results') renderDetail();
-    if (name === 'profiles') renderProfiles();
+    if (name === 'profiles') { renderProfiles(); loadGcodes(); }
     if (name === 'calib') loadCalib(false);
   }
   $('tab-btn-measure').onclick = function () { showTab('measure'); };
@@ -186,6 +186,7 @@
       $('run-state').textContent = label;
     }
     updateChamber();
+    renderCheck();
     fillDefaults();
     refreshProfiles();
     updateEstimates();
@@ -822,6 +823,7 @@
     $('prof-count').textContent = n ? '(' + n + ')' : '';
     updateHints();
     if (!$('tab-profiles').hidden) renderProfiles();
+    fillCheckProfiles();
     if (calData) renderCalib();
   }
 
@@ -1099,7 +1101,9 @@
     var fam = orcaFamily(p.material || p.name);
     var F = fam ? ORCA_FAMILIES[fam] : null;
     var fm = fanModel(ctx.fan);
-    var name = p.name + ' INDX Auto PA' + (p.nozzle && Math.abs(p.nozzle - 0.4) > 1e-6 ? ' ' + p.nozzle : '');
+    var base = ctx.base || null;            // the user's own Orca preset, to correct
+    var name = base && base.name ? String(base.name)
+      : p.name + ' INDX Auto PA' + (p.nozzle && Math.abs(p.nozzle - 0.4) > 1e-6 ? ' ' + p.nozzle : '');
     var br = p.brand || {}, preset = ctx.preset || null;
     var lib = (ctx.lib && ctx.lib.names) || null;
     // the parent: the brand's own Orca profile, else the one the Open
@@ -1115,13 +1119,25 @@
       filament_extruder_variant: ['Direct Drive Standard']
     };
     function set(group, label, keys, value, from) {
-      (Array.isArray(keys) ? keys : [keys]).forEach(function (k) { json[k] = [String(value)]; });
-      rows.push({ group: group, label: label, key: (Array.isArray(keys) ? keys : [keys]).join(', '), value: value, from: from });
+      keys = Array.isArray(keys) ? keys : [keys];
+      var before = base && base[keys[0]] != null ? (Array.isArray(base[keys[0]]) ? base[keys[0]][0] : base[keys[0]]) : null;
+      keys.forEach(function (k) { json[k] = [String(value)]; });
+      rows.push({ group: group, label: label, key: keys.join(', '), value: value, from: from, before: before });
+    }
+    if (base) {
+      // start from the user's preset: every setting kept, the measured ones
+      // and the fan corrected below; same name, so the import replaces it
+      Object.keys(base).forEach(function (k) {
+        if (['type', 'instantiation', 'compatible_printers', 'setting_id', 'filament_id'].indexOf(k) < 0) json[k] = base[k];
+      });
+      json.name = name; json.from = 'User'; json.is_custom_defined = '0';
+      json.filament_settings_id = [name]; json.inherits = parent.name;
+      notes.unshift('Ton profil Orca « ' + name + ' » corrigé : même nom, l\'import le remplace (Orca demande confirmation). Ses autres réglages ne changent pas.');
     }
     // the manufacturer's values from the Open Filament Database first: what
     // was measured here goes over them
     var who = [br.brand, br.product].filter(Boolean).join(' ');
-    if (preset) {
+    if (preset && !base) {
       Object.keys(preset).forEach(function (k) {
         if (OFD_ENVELOPE.indexOf(k) < 0) json[k] = preset[k];
       });
@@ -1129,7 +1145,7 @@
       if (preset.filament_density) rows.push({ group: 'Filament', label: 'Densité (g/cm³)', key: 'filament_density', value: preset.filament_density[0], from: 'fabricant (Open Filament Database)' });
       if (preset.hot_plate_temp) rows.push({ group: 'Filament', label: 'Plateau (°C)', key: 'hot_plate_temp, textured_plate_temp, eng_plate_temp', value: preset.hot_plate_temp[0], from: 'fabricant' + (br.bed_min != null ? ', ' + br.bed_min + '-' + br.bed_max + ' °C' : '') });
       if (preset.chamber_temperature) rows.push({ group: 'Filament', label: 'Enceinte (°C)', key: 'chamber_temperature', value: preset.chamber_temperature[0], from: 'fabricant' });
-    } else if (br.brand) {
+    } else if (br.brand && !base) {
       json.filament_vendor = [br.brand];
       if (br.density) set('Filament', 'Densité (g/cm³)', 'filament_density', br.density, 'fabricant (enregistrée dans le profil)');
       if (ctx.presetError) notes.push('Open Filament Database injoignable (' + ctx.presetError + ') : seules la marque et la densité enregistrées sont reprises.');
@@ -1233,10 +1249,11 @@
     var fam = orcaFamily(p.material || p.name);
     var F = fam ? ORCA_FAMILIES[fam] : null;
     var out = [];
-    if (br.orca && (!lib || lib.indexOf(br.orca) >= 0)) {
+    if (ctx.base && ctx.base.inherits) out.push({ name: String(ctx.base.inherits), kind: 'base', why: 'celui de ton profil Orca' });
+    if (br.orca && (!lib || lib.indexOf(br.orca) >= 0) && !out.some(function (x) { return x.name === br.orca; })) {
       out.push({ name: br.orca, kind: 'brand', why: 'le profil de la marque dans Orca' + (ctx.lib && ctx.lib.orcaslicer ? ' ' + ctx.lib.orcaslicer.replace(/^v/, '') : '') + ' ; si l\'import échoue, mets Orca à jour ou choisis le parent générique' });
     }
-    if (preset && preset.inherits) out.push({ name: preset.inherits, kind: 'ofd', why: 'choisi par l\'Open Filament Database pour ce filament' });
+    if (preset && preset.inherits && !out.some(function (x) { return x.name === preset.inherits; })) out.push({ name: preset.inherits, kind: 'ofd', why: 'choisi par l\'Open Filament Database pour ce filament' });
     var gen = F ? F.inherits : 'Generic PLA @System';
     if (!out.some(function (x) { return x.name === gen; })) out.push({ name: gen, kind: 'generic', why: '' });
     return out;
@@ -1350,29 +1367,33 @@
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  function orcaProfile(n) {
+  function orcaProfile(n, base) {
     var p = profiles()[n];
     var br = p.brand || {};
     Promise.all([
-      br.ofd ? ofdPreset(br.ofd).catch(function (e) { return { __error: e.message }; }) : null,
+      br.ofd && !base ? ofdPreset(br.ofd).catch(function (e) { return { __error: e.message }; }) : null,
       orcaLibrary()
     ]).then(function (got) {
       var ctx = orcaCtx();
       if (got[0] && got[0].__error) ctx.presetError = got[0].__error;
       else ctx.preset = got[0];
       ctx.lib = got[1];
+      ctx.base = base || null;
       var box = h('div');
       var o = null;
       function render() {
         o = buildOrca(p, ctx);
         box.innerHTML = '';
-        var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Onglet', 'Réglage', 'Valeur', 'D\'où vient la valeur'].map(function (x) { return h('th', { text: x }); }))]);
+        var heads = ['Onglet', 'Réglage'].concat(base ? ['Avant'] : []).concat(['Valeur', 'D\'où vient la valeur']);
+        var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, heads.map(function (x) { return h('th', { text: x }); }))]);
         o.rows.forEach(function (r) {
+          var changed = base && r.before != null && String(r.before) !== String(r.value);
           t.appendChild(h('tr', {}, [h('td', { text: r.group }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
+            base ? h('td', { 'class': changed ? 'before' : 'muted', text: r.before == null ? '–' : String(r.before) }) : null,
             h('td', {}, [h('b', { text: String(r.value) })]), h('td', { 'class': 'muted small', text: r.from || '' })]));
         });
         var sel = h('select', { name: 'PARENT', onchange: function () { ctx.parent = sel.value; render(); } },
-          o.parents.map(function (x) { return h('option', { value: x.name, selected: x.name === o.parent.name ? 'selected' : null, text: x.name + (x.kind === 'brand' ? ' (marque)' : x.kind === 'ofd' ? ' (Open Filament Database)' : ' (générique)') }); }));
+          o.parents.map(function (x) { return h('option', { value: x.name, selected: x.name === o.parent.name ? 'selected' : null, text: x.name + ({ base: ' (ton profil)', brand: ' (marque)', ofd: ' (Open Filament Database)' }[x.kind] || ' (générique)') }); }));
         [h('p', { 'class': 'small', text: 'Profil filament « ' + o.name + ' »' + (br.brand ? ', ' + [br.brand, br.product].filter(Boolean).join(' ') : '') + '. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.' }),
          o.parents.length > 1 ? h('label', { 'class': 'small orca-parent' }, ['Profil parent ', sel]) : h('p', { 'class': 'small', text: 'Profil parent : ' + o.parent.name }),
          o.fan ? h('p', { 'class': 'small muted', text: 'Ventilateur de pièce ([fan] de Klipper) : ' + o.fan + '. Les valeurs Orca ci-dessous donnent les % réels indiqués.' }) : null,
@@ -1383,13 +1404,130 @@
       }
       render();
       $('dlg').classList.add('wide');
-      return ask('Profil Orca : ' + n, [box], 'Télécharger le .json').then(function (ok) {
+      return ask(base ? 'Corriger « ' + base.name + ' »' : 'Profil Orca : ' + n, [box], 'Télécharger le .json').then(function (ok) {
         $('dlg').classList.remove('wide');
         if (ok) { downloadJson(o.file, o.json); toast(o.file + ' téléchargé'); }
       });
     }).catch(function (e) { toast(e.message, true); });
   }
 
+
+  // ---------------------------------------------------- Orca settings check
+  // INDX_AUTO_PA_CHECK reads a file's slicer settings (a G-code here, or an
+  // Orca preset dropped in the page, uploaded to config/indx_auto_pa/orca/)
+  // and compares them with the profile; the result comes back in
+  // last_check. Dropped presets stay in memory for "Corriger".
+  var dropped = {};                  // file name in orca/ -> preset object
+  function orcaSafeName(n) { return String(n).replace(/[^A-Za-z0-9 ._+-]/g, '_').slice(0, 80); }
+  function runCheck(file) {
+    var prof = $('chk-profile').value;
+    $('chk-result').innerHTML = '';
+    $('chk-result').appendChild(h('p', { 'class': 'muted small', text: 'Lecture de ' + file + '…' }));
+    checkWanted = file;
+    return mr.gcode('INDX_AUTO_PA_CHECK FILE="' + file.replace(/"/g, '') + '"' + (prof ? ' FILAMENT=' + prof : ''))
+      .catch(function (e) { $('chk-result').innerHTML = ''; toast(e.message, true); });
+  }
+  var checkWanted = null, checkKey = null;
+  function loadGcodes() {
+    var box = $('chk-files');
+    if (!mr.connected) return;
+    mr.call('server.files.list', { root: 'gcodes' }).then(function (files) {
+      files = (files || []).filter(function (f) { return /\.(gcode|g|gco)$/i.test(f.path); })
+        .sort(function (a, b) { return b.modified - a.modified; }).slice(0, 8);
+      box.innerHTML = '';
+      if (!files.length) box.appendChild(h('p', { 'class': 'muted small', text: 'Aucun G-code sur l\'imprimante.' }));
+      files.forEach(function (f) {
+        box.appendChild(h('div', { 'class': 'chk-file' }, [
+          h('span', { 'class': 'name', title: f.path, text: f.path }),
+          h('span', { 'class': 'muted small', text: new Date(f.modified * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }),
+          h('button', { type: 'button', 'class': 'small', text: 'Comparer', onclick: function () { runCheck(f.path); } })]));
+      });
+    }).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { 'class': 'small warn', text: e.message })); });
+  }
+  function addPresets(fileList) {
+    Array.prototype.forEach.call(fileList || [], function (file) {
+      file.text().then(function (text) {
+        var obj;
+        try { obj = JSON.parse(text); } catch (e) { throw new Error(file.name + ' : pas du JSON'); }
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || (!obj.name && !obj.filament_settings_id)) throw new Error(file.name + ' : pas un profil filament Orca');
+        if (!obj.name) obj.name = [].concat(obj.filament_settings_id)[0];
+        var safe = orcaSafeName(obj.name) + '.json';
+        dropped[safe] = obj;
+        return mr.upload(resultsPath() + '/orca', safe, text).then(function () {
+          renderDropped();
+          return runCheck('orca/' + safe);
+        });
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+  function renderDropped() {
+    var box = $('chk-presets');
+    box.innerHTML = '';
+    Object.keys(dropped).sort().forEach(function (safe) {
+      box.appendChild(h('div', { 'class': 'chk-file' }, [
+        h('span', { 'class': 'name', text: dropped[safe].name }),
+        h('span', { 'class': 'muted small', text: [].concat(dropped[safe].inherits || [])[0] || '' }),
+        h('button', { type: 'button', 'class': 'small', text: 'Comparer', onclick: function () { runCheck('orca/' + safe); } })]));
+    });
+  }
+  var STATE_TXT = { ok: 'ok', low: 'marge', diff: 'à changer', high: 'à changer', range: 'attention' };
+  function renderCheck() {
+    var c = st.indx_auto_pa && st.indx_auto_pa.last_check;
+    var key = JSON.stringify(c || null);
+    if (key === checkKey) return;
+    checkKey = key;
+    var box = $('chk-result');
+    box.innerHTML = '';
+    if (!c || !c.file) return;
+    if (c.error) { box.appendChild(h('p', { 'class': 'small warn', text: c.error })); return; }
+    var head = h('p', { 'class': 'small' }, [
+      h('b', { text: c.file }), ' : ', c.orca_profile ? 'profil filament Orca « ' + c.orca_profile + ' »' : 'profil Orca inconnu',
+      c.slicer ? ' (' + c.slicer + ')' : '', c.printer_profile ? ', imprimante « ' + c.printer_profile + ' »' : '',
+      h('br'), c.profile ? 'Comparé au profil Auto PA ' + c.profile + ' (' + c.why + ').' : 'Pas de profil Auto PA pour ce filament (' + (c.filament_type || 'type inconnu') + ') : choisis-en un dans la liste ou mesure-le.']);
+    box.appendChild(head);
+    if (!c.profile) return;
+    if (!c.rows || !c.rows.length) { box.appendChild(h('p', { 'class': 'muted small', text: 'Rien de mesuré à comparer dans ce profil.' })); return; }
+    var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Réglage', 'Orca', 'Mesuré', 'État', 'À faire dans Orca'].map(function (x) { return h('th', { text: x }); }))]);
+    c.rows.forEach(function (r) {
+      var u = r.unit ? ' ' + r.unit : '';
+      t.appendChild(h('tr', {}, [h('td', { text: r.label }), h('td', { text: r.orca + u }), h('td', {}, [h('b', { text: r.measured + u })]),
+        h('td', {}, [h('span', { 'class': 'chk-state ' + r.state, text: STATE_TXT[r.state] || r.state })]),
+        h('td', { 'class': 'small', text: r.advice || '' })]));
+    });
+    box.appendChild(h('div', { 'class': 'table-wrap' }, [t]));
+    var safe = c.kind === 'preset' ? c.file : null;
+    var actions = [];
+    if (safe && dropped[safe] && profiles()[c.profile]) {
+      actions.push(h('button', { type: 'button', 'class': 'primary', text: 'Corriger « ' + dropped[safe].name + ' »',
+        onclick: function () { orcaProfile(c.profile, dropped[safe]); } }));
+    }
+    if (profiles()[c.profile]) {
+      actions.push(h('button', { type: 'button', text: 'Profil Orca ' + c.profile + ' INDX Auto PA',
+        onclick: function () { orcaProfile(c.profile); } }));
+    }
+    box.appendChild(h('p', { 'class': 'small ' + (c.differences ? 'warn' : 'muted'), text: c.differences
+      ? c.differences + ' réglage' + (c.differences > 1 ? 's' : '') + ' à corriger dans Orca' + (safe && dropped[safe] ? ' : « Corriger » télécharge ton profil avec les valeurs mesurées.' : ' : corrige ton profil Orca à la main, ou importe le profil Auto PA.')
+      : 'Orca imprime avec tes mesures.' }));
+    if (actions.length) box.appendChild(h('div', { 'class': 'actions' }, actions));
+  }
+  function fillCheckProfiles() {
+    var sel = $('chk-profile'), cur = sel.value;
+    var names = Object.keys(profiles()).sort();
+    var key = names.join('|');
+    if (sel.getAttribute('data-k') === key) return;
+    sel.setAttribute('data-k', key);
+    sel.innerHTML = '';
+    sel.appendChild(h('option', { value: '', text: 'automatique' }));
+    names.forEach(function (n) { sel.appendChild(h('option', { value: n, text: n, selected: n === cur ? 'selected' : null })); });
+  }
+  (function () {
+    var drop = $('chk-drop');
+    $('chk-input').addEventListener('change', function () { addPresets(this.files); this.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) { addPresets(e.dataTransfer && e.dataTransfer.files); });
+    $('btn-chk-refresh').onclick = loadGcodes;
+  })();
 
   // ----------------------------------------------------------- calibrations
   // What is calibrated and what is missing, from Klipper's config (configfile

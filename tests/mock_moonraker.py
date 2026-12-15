@@ -79,6 +79,18 @@ CALIB_OBJECTS = ["indx_eddy_check", "phase_correction", "gcode_macro INDX_STATUS
                  "axis_twist_compensation scanner", "configfile", "indx_auto_pa", "extruder"]
 
 
+def gcodes_dir(config_dir):
+    return config_dir.rstrip("/") + "_gcodes"
+
+
+class FakeVsd:
+    def __init__(self, folder):
+        self.sdcard_dirname = folder
+
+    def get_status(self, eventtime):
+        return {"file_path": None}
+
+
 class Sim:
     """The fake printer, rebuilt for each command with the right simulator."""
 
@@ -95,6 +107,7 @@ class Sim:
 
     def _build(self, sim_kw):
         self.printer = FakePrinter(self.config_dir, sim_kw, 0)
+        self.printer.objects["virtual_sdcard"] = FakeVsd(gcodes_dir(self.config_dir))
         self.printer.toolhead.extruder.temp = self.temp
         self.printer.toolhead.extruder.target = self.target
         self.printer.objects["save_variables"] = FakeStatusObj({"variables": dict(LOADED)})
@@ -124,7 +137,8 @@ class Sim:
         fn = {"INDX_AUTO_PA": self.mod.cmd_INDX_AUTO_PA, "INDX_MAX_FLOW": self.mod.cmd_INDX_MAX_FLOW,
               "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY,
               "INDX_AUTO_PA_PROFILE": self.mod.cmd_INDX_AUTO_PA_PROFILE,
-              "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE}.get(cmd)
+              "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE,
+              "INDX_AUTO_PA_CHECK": self.mod.cmd_INDX_AUTO_PA_CHECK}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return
@@ -236,6 +250,11 @@ class Server:
                 allst.update(self.status())
                 result = {"eventtime": time.monotonic(),
                           "status": {k: allst[k] for k in params.get("objects", {}) if k in allst}}
+            elif method == "server.files.list" and params.get("root") == "gcodes":
+                d = gcodes_dir(self.config_dir)
+                result = [{"path": n, "modified": os.path.getmtime(os.path.join(d, n)),
+                           "size": os.path.getsize(os.path.join(d, n)), "permissions": "rw"}
+                          for n in sorted(os.listdir(d)) if os.path.isfile(os.path.join(d, n))]
             elif method == "server.files.get_directory":
                 result = self.list_dir(params["path"])
             elif method == "server.files.delete_file":
@@ -333,6 +352,12 @@ def main():
     if a.fresh and os.path.isdir(a.config):
         shutil.rmtree(a.config)
     os.makedirs(a.config, exist_ok=True)
+    g = gcodes_dir(a.config)
+    if a.fresh and os.path.isdir(g):
+        shutil.rmtree(g)
+    os.makedirs(g, exist_ok=True)
+    shutil.copy(os.path.join(ROOT, "tests", "fixtures", "orca_sunlu_pla.gcode"),
+                os.path.join(g, "benchy_SUNLU_PLA.gcode"))
     srv = Server(a.config)
     if a.seed:
         seed(srv.sim)

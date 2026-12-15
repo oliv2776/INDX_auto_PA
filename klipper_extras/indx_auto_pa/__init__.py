@@ -39,6 +39,7 @@ from . import flow as fl
 from . import profiles as pf
 from . import report as rp
 from . import retract as rt
+from . import slicer as sl
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
 _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<time>
@@ -147,9 +148,12 @@ class IndxAutoPA:
                                     desc=self.cmd_INDX_FLOW_TEMPS_help)
         self.gcode.register_command("INDX_RETRACT_TEST", self.cmd_INDX_RETRACT_TEST,
                                     desc=self.cmd_INDX_RETRACT_TEST_help)
+        self.gcode.register_command("INDX_AUTO_PA_CHECK", self.cmd_INDX_AUTO_PA_CHECK,
+                                    desc=self.cmd_INDX_AUTO_PA_CHECK_help)
         self._last_flow = {}
         self._last_temps = {}
         self._last_retract = {}
+        self._last_check = {}
 
     # -- load cell -----------------------------------------------------------
     def _handle_ready(self):
@@ -756,6 +760,7 @@ class IndxAutoPA:
             "last_flow": self._last_flow,
             "last_temps": self._last_temps,
             "last_retract": self._last_retract,
+            "last_check": self._last_check,
             "defaults": self._defaults(),
             "profiles": self.profiles.status(),
             "loaded": self._loaded(),
@@ -1523,6 +1528,98 @@ class IndxAutoPA:
         self.gcode.run_script_from_command("SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
         gcmd.respond_info("INDX_AUTO_PA : profil %s, SET_PRESSURE_ADVANCE ADVANCE=%.4f"
                           % (p["name"], k))
+
+    # -- INDX_AUTO_PA_CHECK --------------------------------------------------
+    cmd_INDX_AUTO_PA_CHECK_help = (
+        "Compare les réglages d'Orca d'un fichier (le fichier en impression, ou FILE= : "
+        "un G-code, ou un profil filament Orca .json déposé dans la page) aux mesures "
+        "du profil du filament. FILAMENT= STOP=1 (arrête l'impression si ça diffère) "
+        "QUIET=1 (rien quand tout va)")
+
+    def _gcodes_dir(self):
+        vsd = self.printer.lookup_object("virtual_sdcard", None)
+        d = getattr(vsd, "sdcard_dirname", None) if vsd is not None else None
+        return os.path.realpath(os.path.expanduser(d)) if d else None
+
+    def _check_path(self, gcmd, raw):
+        """FILE= -> an absolute path inside the G-code folder or the results
+        folder (orca/<preset>.json), nothing else."""
+        roots = [r for r in (self._gcodes_dir(), os.path.realpath(self.results_dir)) if r]
+        rel = raw.strip().lstrip("/")
+        for prefix in ("gcodes/", "config/indx_auto_pa/"):
+            if rel.startswith(prefix):
+                rel = rel[len(prefix):]
+        for root in roots:
+            path = os.path.realpath(os.path.join(root, rel))
+            if path.startswith(root + os.sep) and os.path.isfile(path):
+                return path
+        raise gcmd.error("INDX_AUTO_PA_CHECK : fichier %s introuvable (dossier des G-code "
+                         "ou %s/orca)" % (raw, os.path.basename(self.results_dir.rstrip("/"))))
+
+    def cmd_INDX_AUTO_PA_CHECK(self, gcmd):
+        raw = gcmd.get("FILE", "").strip()
+        stop = gcmd.get_int("STOP", 0, minval=0, maxval=1)
+        quiet = gcmd.get_int("QUIET", 0, minval=0, maxval=1)
+        if raw:
+            path = self._check_path(gcmd, raw)
+        else:
+            vsd = self.printer.lookup_object("virtual_sdcard", None)
+            st = vsd.get_status(self.reactor.monotonic()) if vsd is not None else {}
+            path = st.get("file_path")
+            if not path or not os.path.isfile(path):
+                raise gcmd.error("INDX_AUTO_PA_CHECK : pas de fichier en impression : donne FILE=")
+        try:
+            info = sl.read_settings(path)
+        except (OSError, ValueError) as e:
+            raise gcmd.error("INDX_AUTO_PA_CHECK : %s illisible (%s)" % (os.path.basename(path), e))
+        name = os.path.basename(path)
+        if not info["settings"]:
+            msg = "INDX_AUTO_PA_CHECK : %s : aucun réglage de slicer trouvé" % name
+            self._last_check = {"file": name, "error": msg, "date": time.strftime("%Y-%m-%d %H:%M:%S")}
+            gcmd.respond_info(msg)
+            return
+        # the filament on the head matters for a print, not for a preset
+        loaded = self._loaded().get("material") if info["kind"] == "gcode" else None
+        raw_fil = gcmd.get("FILAMENT", "").strip()
+        if raw_fil:
+            prof, why = self.profiles.get(raw_fil), "FILAMENT=%s" % raw_fil
+        else:
+            prof, why = sl.profile_for(info["settings"], self.profiles, loaded)
+        rows = sl.compare(info["settings"], prof, loaded=loaded) if prof else []
+        if not prof and loaded and not sl.same_material(loaded, sl.value(info["settings"], "filament_type")):
+            rows = sl.compare(info["settings"], {}, loaded=loaded)
+        out = sl.summary(info, prof, why, rows)
+        out.update({"file": name, "path": path, "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+        self._last_check = out
+        lines = ["INDX_AUTO_PA_CHECK %s : %s%s" % (
+            name, "profil filament Orca « %s »" % out["orca_profile"] if out["orca_profile"] else "profil Orca inconnu",
+            " (%s)" % out["slicer"] if out["slicer"] else "")]
+        if not prof:
+            lines.append("  Pas de profil Auto PA pour ce filament (%s) : rien à comparer."
+                         % (out["filament_type"] or "type inconnu"))
+            for r in rows:
+                lines.append("  À CHANGER %s : %s" % (r["label"], r["advice"]))
+        else:
+            lines.append("  Comparé au profil Auto PA %s (%s)" % (prof["name"], why))
+            for r in rows:
+                mark = {"ok": "ok", "low": "info", "diff": "À CHANGER", "high": "À CHANGER",
+                        "range": "ATTENTION"}[r["state"]]
+                lines.append("  %-9s %s : Orca %s%s, mesuré %s%s%s" % (
+                    mark, r["label"], r["orca"], (" " + r["unit"]) if r["unit"] else "",
+                    r["measured"], (" " + r["unit"]) if r["unit"] else "",
+                    (" : " + r["advice"]) if r["advice"] else ""))
+            if not rows:
+                lines.append("  Rien de mesuré à comparer dans ce profil.")
+            elif out["differences"]:
+                lines.append("  Le profil Orca corrigé : bouton Orca du profil %s dans la page "
+                             "Auto PA." % prof["name"])
+        if quiet and not out["differences"]:
+            return
+        gcmd.respond_info("\n".join(lines))
+        if stop and out["differences"]:
+            raise gcmd.error("INDX_AUTO_PA_CHECK : le profil Orca de %s ne suit pas les mesures "
+                             "(%d réglage%s), impression arrêtée (STOP=1)" % (
+                                 name, out["differences"], "s" if out["differences"] > 1 else ""))
 
     def _profile_line(self, p):
         parts = [p["name"]]

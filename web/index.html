@@ -131,6 +131,35 @@
       <p id="prof-loaded" class="small"></p>
       <div id="prof-list" class="table-wrap"></div>
     </div>
+    <div class="card" id="orca-check">
+      <div class="detail-head">
+        <div>
+          <h2>Réglages d'Orca</h2>
+          <p class="muted small" style="margin:0">Compare ce qu'Orca imprime à tes mesures : les réglages d'un G-code envoyé à l'imprimante (Orca les écrit à la fin du fichier), ou un profil filament Orca glissé ici depuis ton ordinateur (<code>~/Library/Application Support/OrcaSlicer/user/default/filament/</code> sur Mac). Au démarrage d'une impression : <code>INDX_AUTO_PA_CHECK QUIET=1</code>.</p>
+        </div>
+        <div class="actions">
+          <label class="small">Profil Auto PA
+            <select id="chk-profile"><option value="">automatique</option></select>
+          </label>
+          <button type="button" id="btn-chk-refresh">Actualiser</button>
+        </div>
+      </div>
+      <div class="chk-grid">
+        <div>
+          <div class="chart-title">G-code sur l'imprimante</div>
+          <div id="chk-files" class="chk-files"></div>
+        </div>
+        <div>
+          <div class="chart-title">Profils filament Orca</div>
+          <label id="chk-drop" class="chk-drop">
+            <input type="file" id="chk-input" accept=".json,application/json" multiple hidden>
+            Glisse ici tes profils filament Orca (.json), ou clique pour les choisir
+          </label>
+          <div id="chk-presets" class="chk-files"></div>
+        </div>
+      </div>
+      <div id="chk-result"></div>
+    </div>
   </section>
 
   <section id="tab-calib" role="tabpanel" hidden>

@@ -48,6 +48,7 @@
    - [Gérer les profils](#gérer-les-profils)
    - [Marque du filament (Open Filament Database)](#marque-du-filament-open-filament-database)
    - [Profil pour OrcaSlicer](#profil-pour-orcaslicer)
+   - [Vérifier les réglages d'Orca](#vérifier-les-réglages-dorca)
 
 **Partie 4 : Interface**
 
@@ -792,6 +793,44 @@ Si l'import échoue avec un profil de marque comme parent (« 0 imported »),
 ton Orca est plus ancien que la liste : mets-le à jour ou choisis le parent
 générique dans le menu.
 
+### Vérifier les réglages d'Orca
+
+Orca ne peut pas être lu depuis l'imprimante, mais il écrit tous ses réglages
+à la fin de chaque G-code. `INDX_AUTO_PA_CHECK` les lit et les compare au
+profil Auto PA du filament :
+
+| réglage | « à changer » quand |
+|---|---|
+| filament | le fichier est découpé pour un autre matériau que celui chargé dans l'outil (G-code seulement) |
+| température de buse | plus de 2,5 °C d'écart avec celle du profil |
+| pressure advance | désactivé dans Orca, ou K à plus de 8 % (0,002 au moins) du K mesuré |
+| vitesse volumétrique max | au-dessus de 70 % de la limite de fusion mesurée (« marge » quand elle est bien en dessous) |
+| rétraction | plus de 0,1 mm d'écart avec celle d'`INDX_RETRACT_TEST` |
+| plage du fabricant | la température d'Orca en sort (profil avec une marque) |
+
+Le profil comparé : celui nommé dans le profil Orca (`<NOM> INDX Auto PA`),
+sinon celui du filament chargé s'il est du même matériau, sinon celui du
+type de filament du fichier ; ou `FILAMENT=`.
+
+```
+INDX_AUTO_PA_CHECK FILE=benchy.gcode     # un G-code du dossier de l'imprimante
+INDX_AUTO_PA_CHECK QUIET=1               # le fichier en impression ; rien si tout va
+INDX_AUTO_PA_CHECK STOP=1                # arrête l'impression si ça diffère
+```
+
+En première ligne du G-code de démarrage d'Orca, `INDX_AUTO_PA_CHECK QUIET=1`
+prévient dans la console à chaque impression dont le profil Orca ne suit
+pas les mesures (le profil imprimante généré pour ce dépôt l'a).
+
+Dans l'onglet **Profils**, la carte **Réglages d'Orca** liste les derniers
+G-code de l'imprimante (bouton **Comparer**) et accepte les profils filament
+Orca glissés depuis l'ordinateur (sur Mac :
+`~/Library/Application Support/OrcaSlicer/user/default/filament/`). Un
+profil glissé est copié dans `config/indx_auto_pa/orca/` pour la
+comparaison ; **Corriger** télécharge ce même profil, sous son nom, avec les
+valeurs mesurées et le ventilateur adapté : réimporté dans Orca, il remplace
+l'ancien et garde tous ses autres réglages.
+
 ---
 
 **Partie 4 : Interface**
@@ -1250,6 +1289,7 @@ l'attente surveille.
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
+| `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compare les réglages d'Orca d'un G-code ou d'un profil Orca aux mesures ([détails](#vérifier-les-réglages-dorca)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |

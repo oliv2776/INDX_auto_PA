@@ -1,5 +1,6 @@
 """The web interface against the mock Moonraker, in a real browser.
 Skipped when aiohttp or Playwright (with its Chromium) is not installed."""
+import json
 import os
 import socket
 import subprocess
@@ -394,4 +395,45 @@ def test_brand_picked_in_the_dialog(server, browser):
     data = json.loads(open(dl.value.path(), encoding="utf-8").read())
     assert data["inherits"] == "Generic PLA @System" and data["filament_vendor"] == ["SUNLU"]
     assert data["nozzle_temperature"] == ["245"] and data["filament_density"] == ["1.23"]
+    assert not errors, errors
+
+
+def test_orca_check_gcode_and_dropped_preset(server, browser, tmp_path):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#chk-files .chk-file", timeout=10000)
+    assert "benchy_SUNLU_PLA.gcode" in pg.inner_text("#chk-files")
+    pg.locator("#chk-files .chk-file", has_text="benchy").get_by_role("button", name="Comparer").click()
+    pg.wait_for_selector("#chk-result table.orca-rows", timeout=15000)
+    text = pg.inner_text("#chk-result")
+    assert "SUNLU_PLA+ INDX Auto PA" in text and "OrcaSlicer 2.5.3" in text
+    assert "Comparé au profil Auto PA PLA (type de filament du fichier (PLA))" in text
+    assert "Pressure advance K" in text and "à changer" in text
+    # an Orca preset dropped in the page: compared, then corrected under its own name
+    preset = {"name": "Mon PLA", "from": "User", "inherits": "Generic PLA @System",
+              "is_custom_defined": "0", "filament_settings_id": ["Mon PLA"], "version": "2.5.0.3",
+              "nozzle_temperature": ["200"], "pressure_advance": ["0.02"], "enable_pressure_advance": ["1"],
+              "filament_flow_ratio": ["0.97"], "fan_min_speed": ["35"]}
+    f = tmp_path / "Mon PLA.json"
+    f.write_text(json.dumps(preset))
+    pg.set_input_files("#chk-input", str(f))
+    pg.wait_for_function("document.querySelector('#chk-result').innerText.includes('Mon PLA')", timeout=15000)
+    pg.select_option("#chk-profile", "PLA")
+    pg.locator("#chk-presets .chk-file", has_text="Mon PLA").get_by_role("button", name="Comparer").click()
+    pg.wait_for_function("document.querySelector('#chk-result').innerText.includes('Comparé au profil Auto PA PLA (FILAMENT=PLA)')",
+                         timeout=15000)
+    pg.get_by_role("button", name="Corriger « Mon PLA »").click()
+    pg.wait_for_selector("#dlg[open] table.orca-rows")
+    dlg = pg.inner_text("#dlg")
+    assert "Avant" in dlg and "Profil parent : Generic PLA @System" in dlg   # the preset's own, the only one
+    assert "Ton profil Orca « Mon PLA » corrigé" in dlg
+    with pg.expect_download() as dl:
+        pg.click("#dlg-ok")
+    assert dl.value.suggested_filename == "Mon PLA.json"
+    data = json.loads(open(dl.value.path(), encoding="utf-8").read())
+    assert data["name"] == "Mon PLA" and data["inherits"] == "Generic PLA @System"
+    assert data["filament_flow_ratio"] == ["0.97"]                   # kept
+    assert data["nozzle_temperature"] == ["215"]                     # the profile's
+    assert data["pressure_advance"] != ["0.02"]                      # the measured K
     assert not errors, errors

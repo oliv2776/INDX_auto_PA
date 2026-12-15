@@ -234,3 +234,15 @@ dialog.wide { max-width: min(880px, 94vw); }
 .small.warn { color: var(--warn-ink); }
 .orca-parent { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 6px 0; }
 .orca-parent select { flex: 1; }
+.chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+@media (max-width: 800px) { .chk-grid { grid-template-columns: 1fr; } }
+.chk-files { display: flex; flex-direction: column; gap: 4px; }
+.chk-file { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+.chk-file .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chk-drop { display: block; border: 2px dashed var(--border); border-radius: 8px; padding: 16px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 6px; }
+.chk-drop.over { border-color: var(--s1); }
+#chk-result { margin-top: 14px; }
+.chk-state { white-space: nowrap; font-weight: 600; }
+.chk-state.ok { color: var(--ok); }
+.chk-state.diff, .chk-state.high, .chk-state.range { color: var(--warn-ink); }
+.orca-rows td.before { color: var(--muted); text-decoration: line-through; }
