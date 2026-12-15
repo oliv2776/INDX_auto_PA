@@ -850,6 +850,7 @@
           useBtn,
           h('button', { type: 'button', 'class': 'small', text: 'Mesurer PA', onclick: function () { measureWith('pa', n); } }),
           h('button', { type: 'button', 'class': 'small', text: 'Mesurer débit', onclick: function () { measureWith('flow', n); } }),
+          h('button', { type: 'button', 'class': 'small', text: 'Orca', title: 'Réglages et profil filament pour OrcaSlicer', onclick: function () { orcaProfile(n); } }),
           h('button', { type: 'button', 'class': 'small', text: 'Modifier', onclick: function () { editProfile(n); } }),
           h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteProfile(n); } })
         ])])
@@ -932,6 +933,196 @@
       } });
   }
   $('btn-new-profile').onclick = function () { editProfile(null); };
+
+
+  // ------------------------------------------------------------ Orca export
+  // A filament profile for OrcaSlicer from an Auto PA profile: what was
+  // measured (temperature, K, max flow, retraction) and the part fan of the
+  // material family, converted to what the slicer must send for the fan's
+  // min_power (Kalico) or off_below (Klipper). buildOrca() is pure: data in,
+  // {name, file, json, rows, notes} out. Orca cannot be reached from here:
+  // the file is imported in Orca (File, Import, Import Configs).
+  var ORCA_VERSION = '2.3.0.0';
+  // real fan power wanted (0-1), per material family. short: layers shorter
+  // than layer_time seconds; always: keep the fan on at min between layers.
+  var ORCA_FAMILIES = {
+    PLA:  { type: 'PLA',  inherits: 'Generic PLA @System',  min: 0.60, max: 1.00, layer_time: 100, overhang: 1.00, iface: 1.00, first_off: 1, always: 1 },
+    PETG: { type: 'PETG', inherits: 'Generic PETG @System', min: 0.25, max: 0.45, layer_time: 30,  overhang: 0.80, iface: 0.80, first_off: 1, always: 1 },
+    TPU:  { type: 'TPU',  inherits: 'Generic TPU @System',  min: 0.30, max: 0.60, layer_time: 100, overhang: 0.80, iface: 0.60, first_off: 1, always: 1 },
+    // enclosure materials: no fan on normal layers (layer adhesion), some on
+    // short layers, overhangs, bridges and support interfaces only
+    ABS:  { type: 'ABS',  inherits: 'Generic ABS @System',  min: 0.30, max: 0.30, layer_time: 15,  overhang: 0.50, iface: 0.60, first_off: 3, always: 0, hot: 1 },
+    ASA:  { type: 'ASA',  inherits: 'Generic ASA @System',  min: 0.30, max: 0.30, layer_time: 15,  overhang: 0.50, iface: 0.60, first_off: 3, always: 0, hot: 1 },
+    PC:   { type: 'PC',   inherits: 'Generic PC @System',   min: 0.20, max: 0.20, layer_time: 15,  overhang: 0.40, iface: 0.50, first_off: 3, always: 0, hot: 1 },
+    PA:   { type: 'PA',   inherits: 'Generic PA @System',   min: 0.20, max: 0.20, layer_time: 15,  overhang: 0.40, iface: 0.50, first_off: 3, always: 0, hot: 1 }
+  };
+  function orcaFamily(material) {
+    var m = String(material || '').toUpperCase();
+    if (/^(PETG|PET|PCTG|COPE)/.test(m)) return 'PETG';
+    if (/^PLA/.test(m)) return 'PLA';
+    if (/^(TPU|TPE|FLEX)/.test(m)) return 'TPU';
+    if (/^(ASA)/.test(m)) return 'ASA';
+    if (/^(ABS|HIPS)/.test(m)) return 'ABS';
+    if (/^PC/.test(m)) return 'PC';
+    if (/^(PA|NYLON)/.test(m)) return 'PA';
+    return null;
+  }
+  // how the printer turns the slicer's fan value into power. Kalico scales a
+  // non-zero value between min_power and max_power; Klipper multiplies by
+  // max_power and switches off below off_below.
+  function fanModel(fanCfg) {
+    var f = fanCfg || {};
+    var max = parseFloat(f.max_power);
+    max = isFinite(max) && max > 0 ? max : 1.0;
+    // Kalico reads min_power (null when not set; off_below then counts as it)
+    if ('min_power' in f) {
+      var mn = parseFloat(f.min_power != null ? f.min_power : f.off_below);
+      return { kind: 'kalico', min: isFinite(mn) ? mn : 0, max: max, known: true };
+    }
+    var off = parseFloat(f.off_below);
+    return { kind: 'klipper', off: isFinite(off) ? off : 0, max: max, known: fanCfg != null };
+  }
+  function realFan(pct, fm) {          // slicer % -> real power 0-1
+    var v = pct / 100;
+    if (v <= 0) return 0;
+    if (fm.kind === 'kalico') return Math.min(fm.max, v * (fm.max - fm.min) + fm.min);
+    return v < fm.off ? 0 : Math.min(fm.max, v * fm.max);
+  }
+  function slicerFan(real, fm) {       // real power 0-1 -> slicer % (integer)
+    if (!(real > 0)) return 0;
+    var v = fm.kind === 'kalico' ? (real - fm.min) / (fm.max - fm.min || 1) : real / fm.max;
+    if (fm.kind === 'klipper') v = Math.max(v, fm.off);
+    return Math.max(1, Math.min(100, Math.round(100 * v + 1e-6)));
+  }
+  function orcaFileName(name) { return name.replace(/[^A-Za-z0-9 ._-]/g, '_') + '.json'; }
+
+  function buildOrca(p, ctx) {
+    ctx = ctx || {};
+    var fam = orcaFamily(p.material || p.name);
+    var F = fam ? ORCA_FAMILIES[fam] : null;
+    var fm = fanModel(ctx.fan);
+    var name = p.name + ' INDX Auto PA' + (p.nozzle && Math.abs(p.nozzle - 0.4) > 1e-6 ? ' ' + p.nozzle : '');
+    var rows = [], notes = [], json = {
+      type: 'filament', name: name, from: 'User', inherits: F ? F.inherits : 'Generic PLA @System',
+      filament_settings_id: [name], version: ORCA_VERSION, compatible_printers: [],
+      filament_extruder_variant: ['Direct Drive Standard'],
+      filament_type: [F ? F.type : (cleanName(p.material) || 'PLA')]
+    };
+    function set(group, label, keys, value, from) {
+      (Array.isArray(keys) ? keys : [keys]).forEach(function (k) { json[k] = [String(value)]; });
+      rows.push({ group: group, label: label, key: (Array.isArray(keys) ? keys : [keys]).join(', '), value: value, from: from });
+    }
+    if (!F) notes.push('Matériau ' + (p.material || p.name) + ' non reconnu : le profil hérite de Generic PLA et le ventilateur n\'est pas réglé. Choisis le bon profil parent dans Orca.');
+
+    // temperature
+    var pa = p.pa || {}, fl = p.flow || {}, rt = p.retract || {}, tt = p.temps || {};
+    var temp = p.temp || pa.temp || fl.temp;
+    if (temp) {
+      temp = Math.round(temp);
+      set('Filament', 'Température de buse (et première couche)', ['nozzle_temperature', 'nozzle_temperature_initial_layer'], temp,
+          tt.chosen ? 'choisie par INDX_FLOW_TEMPS (' + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)' : 'température du profil');
+      json.nozzle_temperature_range_low = [String(temp - 15)];
+      json.nozzle_temperature_range_high = [String(temp + 15)];
+    } else {
+      notes.push('Pas de température dans le profil : Orca garde celle du profil parent.');
+    }
+    // pressure advance
+    if (pa.k != null) {
+      set('Filament', 'Pressure advance (activé)', 'enable_pressure_advance', 1, '');
+      set('Filament', 'Pressure advance K', 'pressure_advance', +pa.k.toFixed(4),
+          (pa.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (pa.temp ? ' à ' + Math.round(pa.temp) + ' °C' : '') + (pa.date ? ' le ' + dateShort(pa.date) : ''));
+      json.adaptive_pressure_advance = ['0'];
+      if (pa.temp && temp && Math.abs(pa.temp - temp) > 2) {
+        notes.push('K mesuré à ' + Math.round(pa.temp) + ' °C, profil à ' + temp + ' °C : le K change avec la température, remesure-le à ' + temp + ' °C (bouton Mesurer PA).');
+      }
+    } else {
+      notes.push('Pas de K mesuré : le pressure advance reste celui du profil parent. Lance Mesurer PA.');
+    }
+    // max volumetric speed: 70 % of the melt limit, a margin for walls
+    // printed at a steady flow (the plastic leaves cooler near the limit)
+    if (fl.max_flow != null) {
+      var mv, from;
+      if (fl.limit) {
+        mv = Math.min(fl.max_flow, 0.7 * fl.limit);
+        from = '70 % de la limite de fusion ' + num(fl.limit, 1) + ' mm³/s' + (fl.temp ? ' mesurée à ' + Math.round(fl.temp) + ' °C' : '');
+      } else if (fl.source === 'manuel') {
+        mv = fl.max_flow; from = 'saisi à la main';
+      } else {
+        mv = 0.82 * fl.max_flow; from = '82 % du débit max conseillé ' + num(fl.max_flow, 1) + ' mm³/s';
+      }
+      set('Filament', 'Vitesse volumétrique max (mm³/s)', 'filament_max_volumetric_speed', Math.round(mv), from);
+      if (fl.temp && temp && fl.temp < temp - 2) notes.push('Débit max mesuré à ' + Math.round(fl.temp) + ' °C, plus froid que le profil : la marge est plus grande à ' + temp + ' °C.');
+      if (fl.temp && temp && fl.temp > temp + 2) notes.push('Débit max mesuré à ' + Math.round(fl.temp) + ' °C, plus chaud que le profil : remesure-le à ' + temp + ' °C, la limite y est plus basse.');
+    } else {
+      notes.push('Pas de débit max mesuré : Orca garde celui du profil parent. Lance Mesurer débit.');
+    }
+    // retraction (filament overrides)
+    if (rt.length != null) {
+      set('Remplacements', 'Longueur de rétraction (mm)', 'filament_retraction_length', +rt.length.toFixed(2),
+          'INDX_RETRACT_TEST' + (rt.temp ? ' à ' + Math.round(rt.temp) + ' °C' : ''));
+      if (rt.speed) {
+        set('Remplacements', 'Vitesse de rétraction et de réinsertion (mm/s)', ['filament_retraction_speed', 'filament_deretraction_speed'], Math.round(rt.speed), 'vitesse du test');
+      }
+    }
+    // part fan
+    var why = null;
+    if (F) {
+      why = fm.kind === 'kalico'
+        ? (fm.min > 0 ? 'min_power ' + fm.min + ' : réel = ' + fm.min + ' + ' + (fm.max - fm.min).toFixed(2) + ' × Orca' : 'sans min_power')
+        : (fm.off > 0 ? 'off_below ' + fm.off : 'sans off_below');
+      function fan(label, key, real) {
+        var v = slicerFan(real, fm);
+        set('Refroidissement', label, key, v, real > 0 ? Math.round(100 * realFan(v, fm)) + ' % réels' : 'éteint');
+      }
+      fan('Ventilateur min', 'fan_min_speed', F.min);
+      fan('Ventilateur max', 'fan_max_speed', F.max);
+      set('Refroidissement', 'Ventilateur actif sous ce temps de couche (s)', 'fan_cooling_layer_time', F.layer_time,
+          F.hot ? 'seulement les couches courtes' : '');
+      set('Refroidissement', 'Garder le ventilateur allumé', 'reduce_fan_stop_start_freq', F.always,
+          F.always ? '' : 'non : il soufflerait au minimum sur toutes les parois');
+      set('Refroidissement', 'Pas de ventilateur pour les premières couches', 'close_fan_the_first_x_layers', F.first_off, '');
+      fan('Ventilateur des surplombs et ponts', 'overhang_fan_speed', F.overhang);
+      fan('Ventilateur des interfaces de support', 'support_material_interface_fan_speed', F.iface);
+      if (!fm.known) notes.push('Section [fan] introuvable dans la config de Klipper (onglet Calibrations pas encore chargé ?) : ventilateur calculé sans min_power.');
+      if (F.hot) notes.push(F.type + ' : l\'adhésion entre couches demande une enceinte chaude. Préchauffe plus longtemps (INDX_PRINT_START ... SOAK=15) et garde les portes fermées.');
+    }
+    notes.push('Non mesuré ici : le flow ratio. Fais la calibration de débit d\'Orca (Calibration, Flow rate).');
+    json.filament_notes = ['Profil généré par INDX Auto PA le ' + new Date().toISOString().slice(0, 10) + ' depuis le profil ' + p.name + '. ' +
+      rows.filter(function (r) { return r.from; }).map(function (r) { return r.label + ' ' + r.value + ' : ' + r.from; }).join(' ; ') + '.'];
+    return { name: name, file: orcaFileName(name), json: json, rows: rows, notes: notes, family: fam, fan: F ? why : null };
+  }
+
+  function orcaCtx() {
+    var cfg = calData && calData.status && calData.status.configfile && calData.status.configfile.settings;
+    return { fan: cfg ? (cfg.fan || null) : null };
+  }
+  function downloadJson(file, obj) {
+    var blob = new Blob([JSON.stringify(obj, null, 4)], { type: 'application/json' });
+    var a = h('a', { href: URL.createObjectURL(blob), download: file });
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function orcaProfile(n) {
+    var p = profiles()[n];
+    var o = buildOrca(p, orcaCtx());
+    var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Onglet', 'Réglage', 'Valeur', 'D\'où vient la valeur'].map(function (x) { return h('th', { text: x }); }))]);
+    o.rows.forEach(function (r) {
+      t.appendChild(h('tr', {}, [h('td', { text: r.group }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
+        h('td', {}, [h('b', { text: String(r.value) })]), h('td', { 'class': 'muted small', text: r.from || '' })]));
+    });
+    var body = [
+      h('p', { 'class': 'small', text: 'Profil filament « ' + o.name + ' », hérité de ' + o.json.inherits + '. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.' }),
+      o.fan ? h('p', { 'class': 'small muted', text: 'Ventilateur de pièce ([fan] de Klipper) : ' + o.fan + '. Les valeurs Orca ci-dessous donnent les % réels indiqués.' }) : null,
+      h('div', { 'class': 'table-wrap' }, [t])
+    ].filter(Boolean);
+    if (o.notes.length) body.push(h('ul', { 'class': 'small orca-notes' }, o.notes.map(function (x) { return h('li', { text: x }); })));
+    $('dlg').classList.add('wide');
+    ask('Profil Orca : ' + n, body, 'Télécharger le .json').then(function (ok) {
+      $('dlg').classList.remove('wide');
+      if (ok) { downloadJson(o.file, o.json); toast(o.file + ' téléchargé'); }
+    });
+  }
 
 
   // ----------------------------------------------------------- calibrations
@@ -1221,5 +1412,5 @@
   // ------------------------------------------------------------------ start
   updateStatus();
   mr.connect();
-  window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib };   // for debugging from the console
+  window.IAP = { state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca };   // for debugging from the console
 })();

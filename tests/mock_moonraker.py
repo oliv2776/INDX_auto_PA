@@ -51,6 +51,7 @@ CALIB = {
                              "shaper_type_y": "ei", "shaper_freq_y": 41.8},
             "resonance_tester": {"probe_points": "175, 175, 20"},
             "skew_correction": {},
+            "fan": {"pin": "PF5", "min_power": 0.2, "max_power": 1.0},
         },
         "save_config_pending": True,
         "save_config_pending_items": {"probe_eddy_current scanner": {"calibrate": "..."}},

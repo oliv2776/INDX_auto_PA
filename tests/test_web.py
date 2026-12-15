@@ -223,3 +223,67 @@ def test_phase_correction_states(server, browser):
     assert row(dict(base, saved=None))[2] == "PHASE_CORRECTION_CALIBRATE"
     assert row(dict(base, profile_ok=False, profile_problems={"stepper_y": ["mres 2->3"]}))[0] == "redo"
     assert not errors, errors
+
+
+def test_orca_profile_math(server, browser):
+    """buildOrca: measured values in, Orca filament profile out; the part fan
+    compensated for Kalico's min_power and for Klipper's off_below."""
+    errors = []
+    pg = _page(browser, server, errors)
+    o = pg.evaluate("""() => window.IAP.buildOrca({
+        name: 'ABS', material: 'ABS', temp: 255, nozzle: 0.4,
+        pa: {k: 0.0312, temp: 245, source: 'mesure', date: '2026-12-12 15:00:00'},
+        flow: {max_flow: 30.2, limit: 35.5, temp: 245, source: 'mesure'},
+        retract: {length: 0.6, speed: 35, temp: 255},
+        temps: {chosen: 255, rows: [{temp: 245}, {temp: 255}]}
+    }, {fan: {min_power: 0.2, max_power: 1.0}})""")
+    j = o["json"]
+    assert o["name"] == "ABS INDX Auto PA" and o["file"] == "ABS INDX Auto PA.json"
+    assert j["inherits"] == "Generic ABS @System" and j["filament_type"] == ["ABS"]
+    assert j["nozzle_temperature"] == ["255"] and j["nozzle_temperature_initial_layer"] == ["255"]
+    assert j["pressure_advance"] == ["0.0312"] and j["enable_pressure_advance"] == ["1"]
+    assert j["filament_max_volumetric_speed"] == ["25"]          # 0.7 x 35.5
+    assert j["filament_retraction_length"] == ["0.6"]
+    assert j["filament_retraction_speed"] == ["35"] and j["filament_deretraction_speed"] == ["35"]
+    # ABS: 30 % real on short layers -> (0.30 - 0.2) / 0.8 = 13 %; overhang 50 % -> 38 %
+    assert j["fan_min_speed"] == ["13"] and j["fan_max_speed"] == ["13"]
+    assert j["overhang_fan_speed"] == ["38"] and j["support_material_interface_fan_speed"] == ["50"]
+    assert j["reduce_fan_stop_start_freq"] == ["0"] and j["fan_cooling_layer_time"] == ["15"]
+    assert j["filament_extruder_variant"] == ["Direct Drive Standard"]
+    notes = " ".join(o["notes"])
+    assert "remesure-le à 255" in notes and "SOAK=15" in notes and "flow ratio" in notes
+    # Klipper: off_below, no scaling; PLA family keeps the fan on
+    k = pg.evaluate("""() => window.IAP.buildOrca({name: 'PLA_SILK', material: 'PLA', temp: 215},
+                                                 {fan: {off_below: 0.1, max_power: 0.8}}).json""")
+    assert k["inherits"] == "Generic PLA @System"
+    assert k["fan_min_speed"] == ["75"] and k["fan_max_speed"] == ["100"]   # 0.6 / 0.8
+    assert k["reduce_fan_stop_start_freq"] == ["1"]
+    assert "pressure_advance" not in k and "filament_max_volumetric_speed" not in k
+    # unknown material: no fan, a note
+    u = pg.evaluate("() => window.IAP.buildOrca({name: 'XYZ', material: 'XYZ'}, {})")
+    assert "fan_min_speed" not in u["json"] and "non reconnu" in " ".join(u["notes"])
+    assert not errors, errors
+
+
+def test_orca_button_downloads_profile(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-calib")                  # loads Klipper's config (the fan)
+    pg.wait_for_selector("#cal-list .cal-row, #cal-list div", timeout=10000)
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#prof-list table", timeout=10000)
+    row = pg.locator("#prof-list tr", has_text="PETG")
+    row.get_by_role("button", name="Orca").click()
+    pg.wait_for_selector("#dlg[open] table.orca-rows")
+    text = pg.inner_text("#dlg")
+    assert "PETG INDX Auto PA" in text and "Generic PETG @System" in text
+    assert "Ventilateur min" in text and "min_power 0.2" in text and "25 % réels" in text
+    assert "Pressure advance K" in text
+    with pg.expect_download() as dl:
+        pg.click("#dlg-ok")
+    d = dl.value
+    assert d.suggested_filename == "PETG INDX Auto PA.json"
+    import json
+    data = json.loads(open(d.path(), encoding="utf-8").read())
+    assert data["type"] == "filament" and data["fan_min_speed"] == ["6"]   # (0.25 - 0.2) / 0.8
+    assert not errors, errors

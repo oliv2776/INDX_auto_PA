@@ -201,6 +201,12 @@ dialog { border: 1px solid var(--border); border-radius: 10px; background: var(-
 dialog::backdrop { background: rgba(10, 18, 23, .55); }
 dialog h3 { margin: 0 0 8px; }
 dialog .fields label, dialog .fields input { min-width: 0; width: 100%; }
+dialog.wide { max-width: min(880px, 94vw); }
+.orca-rows th, .orca-rows td { text-align: left; vertical-align: top; }
+.orca-rows td:nth-child(3) { text-align: right; white-space: nowrap; }
+.orca-rows code { font-size: 11px; }
+.orca-notes { margin: 10px 0 0; padding-left: 18px; }
+.orca-notes li { margin: 3px 0; }
 .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* calibrations */

@@ -46,6 +46,7 @@
    - [Filament et température d'une mesure](#filament-et-température-dune-mesure)
    - [Appliquer le K d'un profil](#appliquer-le-k-dun-profil)
    - [Gérer les profils](#gérer-les-profils)
+   - [Profil pour OrcaSlicer](#profil-pour-orcaslicer)
 
 **Partie 4 : Interface**
 
@@ -720,6 +721,36 @@ Dans une macro : `printer.indx_auto_pa.profiles["PLA"].pa.k`,
 `printer.indx_auto_pa.profiles["PLA"].flow.max_flow`,
 `printer.indx_auto_pa.loaded.material`.
 
+### Profil pour OrcaSlicer
+
+Dans l'onglet **Profils**, le bouton **Orca** d'un profil affiche les
+réglages à mettre dans Orca, avec d'où vient chaque valeur, et télécharge un
+profil filament prêt à importer (Fichier, Importer, Importer des
+configurations). Orca ne peut pas lire les profils depuis l'imprimante :
+on importe le fichier, ou on recopie les valeurs à la main.
+
+| Réglage Orca | Valeur |
+|---|---|
+| Profil parent | `Generic <matériau> @System` (PLA, PETG, TPU, ABS, ASA, PC, PA) |
+| Température de buse | celle du profil (choisie par `INDX_FLOW_TEMPS`, ou celle de la mesure) |
+| Pressure advance | le K du profil |
+| Vitesse volumétrique max | 70 % de la limite de fusion mesurée (le plastique sort plus froid près de la limite) |
+| Rétraction (remplacements du filament) | longueur et vitesse de `INDX_RETRACT_TEST` |
+| Ventilateur | les puissances réelles du matériau, converties pour le `[fan]` de Klipper |
+
+Le ventilateur tient compte de la config : avec `min_power` (Kalico), une
+valeur Orca non nulle donne `min_power + valeur × (max_power - min_power)` ;
+avec `off_below` (Klipper), `valeur × max_power`, et rien en dessous du
+seuil. Avec `min_power: 0.2`, les 10 % d'Orca font 28 % réels. ABS, ASA, PC
+et PA : ventilateur éteint sur les couches normales (adhésion entre
+couches), seulement sur les couches courtes, les surplombs, les ponts et les
+interfaces de support.
+
+Le profil s'appelle `<NOM> INDX Auto PA` (avec la buse si ce n'est pas
+0,4) : un nouvel import remplace l'ancien. La fenêtre signale ce qui manque
+ou ne colle pas (K mesuré à une autre température, pas de débit max, flow
+ratio à calibrer dans Orca).
+
 ---
 
 **Partie 4 : Interface**
@@ -765,7 +796,9 @@ Les boutons sont grisés tant qu'une mesure ou une impression est en cours.
   (« main » pour une valeur saisie), note, et le badge **chargé** sur le
   profil du filament chargé ;
 * par profil : **Appliquer K**, **Mesurer PA** et **Mesurer débit** (le
-  formulaire pré-rempli avec ce filament), **Modifier**, **Supprimer** ;
+  formulaire pré-rempli avec ce filament), **Orca** (les réglages et le
+  profil filament à importer, voir [Profil pour OrcaSlicer](#profil-pour-orcaslicer)),
+  **Modifier**, **Supprimer** ;
 * **Nouveau profil**, pour un filament pas encore mesuré.
 
 ### Onglet Résultats
