@@ -71,6 +71,19 @@ def range_temps(base, lo, hi, step=5.0, span=10.0):
     return sorted(set(temps))
 
 
+def _set_nozzle(p, nozzle):
+    if nozzle and not p.get("nozzle"):
+        p["nozzle"] = nozzle
+
+
+def nozzle_differs(p, nozzle):
+    """The profile is for another nozzle than this one (both known)."""
+    try:
+        return bool(nozzle and p.get("nozzle")) and abs(float(nozzle) - float(p["nozzle"])) > 0.01
+    except (TypeError, ValueError):
+        return False
+
+
 def _now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -143,13 +156,16 @@ class ProfileStore:
         return p
 
     # -- changes (each saves) -------------------------------------------
+    # A measurement keeps the nozzle it was made with; the profile's nozzle
+    # (chosen when it is created, or by the first measurement) is not
+    # changed by a measurement with another one: a filament on two nozzles
+    # wants two profiles.
     def record_pa(self, name, k, temp=None, material=None, nozzle=None, vfr=None,
                   result=None, spread=None, source="mesure"):
         p = self._entry(name, material)
         p["pa"] = {"k": round(float(k), 5), "temp": temp, "vfr": vfr, "result": result,
-                   "spread": spread, "source": source, "date": _now()}
-        if nozzle:
-            p["nozzle"] = nozzle
+                   "spread": spread, "source": source, "nozzle": nozzle, "date": _now()}
+        _set_nozzle(p, nozzle)
         if temp and not p.get("temp"):
             p["temp"] = temp          # the first measurement sets it
         p["updated"] = _now()
@@ -160,9 +176,8 @@ class ProfileStore:
                     limit=None, fan=None, result=None, source="mesure"):
         p = self._entry(name, material)
         p["flow"] = {"max_flow": round(float(max_flow), 2), "limit": limit, "temp": temp,
-                     "fan": fan, "result": result, "source": source, "date": _now()}
-        if nozzle:
-            p["nozzle"] = nozzle
+                     "fan": fan, "result": result, "source": source, "nozzle": nozzle, "date": _now()}
+        _set_nozzle(p, nozzle)
         if temp and not p.get("temp"):
             p["temp"] = temp
         p["updated"] = _now()
@@ -173,21 +188,21 @@ class ProfileStore:
                        nozzle=None, result=None, source="mesure"):
         p = self._entry(name, material)
         p["retract"] = {"length": round(float(length), 3), "speed": speed, "temp": temp,
-                        "result": result, "source": source, "date": _now()}
-        if nozzle:
-            p["nozzle"] = nozzle
+                        "result": result, "source": source, "nozzle": nozzle, "date": _now()}
+        _set_nozzle(p, nozzle)
         p["updated"] = _now()
         self.save()
         return p
 
-    def record_temps(self, name, rows, chosen, target=None, material=None, apply=True):
+    def record_temps(self, name, rows, chosen, target=None, material=None, apply=True, nozzle=None):
         """INDX_FLOW_TEMPS: the max flow at each temperature tested; with apply,
         the chosen one becomes the profile's temperature."""
         p = self._entry(name, material)
         p["temps"] = {"rows": [{k: r.get(k) for k in ("temp", "max_flow", "limit", "source",
                                                        "above_range", "result", "error")}
                                for r in rows],
-                      "chosen": chosen, "target": target, "date": _now()}
+                      "chosen": chosen, "target": target, "nozzle": nozzle, "date": _now()}
+        _set_nozzle(p, nozzle)
         if apply and chosen:
             p["temp"] = chosen
         p["updated"] = _now()
@@ -224,7 +239,8 @@ class ProfileStore:
 
     def edit(self, name, material=None, temp=None, nozzle=None, note=None,
              k=None, max_flow=None, clear_pa=False, clear_flow=False, clear_brand=False,
-             flow_ratio=None, clear_flow_ratio=False):
+             flow_ratio=None, clear_flow_ratio=False, retract=None, retract_speed=None,
+             clear_retract=False):
         p = self._entry(name, material)
         if temp is not None:
             p["temp"] = temp
@@ -240,6 +256,8 @@ class ProfileStore:
             p.pop("brand", None)
         if clear_flow_ratio:
             p.pop("flow_ratio", None)
+        if clear_retract:
+            p.pop("retract", None)
         if flow_ratio is not None:
             # measured by hand (Orca's flow rate test): Auto PA cannot measure it
             p["flow_ratio"] = {"value": round(float(flow_ratio), 4), "source": "manuel",
@@ -250,6 +268,9 @@ class ProfileStore:
         if max_flow is not None:
             self.record_flow(p["name"], max_flow,
                              temp=temp if temp is not None else p.get("temp"), source="manuel")
+        if retract is not None:
+            self.record_retract(p["name"], retract, speed=retract_speed,
+                                temp=temp if temp is not None else p.get("temp"), source="manuel")
         p["updated"] = _now()
         self.save()
         return p

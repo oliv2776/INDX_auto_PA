@@ -42,6 +42,21 @@ def spacing(w, h):
     return w - h * (1.0 - math.pi / 4.0)
 
 
+def nozzle_widths(nozzle):
+    """Orca's default line widths and layer heights for a nozzle (its 0.4 mm
+    process: 0.42 lines, 0.5 first layer, 0.2 layers, scaled), as G-code
+    settings."""
+    n = float(nozzle)
+    lw = round(1.05 * n, 3)
+    out = {k: [str(lw)] for k in ("line_width", "outer_wall_line_width", "inner_wall_line_width",
+                                  "internal_solid_infill_line_width", "top_surface_line_width")}
+    out["initial_layer_line_width"] = [str(round(1.25 * n, 3))]
+    out["layer_height"] = [str(round(0.5 * n, 3))]
+    out["initial_layer_print_height"] = [str(round(0.5 * n, 3))]
+    out["nozzle_diameter"] = [str(n)]
+    return out
+
+
 def ratios(center, step, count):
     """count ratios around center (count odd: center in the middle)."""
     count = max(3, min(15, int(count)))

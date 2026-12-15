@@ -286,3 +286,14 @@ dialog.wide { max-width: min(880px, 94vw); }
 .ft-gcode label { margin-top: 6px; }
 textarea.gcode { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; box-sizing: border-box;
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--surface); color: var(--text); resize: vertical; }
+
+/* results filter */
+.res-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.seg-btn { border: 0; border-radius: 0; background: transparent; padding: 4px 10px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.seg-btn + .seg-btn { border-left: 1px solid var(--border); }
+.seg-btn[aria-pressed=true] { background: var(--primary); color: #fff; }
+.res-fil { font-size: 13px; padding: 3px 6px; max-width: 100%; }
+.wiz-nozzle { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+.wiz-nozzle select { width: auto; }
+.cards-intro { margin: 0 0 10px; }

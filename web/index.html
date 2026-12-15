@@ -51,7 +51,53 @@
   <section id="tab-measure" role="tabpanel">
     <div id="banner" class="banner" hidden></div>
 
+    <p class="muted small cards-intro">Dans l'ordre pour un nouveau filament : températures, débit max, pressure advance, rétraction, puis le test de flow ratio imprimé. Le parcours guidé de l'onglet Profils enchaîne ces étapes.</p>
     <div class="cards">
+      <form id="form-temps" class="card" autocomplete="off">
+        <h2>Températures</h2>
+        <p class="muted">Le débit max à plusieurs températures autour de celle du filament, dans la plage du fabricant. Garde la plus basse qui fond assez vite. Environ 1 min par température, plus la chauffe.</p>
+        <div class="fields">
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
+          <label>Température centrale (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
+          <label>Températures (°C)<input name="TEMPS" type="text" placeholder="240,245,250" pattern="^\s*\d{3}(\s*,\s*\d{3})*\s*$" title="ex. 240,245,250"></label>
+          <label>Débit voulu (mm³/s)<input name="TARGET" type="number" min="1" max="80" step="0.5"></label>
+        </div>
+        <p class="muted small fil-hint" data-hint="temps"></p>
+        <label class="check"><input name="APPLY" type="checkbox" checked> Garder la température retenue dans le profil</label>
+        <label class="check"><input name="PA" type="checkbox"> Mesurer ensuite le K à cette température</label>
+        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
+        <div class="form-foot">
+          <span class="muted estimate"></span>
+          <button type="submit" class="primary">Lancer le test</button>
+        </div>
+      </form>
+
+      <form id="form-flow" class="card" autocomplete="off">
+        <h2>Débit max</h2>
+        <p class="muted">Extrusion dans l'air par paliers de débit croissants. La limite est le débit où la hotend ne fond plus assez vite.</p>
+        <div class="fields">
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
+          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
+          <label>Débit mini (mm³/s)<input name="MIN" type="number" min="0.5" max="100" step="0.5"></label>
+          <label>Débit maxi (mm³/s)<input name="MAX" type="number" min="5" max="100" step="0.5"></label>
+          <label>Pas (mm³/s)<input name="STEP" type="number" min="0.25" max="10" step="0.25"></label>
+          <label>Ventilateur (%)<input name="FAN" type="number" min="0" max="100" step="5"></label>
+        </div>
+        <details>
+          <summary>Avancé</summary>
+          <div class="fields">
+            <label>Durée d'un palier (s)<input name="DWELL" type="number" min="0.5" max="20" step="0.5"></label>
+            <label>Marge (%)<input name="DERATE_PCT" type="number" min="0" max="50" step="1"></label>
+          </div>
+        </details>
+        <p class="muted small fil-hint" data-hint="flow"></p>
+        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
+        <div class="form-foot">
+          <span class="muted estimate" data-est="flow"></span>
+          <button type="submit" class="primary">Lancer la mesure</button>
+        </div>
+      </form>
+
       <form id="form-pa" class="card" autocomplete="off">
         <h2>Pressure advance</h2>
         <p class="muted">Extrusion dans l'air en créneaux lent / rapide pour une série de K. Le K qui donne la réponse la plus nette est appliqué.</p>
@@ -90,31 +136,44 @@
         </div>
       </form>
 
-      <form id="form-flow" class="card" autocomplete="off">
-        <h2>Débit max</h2>
-        <p class="muted">Extrusion dans l'air par paliers de débit croissants. La limite est le débit où la hotend ne fond plus assez vite.</p>
+      <form id="form-retract" class="card" autocomplete="off">
+        <h2>Rétraction</h2>
+        <p class="muted">Extrusion dans l'air, arrêt, puis des rétractions de plus en plus longues : la cellule de charge mesure la pression qui reste dans la buse. À faire après le pressure advance. Environ 40 s.</p>
         <div class="fields">
           <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
           <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
-          <label>Débit mini (mm³/s)<input name="MIN" type="number" min="0.5" max="100" step="0.5"></label>
-          <label>Débit maxi (mm³/s)<input name="MAX" type="number" min="5" max="100" step="0.5"></label>
-          <label>Pas (mm³/s)<input name="STEP" type="number" min="0.25" max="10" step="0.25"></label>
-          <label>Ventilateur (%)<input name="FAN" type="number" min="0" max="100" step="5"></label>
+          <label>Débit (mm³/s)<input name="FLOW" type="number" min="1" max="40" step="0.5" placeholder="10"></label>
+          <label>Vitesse de rétraction (mm/s)<input name="SPEED" type="number" min="5" max="120" step="1" placeholder="35"></label>
         </div>
         <details>
           <summary>Avancé</summary>
           <div class="fields">
-            <label>Durée d'un palier (s)<input name="DWELL" type="number" min="0.5" max="20" step="0.5"></label>
-            <label>Marge (%)<input name="DERATE_PCT" type="number" min="0" max="50" step="1"></label>
+            <label>Longueurs (mm)<input name="LENGTHS" type="text" placeholder="0,0.2,0.4,0.6,0.8,1.0,1.2,1.6,2.0" pattern="^\s*[0-9.]+(\s*,\s*[0-9.]+)*\s*$"></label>
+            <label>Pause (s)<input name="HOLD" type="number" min="0.5" max="5" step="0.1" placeholder="1"></label>
+            <label>Seuil (%)<input name="THRESHOLD" type="number" min="1" max="50" step="1" placeholder="5"></label>
           </div>
         </details>
-        <p class="muted small fil-hint" data-hint="flow"></p>
+        <p class="muted small fil-hint" data-hint="retract"></p>
         <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
         <div class="form-foot">
-          <span class="muted estimate" data-est="flow"></span>
+          <span class="muted estimate"></span>
           <button type="submit" class="primary">Lancer la mesure</button>
         </div>
       </form>
+
+      <form id="form-ratio" class="card" autocomplete="off">
+        <h2>Flow ratio (test imprimé)</h2>
+        <p class="muted">Les blocs du test de flow ratio d'Orca, préparés avec tes réglages Orca et tes mesures, à imprimer ; tu choisis ensuite le bloc le plus lisse. À faire après le K et la rétraction : le test s'en sert.</p>
+        <div class="fields">
+          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
+        </div>
+        <p class="muted small fil-hint" data-hint="ratio"></p>
+        <div class="form-foot">
+          <span class="muted estimate"></span>
+          <button type="submit" class="primary">Préparer le test</button>
+        </div>
+      </form>
+
     </div>
     <p class="muted small">Avant de lancer : un outil sur la tête, rien sur le plateau sous la buse, le filament chargé. La tête prend l'origine si besoin, monte à Z 50 au centre du plateau puis extrude dans le vide. Ne lance pas pendant une impression.</p>
   </section>

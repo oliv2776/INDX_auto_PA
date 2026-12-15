@@ -221,3 +221,23 @@ def test_pasted_start_and_end_come_before_the_old_gcode(tmp_path):
         f.write("PRINT_START EXTRUDER={nozzle_temperature[0]} BED=[bed_temperature_initial_layer_single]")
     mod.cmd_INDX_FLOW_RATIO_TEST(FakeGcmd(printer, {"FILAMENT": "ABS"}))
     assert "PRINT_START EXTRUDER=250 BED=105" in (gdir / "indx_flow_ratio_ABS.gcode").read_text()
+
+
+def test_profile_for_another_nozzle_than_the_orca_file(tmp_path):
+    printer, mod, gdir = _setup(tmp_path)
+    mod.profiles.edit("ABS", nozzle=0.6)
+    mod.cmd_INDX_FLOW_RATIO_TEST(FakeGcmd(printer, {"FILAMENT": "ABS"}))
+    out = "\n".join(printer.gcode.responses)
+    assert "pour une buse de 0.4 mm, le profil pour 0.6 mm" in out
+    text = (gdir / "indx_flow_ratio_ABS.gcode").read_text()
+    assert ";WIDTH:0.630" in text and "NOZZLES=0.6" in text
+    assert mod.get_status(0)["profiles"]["ABS"]["flow_test"]["nozzle"] == 0.6
+    # an Orca file for that nozzle comes first when there is one
+    six = (gdir / "part_06.gcode")
+    six.write_text(open(FIX).read().replace("; nozzle_diameter = 0.4", "; nozzle_diameter = 0.6")
+                   .replace("; top_surface_line_width = 0.4", "; top_surface_line_width = 0.62"))
+    os.utime(str(gdir / "part_ABS.gcode"), (2e9, 2e9))      # the 0.4 one is newer
+    printer.gcode.responses.clear()
+    mod.cmd_INDX_FLOW_RATIO_TEST(FakeGcmd(printer, {"FILAMENT": "ABS"}))
+    assert "part_06.gcode" in "\n".join(printer.gcode.responses)
+    assert ";WIDTH:0.620" in (gdir / "indx_flow_ratio_ABS.gcode").read_text()

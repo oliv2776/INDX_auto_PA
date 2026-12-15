@@ -741,7 +741,7 @@ class IndxAutoPA:
         except (ValueError, OSError) as e:
             return T("  Profil %s non enregistré : %s") % (name, e)
         return T("  Profil %s : K %.4f enregistré (INDX_AUTO_PA_USE NAME=%s l'applique)") % (
-            name, k, name)
+            name, k, name) + self._nozzle_line(name, meta.get("nozzle"))
 
     cmd_INDX_AUTO_PA_APPLY_help = (T("Applique le K du dernier INDX_AUTO_PA (ou K=) "
                                    "avec SET_PRESSURE_ADVANCE"))
@@ -1135,7 +1135,7 @@ class IndxAutoPA:
                         material=meta.get("material"), nozzle=meta.get("nozzle"),
                         limit=res.limit_flow, fan=meta.get("fan_pct"), result=rid)
                     lines.append(T("  Profil %s : débit max %.1f mm³/s enregistré")
-                                 % (name, res.recommended_max_flow))
+                                 % (name, res.recommended_max_flow) + self._nozzle_line(name, meta.get("nozzle")))
                 except (ValueError, OSError) as e:
                     lines.append(T("  Profil %s non enregistré : %s") % (name, e))
         if rid:
@@ -1276,14 +1276,15 @@ class IndxAutoPA:
         if save_profile and name and chosen is not None:
             try:
                 self.profiles.record_temps(name, rows, chosen["temp"], target=target,
-                                           material=fil["material"], apply=apply_)
+                                           material=fil["material"], apply=apply_, nozzle=fil["nozzle"])
                 if apply_ and chosen.get("max_flow") is not None and not chosen["above_range"]:
                     self.profiles.record_flow(name, chosen["max_flow"], temp=chosen["temp"],
                                               material=fil["material"], nozzle=fil["nozzle"],
                                               limit=chosen.get("limit"), result=chosen.get("result"))
                 lines.append(T("  Profil %s : %s") % (
                     name, (T("température %.0f °C et débit max enregistrés") % chosen["temp"])
-                    if apply_ else T("mesures enregistrées, température inchangée (APPLY=0)")))
+                    if apply_ else T("mesures enregistrées, température inchangée (APPLY=0)"))
+                    + self._nozzle_line(name, fil["nozzle"]))
             except (ValueError, OSError) as e:
                 lines.append(T("  Profil %s non enregistré : %s") % (name, e))
         gcmd.respond_info("\n".join(lines))
@@ -1435,7 +1436,8 @@ class IndxAutoPA:
                 self.profiles.record_retract(name, res.recommended, speed=speed, temp=temp,
                                              material=fil["material"], nozzle=fil["nozzle"],
                                              result=rid)
-                lines.append(T("  Profil %s : rétraction %.2f mm enregistrée") % (name, res.recommended))
+                lines.append(T("  Profil %s : rétraction %.2f mm enregistrée") % (name, res.recommended)
+                             + self._nozzle_line(name, fil["nozzle"]))
             except (ValueError, OSError) as e:
                 lines.append(T("  Profil %s non enregistré : %s") % (name, e))
         if rid:
@@ -1476,9 +1478,9 @@ class IndxAutoPA:
     # -- filament profiles ---------------------------------------------------
     cmd_INDX_AUTO_PA_PROFILE_help = (
         T("Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
-        "[MAX_FLOW=] [FLOW_RATIO=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
+        "[MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
         "[BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] "
-        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|FLOW_RATIO|BRAND efface"))
+        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|FLOW_RATIO|RETRACT|BRAND efface"))
 
     def cmd_INDX_AUTO_PA_PROFILE(self, gcmd):
         raw = gcmd.get("NAME", "").strip()
@@ -1495,8 +1497,8 @@ class IndxAutoPA:
             gcmd.respond_info(T("INDX_AUTO_PA : profil %s supprimé") % name)
             return
         clear = gcmd.get("CLEAR", "").strip().upper()
-        if clear not in ("", "PA", "FLOW", "FLOW_RATIO", "BRAND", "ALL"):
-            raise gcmd.error(T("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, FLOW_RATIO, BRAND ou ALL"))
+        if clear not in ("", "PA", "FLOW", "FLOW_RATIO", "RETRACT", "BRAND", "ALL"):
+            raise gcmd.error(T("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, FLOW_RATIO, RETRACT, BRAND ou ALL"))
         note = gcmd.get("NOTE", None)
         brand = self._brand_params(gcmd)
         try:
@@ -1510,7 +1512,10 @@ class IndxAutoPA:
                 clear_pa=clear in ("PA", "ALL"), clear_flow=clear in ("FLOW", "ALL"),
                 clear_brand=clear in ("BRAND", "ALL"),
                 flow_ratio=gcmd.get_float("FLOW_RATIO", None, minval=0.5, maxval=1.5),
-                clear_flow_ratio=clear in ("FLOW_RATIO", "ALL"))
+                clear_flow_ratio=clear in ("FLOW_RATIO", "ALL"),
+                retract=gcmd.get_float("RETRACT", None, minval=0.0, maxval=10.0),
+                retract_speed=gcmd.get_float("RETRACT_SPEED", None, minval=5.0, maxval=150.0),
+                clear_retract=clear in ("RETRACT", "ALL"))
             if brand:
                 p = self.profiles.set_brand(name, **brand)
         except ValueError as e:
@@ -1594,8 +1599,9 @@ class IndxAutoPA:
         "FILAMENT= TEMP= BED= CENTER= STEP=0.01 COUNT=11 FROM=<G-code> PRINT=1 ; puis "
         "PICK=<n° du bloc le plus lisse>")
 
-    def _latest_orca(self, skip=None):
-        """The newest Orca G-code in the G-code folder (its settings), or None."""
+    def _latest_orca(self, nozzle=None):
+        """The newest Orca G-code in the G-code folder (its settings), or None;
+        with nozzle, the newest one sliced for that nozzle if there is one."""
         root = self._gcodes_dir()
         if not root or not os.path.isdir(root):
             return None, None
@@ -1608,6 +1614,7 @@ class IndxAutoPA:
                         files.append((os.path.getmtime(p), p))
                     except OSError:
                         pass
+        first = (None, None)
         for _, p in sorted(files, reverse=True)[:25]:
             try:
                 info = sl.read_gcode(p)
@@ -1615,8 +1622,12 @@ class IndxAutoPA:
                 continue
             if info.get("block") and "orca" in str(info.get("slicer") or "").lower() \
                     and sl.value(info["settings"], "machine_start_gcode"):
-                return info, p
-        return None, None
+                nd = sl.number(info["settings"], "nozzle_diameter")
+                if not nozzle or (nd and abs(nd - nozzle) <= 0.01):
+                    return info, p
+                if first[0] is None:
+                    first = (info, p)
+        return first
 
     def _pasted(self, which):
         """The start / end G-code pasted from Orca in the web page
@@ -1642,6 +1653,15 @@ class IndxAutoPA:
                 tpl = (sl.value(settings, "machine_%s_gcode" % which) or "").replace("\\n", "\n")
                 out.append((tpl, src_file if tpl else None))
         return out[0][0], out[1][0], out[0][1], out[1][1]
+
+    def _nozzle_line(self, name, nozzle):
+        """A warning line when a measurement's nozzle is not the profile's."""
+        p = self.profiles.get(name) or {}
+        if not pf.nozzle_differs(p, nozzle):
+            return ""
+        return "\n" + T("  Attention : mesuré avec une buse de %.2g mm, le profil %s est pour une buse "
+                         "de %.2g mm. Pour une autre buse, crée un profil à part (par exemple %s_%s).") % (
+            float(nozzle), name, float(p["nozzle"]), name, ("%.2g" % float(nozzle)).replace(".", ""))
 
     def _flow_test_area(self, settings):
         area = ft.bed_area(settings)
@@ -1700,14 +1720,28 @@ class IndxAutoPA:
         if do_print and self._status("print_stats").get("state") in ("printing", "paused"):
             raise gcmd.error(T("INDX_FLOW_RATIO_TEST : une impression est en cours"))
         material = (prof or {}).get("material") or name
-        # the Orca settings: FROM=, else the newest Orca G-code
+        # the nozzle: the profile's, else the tool's
+        nozzle = (prof or {}).get("nozzle") or loaded.get("nozzle")
+        # the Orca settings: FROM=, else the newest Orca G-code (for this nozzle
+        # if there is one)
         src = gcmd.get("FROM", "").strip()
         if src:
             path = self._check_path(gcmd, src)
             info = sl.read_gcode(path)
         else:
-            info, path = self._latest_orca()
-        settings = (info or {}).get("settings") or {}
+            info, path = self._latest_orca(float(nozzle) if nozzle else None)
+        settings = dict((info or {}).get("settings") or {})
+        file_nozzle = sl.number(settings, "nozzle_diameter")
+        nozzle = float(nozzle or file_nozzle or 0.4)
+        nozzle_note = None
+        if file_nozzle and abs(file_nozzle - nozzle) > 0.01:
+            # sliced for another nozzle: its speeds and start, line widths and
+            # layer heights of Orca's defaults for this nozzle
+            settings.update(ft.nozzle_widths(nozzle))
+            nozzle_note = T("  Le G-code d'Orca est pour une buse de %.2g mm, le profil pour %.2g mm : largeurs "
+                            "de ligne et hauteurs de couche par défaut d'Orca pour %.2g mm. Pour des valeurs "
+                            "exactes, envoie à l'imprimante un G-code d'Orca tranché pour cette buse.") % (
+                file_nozzle, nozzle, nozzle)
         # temperature: TEMP=, the profile, the load temperature, INDX's preset
         temp = gcmd.get_float("TEMP", None, minval=150.0, maxval=350.0)
         if temp is None and prof and prof.get("temp"):
@@ -1749,7 +1783,6 @@ class IndxAutoPA:
                 and sl.same_material(material, sl.value(settings, "filament_type")):
             k = sl.number(settings, "pressure_advance")
         rt = (prof or {}).get("retract") or {}
-        nozzle = sl.number(settings, "nozzle_diameter") or (loaded.get("nozzle") or 0.4)
         over = {"nozzle_temperature_initial_layer": [temp], "nozzle_temperature": [temp],
                 "first_layer_temperature": [temp], "temperature": [temp],
                 "bed_temperature_initial_layer_single": bed1, "bed_temperature_initial_layer": [bed1],
@@ -1791,7 +1824,7 @@ class IndxAutoPA:
                "bed": bed1, "blocks": out["blocks"], "area": out["area"], "start": out["start"],
                "time_s": out["time_s"], "filament_mm": out["filament_mm"], "widths": out["widths"],
                "from": os.path.relpath(path, root) if path and root and path.startswith(root) else None,
-               "start_source": start_src, "end_source": end_src, "picked": None}
+               "start_source": start_src, "end_source": end_src, "nozzle": nozzle, "picked": None}
         self.profiles.record_flow_test(name, rec, material=material)
         lines = [T("INDX_FLOW_RATIO_TEST %s : %s prêt dans le dossier des G-code") % (name, fname),
                  T("  %d blocs, flow ratio %s, environ %d min et %.1f m de filament") % (
@@ -1807,6 +1840,8 @@ class IndxAutoPA:
                    "par rangée vers l'arrière."),
                  T("  Après l'impression : INDX_FLOW_RATIO_TEST FILAMENT=%s PICK=<n° du bloc le plus "
                    "lisse>") % name]
+        if nozzle_note:
+            lines.append(nozzle_note)
         if pfr and abs(pfr - 1.0) > 1e-6:
             lines.append(T("  Attention : le flow ratio du process d'Orca vaut %.3f ; la valeur choisie "
                            "suppose qu'il vaut 1.") % pfr)

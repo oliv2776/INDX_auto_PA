@@ -100,7 +100,7 @@ def test_page_files_and_samples(demo):
     ws = Ws(port)
     listing = ws.call("server.files.get_directory", {"path": "config/indx_auto_pa"})["result"]
     names = [f["filename"] for f in listing["files"]]
-    assert sum(n.endswith(".json") and n != "profiles.json" for n in names) == 3
+    assert sum(n.endswith(".json") and n != "profiles.json" for n in names) == 4
     st = ws.call("printer.objects.subscribe", {"objects": {"indx_auto_pa": None}})["result"]["status"]
     assert set(st["indx_auto_pa"]["profiles"]) >= {"PLA", "PETG"}
 

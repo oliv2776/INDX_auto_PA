@@ -198,3 +198,29 @@ def test_flow_ratio_typed_in(tmp_path):
     assert "flow ratio 0.973" in printer.gcode.responses[-1]
     mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "CLEAR": "FLOW_RATIO"}))
     assert "flow_ratio" not in mod.profiles.get("PLA")
+
+
+def test_measurement_with_another_nozzle_keeps_the_profiles(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245, "nozzle": 0.4})
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS_06", "MATERIAL": "ABS", "TEMP": "250",
+                                                    "NOZZLE": "0.6"}))
+    mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "ABS_06"}))
+    p = mod.profiles.get("ABS_06")
+    assert p["nozzle"] == 0.6                    # not replaced by the tool's 0.4
+    assert p["pa"]["nozzle"] == 0.4              # the measurement says what it was made with
+    out = "\n".join(printer.gcode.responses)
+    assert "buse de 0.4 mm, le profil ABS_06 est pour une buse de 0.6 mm" in out
+    # the same nozzle: no warning; a profile without a nozzle takes the tool's
+    printer.gcode.responses.clear()
+    mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "ABS"}))
+    assert mod.profiles.get("ABS")["nozzle"] == 0.4
+    assert "est pour une buse" not in "\n".join(printer.gcode.responses)
+
+
+def test_retraction_typed_in(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "RETRACT": "0.6", "RETRACT_SPEED": "40"}))
+    r = mod.profiles.get("PLA")["retract"]
+    assert r["length"] == 0.6 and r["speed"] == 40 and r["source"] == "manuel"
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "CLEAR": "RETRACT"}))
+    assert "retract" not in mod.profiles.get("PLA")

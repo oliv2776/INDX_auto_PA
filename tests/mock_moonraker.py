@@ -136,6 +136,11 @@ class Sim:
             self._build(dict(flow=True, q_melt=21.0, q_skip=28.0, seed=int(time.time()) % 50))
         elif cmd == "INDX_AUTO_PA":
             self._build(dict(k_true=0.035 + (int(time.time()) % 5) * 0.004, seed=int(time.time()) % 50))
+        elif cmd == "INDX_RETRACT_TEST":
+            self._build(dict(retract=True, tau=0.15 + (int(time.time()) % 4) * 0.03, seed=int(time.time()) % 50))
+        elif cmd == "INDX_FLOW_TEMPS":
+            # the simulator's melting limit does not depend on the temperature
+            self._build(dict(flow=True, q_melt=21.0, q_skip=28.0, seed=int(time.time()) % 50))
         gcmd = FakeGcmd(self.printer, params)
         fn = {"INDX_AUTO_PA": self.mod.cmd_INDX_AUTO_PA, "INDX_MAX_FLOW": self.mod.cmd_INDX_MAX_FLOW,
               "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY,
@@ -143,7 +148,9 @@ class Sim:
               "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE,
               "INDX_AUTO_PA_CHECK": self.mod.cmd_INDX_AUTO_PA_CHECK,
               "INDX_AUTO_PA_LANGUAGE": self.mod.cmd_INDX_AUTO_PA_LANGUAGE,
-              "INDX_FLOW_RATIO_TEST": self.mod.cmd_INDX_FLOW_RATIO_TEST}.get(cmd)
+              "INDX_FLOW_RATIO_TEST": self.mod.cmd_INDX_FLOW_RATIO_TEST,
+              "INDX_RETRACT_TEST": self.mod.cmd_INDX_RETRACT_TEST,
+              "INDX_FLOW_TEMPS": self.mod.cmd_INDX_FLOW_TEMPS}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return
@@ -213,7 +220,7 @@ class Server:
         before = len(sim.printer.gcode.responses)
         if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW", "INDX_FLOW_TEMPS", "INDX_RETRACT_TEST") and not has_numpy():
             raise ImportError("numpy")
-        if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW"):
+        if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW", "INDX_RETRACT_TEST"):
             # show the page a few seconds of the real states first
             for state, dur in (("homing", 1.0), ("heating", 1.0)):
                 self.busy = {"state": state, "eta_s": 0.0, "t0": time.monotonic()}
@@ -373,6 +380,8 @@ def seed(sim):
     sim.run("INDX_AUTO_PA TEMP=215 FILAMENT=PLA APPLY=0")
     time.sleep(1.1)
     sim.run("INDX_AUTO_PA TEMP=240 FILAMENT=PETG APPLY=0")
+    time.sleep(1.1)
+    sim.run("INDX_RETRACT_TEST TEMP=240 FILAMENT=PETG FLOW=10")
     time.sleep(1.1)
     sim.run("INDX_MAX_FLOW TEMP=230 FILAMENT=PETG")
     # the fake reactor never fires the heater timer: give the newest max flow

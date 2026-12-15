@@ -70,7 +70,7 @@ def test_results_and_charts(server, browser):
     pg = _page(browser, server, errors)
     pg.click("#tab-btn-results")
     pg.wait_for_selector(".res-item", timeout=10000)
-    assert len(pg.query_selector_all(".res-item")) == 3
+    assert len(pg.query_selector_all(".res-item")) == 4
     # newest first: the max flow result, with its charts
     assert "Débit" in pg.inner_text(".res-item[aria-current=true]")
     assert pg.query_selector(".hero") is not None
@@ -179,9 +179,10 @@ def test_calibrations_tab(server, browser):
         "INDX_RETRACT_TEST FILAMENT=ABS"
     assert first.locator("button", has_text="températures").get_attribute("title") == \
         "INDX_FLOW_TEMPS FILAMENT=ABS"
+    # they open their form in the Measure tab, with the filament
     first.locator("button", has_text="rétraction").click()
-    assert "INDX_RETRACT_TEST FILAMENT=ABS" in pg.inner_text("#dlg")
-    pg.click("#dlg button[value=cancel]")
+    assert pg.input_value("#form-retract input[name=FILAMENT]") == "ABS"
+    pg.click("#tab-btn-calib")
     # a missing filament measurement opens the measure form with that filament
     rows.first.locator("button", has_text="débit").click()
     assert pg.input_value("#form-flow input[name=FILAMENT]") == "ABS"
@@ -505,8 +506,8 @@ def test_wizard_step_states(server, browser):
                                                              mem: mem || {skip: {}}});
       const ids = s => s.map(x => x.id + ':' + x.state).join(' ');
       const none = st(null);
-      const fresh = {material: 'PLA', temp: 210};
-      const full = {material: 'PLA', temp: 215, temps: {chosen: 215, rows: [{temp: 205}, {temp: 215}]},
+      const fresh = {material: 'PLA', temp: 210, nozzle: 0.4};
+      const full = {material: 'PLA', temp: 215, nozzle: 0.4, temps: {chosen: 215, rows: [{temp: 205}, {temp: 215}]},
                     flow: {max_flow: 20, temp: 215}, pa: {k: 0.04, temp: 215}, retract: {length: 0.6},
                     flow_ratio: {value: 0.98}};
       const sig = W.orcaSig(full);
@@ -618,4 +619,86 @@ def test_flow_ratio_test_from_the_path(server, browser):
     pg.wait_for_selector("#dlg[open] .ft-bed", timeout=10000)
     assert "INDX_PRINT_START BED=60" in pg.inner_text("#dlg-body")
     pg.click("#dlg button:has-text('Annuler')")
+    assert not errors, errors
+
+
+def test_results_filter_and_retraction(server, browser):
+    """Results: filter by kind and filament; a retraction measurement has its
+    detail and can go into the profile."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-results")
+    pg.wait_for_selector(".res-filter")
+    assert pg.inner_text(".seg-btn[data-kind=retract]").startswith("Rétraction")
+    pg.click(".seg-btn[data-kind=retract]")
+    pg.wait_for_selector(".seg-btn[data-kind=retract][aria-pressed=true]")
+    items = pg.query_selector_all(".res-item")
+    assert items and all("Rétr." in it.inner_text() for it in items)
+    assert "mm conseillés" in pg.inner_text("#res-detail")
+    assert "Pression restante selon la rétraction" in pg.inner_text("#res-detail")
+    # kept after a reload
+    pg.reload()
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.click("#tab-btn-results")
+    pg.wait_for_selector(".seg-btn[data-kind=retract][aria-pressed=true]")
+    # the filament filter
+    pg.click(".seg-btn[data-kind=all]")
+    pg.select_option(".res-fil", "PLA")
+    names = [it.inner_text() for it in pg.query_selector_all(".res-item")]
+    assert names and all("PLA" in n for n in names)
+    pg.click(".seg-btn[data-kind=retract]")
+    assert "Aucune mesure de ce type" in pg.inner_text("#res-list")
+    pg.select_option(".res-fil", "")
+    pg.click(".seg-btn[data-kind=retract]")
+    pg.click("#res-detail button:has-text('Mettre dans le profil')")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PETG.retract || {}).source === 'manuel'", timeout=5000)
+    pg.click(".seg-btn[data-kind=all]")
+    assert not errors, errors
+
+
+def test_measure_tab_has_every_calibration(server, browser):
+    """Measure: temperatures, max flow, PA, retraction and the printed flow
+    ratio test, in that order; a retraction started from the page."""
+    errors = []
+    pg = _page(browser, server, errors)
+    ids = pg.evaluate("Array.from(document.querySelectorAll('#tab-measure form')).map(f => f.id)")
+    assert ids == ["form-temps", "form-flow", "form-pa", "form-retract", "form-ratio"]
+    pg.fill("#form-retract input[name=FILAMENT]", "petg")
+    pg.fill("#form-retract input[name=SPEED]", "40")
+    pg.click("#form-retract button[type=submit]")
+    assert "INDX_RETRACT_TEST SPEED=40 FILAMENT=petg" in pg.inner_text("#dlg-body")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#tab-results:not([hidden])", timeout=60000)
+    assert "Rétraction · PETG" in pg.inner_text("#res-detail")
+    # the flow ratio card opens the preparation
+    pg.click("#tab-btn-measure")
+    pg.fill("#form-ratio input[name=FILAMENT]", "PLA")
+    pg.click("#form-ratio button[type=submit]")
+    pg.wait_for_selector("#dlg[open] .ft-gcode", timeout=8000)
+    pg.click("#dlg button:has-text('Annuler')")
+    assert not errors, errors
+
+
+def test_wizard_nozzle_and_reopen(server, browser):
+    """The path opens from a profile row; the nozzle is chosen in it, and a
+    measurement made with another nozzle is to redo."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#tab-btn-profiles")
+    pg.click("#prof-list tr:has-text('PETG') button:has-text('Parcours')")
+    pg.wait_for_selector("#wizard:not([hidden])")
+    assert pg.input_value("#wiz-profile") == "PETG"
+    assert "buse 0.40 mm" in pg.inner_text("#wizard .wiz-step[data-step=ident]")
+    pg.select_option("#wizard select[name=WIZ_NOZZLE]", "0.6")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.nozzle === 0.6", timeout=5000)
+    pg.wait_for_selector("#wizard .wiz-step[data-step=pa].redo", timeout=5000)
+    assert "buse 0.40 (profil 0.60)" in pg.inner_text("#wizard .wiz-step[data-step=pa]")
+    assert "a une buse de 0.40 mm, le profil est pour 0.60 mm" in pg.inner_text("#wizard .wiz-step[data-step=load]")
+    pg.click("#wizard .wiz-step[data-step=pa] button:has-text('Lancer')")
+    assert "La mesure ne vaudra pas pour ce profil" in pg.inner_text("#dlg-body")
+    pg.click("#dlg button:has-text('Annuler')")
+    pg.select_option("#wizard select[name=WIZ_NOZZLE]", "0.4")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.nozzle === 0.4", timeout=5000)
+    pg.click("#wiz-close")
     assert not errors, errors
