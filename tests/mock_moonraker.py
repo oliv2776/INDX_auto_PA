@@ -140,6 +140,8 @@ class Server:
         self.sim = Sim(config_dir)
         self.clients = set()
         self.busy = None   # fake activity while a command runs
+        self.chamber = {"active": False, "sensor": "temperature_sensor chamber",
+                        "temperature_now": 31.0, "targets": {"ABS": 45.0}, "last": None}
 
     async def broadcast(self, method, params):
         msg = json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
@@ -151,6 +153,7 @@ class Server:
 
     def status(self):
         s = self.sim.status()
+        s["indx_chamber_soak"] = dict(self.chamber)
         if self.busy is not None:
             s["indx_auto_pa"]["activity"] = dict(self.busy, elapsed_s=round(time.monotonic() - self.busy["t0"], 1))
         return s
@@ -166,6 +169,24 @@ class Server:
 
     async def gcode(self, script):
         kind = script.split()[0].upper()
+        if kind == "INDX_CHAMBER_SOAK":
+            # a short fake wait, ended by the skip file like the real one
+            skip = os.path.join(self.config_dir, "indx_auto_pa", "chamber_skip")
+            temp, end = 31.0, "timeout"
+            for i in range(120):
+                if os.path.exists(skip):
+                    os.remove(skip)
+                    end = "skipped"
+                    break
+                temp += 0.1
+                self.chamber.update(active=True, material="ABS", target=45.0, temperature=round(temp, 1),
+                                    rate=0.8, eta_min=round((45.0 - temp) / 0.8, 1),
+                                    elapsed_min=round(i * 0.25 / 60, 1), timeout_min=30)
+                await asyncio.sleep(0.25)
+            self.chamber = {"active": False, "sensor": "temperature_sensor chamber",
+                            "temperature_now": round(temp, 1), "targets": {"ABS": 45.0},
+                            "last": {"result": end}}
+            return
         sim = self.sim
         before = len(sim.printer.gcode.responses)
         if kind in ("INDX_AUTO_PA", "INDX_MAX_FLOW"):
@@ -245,6 +266,17 @@ class Server:
             self.clients.discard(ws)
         return ws
 
+    async def upload(self, request):
+        form = await request.post()
+        assert form.get("root") == "config"
+        f = form["file"]
+        d = os.path.join(self.config_dir, form.get("path", ""))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, os.path.basename(f.filename)), "wb") as out:
+            out.write(f.file.read())
+        return web.json_response({"result": {"item": {"path": f.filename, "root": "config"},
+                                             "action": "create_file"}})
+
     async def config_file(self, request):
         rel = request.match_info["path"]
         p = os.path.realpath(os.path.join(self.config_dir, rel))
@@ -297,6 +329,7 @@ def main():
     app = web.Application()
     app.router.add_get("/websocket", srv.ws_handler)
     app.router.add_get("/server/files/config/{path:.*}", srv.config_file)
+    app.router.add_post("/server/files/upload", srv.upload)
     app.router.add_get("/server/indx_auto_pa/web/{path:.*}", srv.web_file)
 
     async def start_bg(app_):

@@ -251,7 +251,7 @@ def test_orca_profile_math(server, browser):
     assert j["reduce_fan_stop_start_freq"] == ["0"] and j["fan_cooling_layer_time"] == ["15"]
     assert j["filament_extruder_variant"] == ["Direct Drive Standard"]
     notes = " ".join(o["notes"])
-    assert "remesure-le à 255" in notes and "SOAK=15" in notes and "flow ratio" in notes
+    assert "remesure-le à 255" in notes and "INDX_CHAMBER_SOAK" in notes and "flow ratio" in notes
     # Klipper: off_below, no scaling; PLA family keeps the fan on
     k = pg.evaluate("""() => window.IAP.buildOrca({name: 'PLA_SILK', material: 'PLA', temp: 215},
                                                  {fan: {off_below: 0.1, max_power: 0.8}}).json""")
@@ -286,4 +286,22 @@ def test_orca_button_downloads_profile(server, browser):
     import json
     data = json.loads(open(d.path(), encoding="utf-8").read())
     assert data["type"] == "filament" and data["fan_min_speed"] == ["6"]   # (0.25 - 0.2) / 0.8
+    assert not errors, errors
+
+
+def test_chamber_soak_progress_and_skip(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.wait_for_selector("#st-chamber:not([hidden])")
+    assert "Enceinte 31" in pg.inner_text("#st-chamber")
+    # the print start's wait (sent here as it would run from INDX_PRINT_START)
+    pg.evaluate("""() => { const ws = new WebSocket('ws://' + location.host + '/websocket');
+        ws.onopen = () => ws.send(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'printer.gcode.script',
+                                                  params: {script: 'INDX_CHAMBER_SOAK'}})); }""")
+    pg.wait_for_selector("#chamber-wait:not([hidden])", timeout=10000)
+    text = pg.inner_text("#chamber-wait")
+    assert "45 °C pour ABS" in text and "°C/min" in text and "encore ~" in text
+    assert "/ 45" in pg.inner_text("#st-chamber")
+    pg.click("#btn-chamber-skip")
+    pg.wait_for_selector("#chamber-wait", state="hidden", timeout=10000)
     assert not errors, errors

@@ -221,3 +221,6 @@ dialog.wide { max-width: min(880px, 94vw); }
 .state.todo, .state.redo { color: var(--warn-ink); background: var(--warn-bg); border-color: transparent; }
 .state.stop { color: var(--danger); border-color: var(--danger); background: transparent; }
 @media (max-width: 640px) { .cal-row { grid-template-columns: 84px 1fr; } .cal-row .actions { grid-column: 1 / -1; justify-content: flex-start; } }
+
+.chamber-wait { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; border-left: 4px solid var(--s1); }
+.chamber-wait[hidden] { display: none; }

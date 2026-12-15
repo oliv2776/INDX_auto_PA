@@ -101,5 +101,17 @@
     });
   };
 
+  /* writes config/<path>/<name> through the file manager */
+  Moonraker.prototype.upload = function (path, name, text) {
+    var fd = new FormData();
+    fd.append('root', 'config');
+    fd.append('path', path);
+    fd.append('file', new Blob([text || ''], { type: 'text/plain' }), name);
+    return fetch('/server/files/upload', { method: 'POST', body: fd }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  };
+
   window.Moonraker = Moonraker;
 })();

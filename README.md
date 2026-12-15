@@ -74,10 +74,15 @@
     - [Lancer la vérification](#lancer-la-vérification)
     - [Lire le résultat](#lire-le-résultat)
     - [Calibrer le scanner avec (SAVE=1)](#calibrer-le-scanner-avec-save1)
+12. [Attente de l'enceinte (indx_chamber_soak)](#attente-de-lenceinte-indx_chamber_soak)
+    - [Pourquoi attendre l'enceinte](#pourquoi-attendre-lenceinte)
+    - [Brancher la sonde](#brancher-la-sonde)
+    - [Activer l'attente](#activer-lattente)
+    - [Ce qui arrête l'attente](#ce-qui-arrête-lattente)
 
 **Partie 6 : Référence**
 
-12. [Référence](#référence)
+13. [Référence](#référence)
    - [Commandes](#commandes)
    - [Section [indx_auto_pa]](#section-indx_auto_pa)
    - [Section [indx_heatsink_speed]](#section-indx_heatsink_speed)
@@ -1108,6 +1113,91 @@ SAVE_CONFIG
 
 ---
 
+## Attente de l'enceinte (indx_chamber_soak)
+
+### Pourquoi attendre l'enceinte
+
+L'ABS, l'ASA, le PC et le PA se soudent bien entre les couches quand l'air
+autour de la pièce est chaud (45 à 55 °C). Un temps de préchauffage fixe
+est trop court un jour froid et trop long un jour chaud. `INDX_CHAMBER_SOAK`
+attend qu'une sonde dans l'enceinte atteigne la température du matériau.
+
+C'est une attente en plus de celle du plateau de l'INDX Suite (`SOAK=`), qui
+sert à autre chose : laisser le plateau finir de se dilater avant la prise
+d'origine en Z. Les deux se suivent : plateau chaud, temps du plateau, puis
+enceinte.
+
+### Brancher la sonde
+
+N'importe quelle sonde que Klipper lit en `[temperature_sensor]` : une
+thermistance 100K sur une entrée libre de la carte mère, ou un capteur I2C
+(BME280, AHT10...). Sur une Manta M8P V2 avec une tête INDX, l'entrée TH0
+est libre (la buse est lue par la tête) :
+
+```
+[temperature_sensor chamber]
+sensor_type: Generic 3950      # ou ATC Semitec 104GT-2 : celui de ta thermistance
+sensor_pin: PB0                # TH0 de la Manta M8P V2 (vérifie sur le schéma BTT)
+min_temp: 0
+max_temp: 100
+```
+
+Place-la à mi-hauteur, loin du plateau, du flux du ventilateur de pièce et
+de la sortie du filtre, sans toucher une paroi : elle doit lire l'air
+autour de la pièce.
+
+### Activer l'attente
+
+Dans `printer.cfg` :
+
+```
+[include indx_chamber_soak.cfg]
+```
+
+(`install.sh` copie ce fichier dans le dossier de config ; sa section
+`[indx_chamber_soak]` donne la sonde, les températures par matériau, la
+durée maximale et le reste.) Puis, une fois, dans la console, pour que le
+démarrage d'impression de l'INDX Suite l'appelle avant la prise d'origine :
+
+```
+INDX_PRINT_SETUP BEFORE_HOME=INDX_CHAMBER_SOAK
+```
+
+Le matériau est celui que l'INDX a enregistré pour l'outil sur la tête.
+Par défaut : ABS, ASA, PA et HIPS 45 °C, PC 50 °C ; `ABS_CF` prend celle de
+l'ABS. Un matériau sans température (PLA, PETG...) n'attend pas. À la main :
+
+```
+INDX_CHAMBER_SOAK                          # matériau de l'outil sur la tête
+INDX_CHAMBER_SOAK MATERIAL=ASA TARGET=50 TIMEOUT=45 FAN=30
+```
+
+Le plateau doit chauffer : c'est lui qui chauffe l'enceinte. Plateau
+éteint, la commande le signale. `FAN=` fait tourner le ventilateur de pièce
+pendant l'attente pour brasser l'air.
+
+Avec l'attente sur la sonde, retire `SOAK=` du G-code de démarrage du
+slicer : le plateau reprend le temps mesuré par `INDX_CAL_SOAK`.
+
+### Ce qui arrête l'attente
+
+| fin | quand | l'impression |
+|---|---|---|
+| atteinte | la sonde atteint la température du matériau | part |
+| plafond | l'enceinte gagne moins de `plateau` °C (0,3) en `plateau_time` minutes (5) : elle ne montera plus avec ce plateau et cette pièce | part, avec un message |
+| limite | `timeout` minutes (30) | part (`on_timeout: continue`) ou s'arrête en erreur (`on_timeout: stop`) |
+| passée | bouton **Passer l'attente** de la page Auto PA | part |
+| annulée | impression annulée depuis Mainsail | s'arrête |
+
+Chaque minute, la console donne la température, la montée en °C/min et le
+temps restant estimé. La page Auto PA affiche la température de l'enceinte
+dans le bandeau et, pendant l'attente, sa progression et le bouton pour la
+passer. Une commande tapée attendrait la fin du démarrage d'impression :
+le bouton écrit un fichier (`config/indx_auto_pa/chamber_skip`) que
+l'attente surveille.
+
+---
+
 **Partie 6 : Référence**
 
 ---
@@ -1127,6 +1217,7 @@ SAVE_CONFIG
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
+| `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | attend que l'enceinte atteigne la température du matériau ([détails](#attente-de-lenceinte-indx_chamber_soak)), avec `[indx_chamber_soak]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de

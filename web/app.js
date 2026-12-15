@@ -92,6 +92,7 @@
   function subscribe() {
     var objects = {
       indx_auto_pa: null,
+      indx_chamber_soak: null,
       extruder: ['temperature', 'target'],
       print_stats: ['state'],
       webhooks: ['state', 'state_message']
@@ -184,10 +185,41 @@
       }
       $('run-state').textContent = label;
     }
+    updateChamber();
     fillDefaults();
     refreshProfiles();
     updateEstimates();
   }
+
+  // ------------------------------------------------------ chamber soak
+  // [indx_chamber_soak]: the chamber temperature in the band, and while
+  // INDX_CHAMBER_SOAK waits, its progress and a skip button. A typed
+  // command would wait for the print start: skipping writes the file the
+  // wait watches (config/indx_auto_pa/chamber_skip).
+  function updateChamber() {
+    var c = st.indx_chamber_soak;
+    var pill = $('st-chamber');
+    var t = c && (c.active ? c.temperature : c.temperature_now);
+    pill.hidden = !(c && typeof t === 'number');
+    if (!pill.hidden) pill.textContent = 'Enceinte ' + t.toFixed(0) + ' °C' + (c.active ? ' / ' + Math.round(c.target) : '');
+    var box = $('chamber-wait');
+    box.hidden = !(c && c.active);
+    if (box.hidden) return;
+    var bits = [Math.round(c.target) + ' °C pour ' + (c.material || 'ce filament'),
+      'maintenant ' + (typeof c.temperature === 'number' ? c.temperature.toFixed(1) : '–') + ' °C'];
+    if (typeof c.rate === 'number') bits.push((c.rate >= 0 ? '+' : '') + c.rate.toFixed(1) + ' °C/min');
+    if (typeof c.eta_min === 'number') bits.push('encore ~' + Math.round(c.eta_min) + ' min');
+    if (typeof c.elapsed_min === 'number') bits.push(Math.round(c.elapsed_min) + ' min écoulées' + (c.timeout_min ? ' sur ' + Math.round(c.timeout_min) + ' au plus' : ''));
+    $('chamber-text').textContent = bits.join(' · ');
+  }
+  $('btn-chamber-skip').onclick = function () {
+    var b = $('btn-chamber-skip');
+    b.disabled = true;
+    mr.upload('indx_auto_pa', 'chamber_skip', 'skip').then(function () {
+      toast("Attente de l'enceinte passée : l'impression continue");
+    }).catch(function (e) { toast(e.message, true); })
+      .then(function () { setTimeout(function () { b.disabled = false; }, 3000); });
+  };
 
   // ----------------------------------------------------------------- forms
   var defaultsShown = null;
@@ -1084,7 +1116,7 @@
       fan('Ventilateur des surplombs et ponts', 'overhang_fan_speed', F.overhang);
       fan('Ventilateur des interfaces de support', 'support_material_interface_fan_speed', F.iface);
       if (!fm.known) notes.push('Section [fan] introuvable dans la config de Klipper (onglet Calibrations pas encore chargé ?) : ventilateur calculé sans min_power.');
-      if (F.hot) notes.push(F.type + ' : l\'adhésion entre couches demande une enceinte chaude. Préchauffe plus longtemps (INDX_PRINT_START ... SOAK=15) et garde les portes fermées.');
+      if (F.hot) notes.push(F.type + ' : l\'adhésion entre couches demande une enceinte chaude (45 °C et plus). Fais-la attendre par l\'imprimante avec une sonde d\'enceinte (INDX_CHAMBER_SOAK) et garde les portes fermées.');
     }
     notes.push('Non mesuré ici : le flow ratio. Fais la calibration de débit d\'Orca (Calibration, Flow rate).');
     json.filament_notes = ['Profil généré par INDX Auto PA le ' + new Date().toISOString().slice(0, 10) + ' depuis le profil ' + p.name + '. ' +

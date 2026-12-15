@@ -3,7 +3,7 @@
 set -euo pipefail
 KLIPPER_DIR="${KLIPPER_DIR:-$HOME/klipper}"
 for d in plugins extras; do
-    for m in indx_auto_pa indx_heatsink_speed.py; do
+    for m in indx_auto_pa indx_heatsink_speed.py indx_eddy_check.py indx_chamber_soak.py; do
         if [ -L "$KLIPPER_DIR/klippy/$d/$m" ]; then
             rm "$KLIPPER_DIR/klippy/$d/$m"
             echo "Supprimé : $KLIPPER_DIR/klippy/$d/$m"
@@ -36,7 +36,7 @@ if os.path.exists(mc_p):
         open(mc_p, "w").write(new)
         print("moonraker.conf : [indx_auto_pa] retiré")
 PY
-echo "Retire [include indx_auto_pa.cfg] (et indx_auto_pa_suite.cfg, indx_heatsink_speed.cfg) de printer.cfg,"
+echo "Retire [include indx_auto_pa.cfg] (et indx_auto_pa_suite.cfg, indx_heatsink_speed.cfg, indx_chamber_soak.cfg) de printer.cfg,"
 echo "[update_manager indx_auto_pa] de moonraker.conf si tu veux,"
 echo "puis : sudo systemctl restart klipper moonraker"
 echo "Les résultats restent dans ~/printer_data/config/indx_auto_pa."

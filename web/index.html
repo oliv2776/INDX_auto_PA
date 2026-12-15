@@ -15,6 +15,7 @@
   </div>
   <div class="band-status">
     <span id="st-temp" class="pill" title="Température de buse">– °C</span>
+    <span id="st-chamber" class="pill" title="Température de l'enceinte ([indx_chamber_soak])" hidden></span>
     <span id="st-conn" class="pill off">connexion…</span>
     <a class="pill link" href="/" title="Retour à Mainsail">Mainsail</a>
   </div>
@@ -28,6 +29,13 @@
 </nav>
 
 <main>
+  <div id="chamber-wait" class="card chamber-wait" hidden>
+    <div>
+      <div class="run-title">Attente de l'enceinte</div>
+      <div id="chamber-text" class="muted"></div>
+    </div>
+    <button type="button" id="btn-chamber-skip">Passer l'attente</button>
+  </div>
   <section id="tab-measure" role="tabpanel">
     <div id="banner" class="banner" hidden></div>
 

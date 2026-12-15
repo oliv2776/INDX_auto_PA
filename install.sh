@@ -60,6 +60,18 @@ else
     fi
 fi
 
+# attente de l'enceinte ([indx_chamber_soak], facultatif)
+CS="$DEST/indx_chamber_soak.py"
+if [ -e "$CS" ] && [ ! -L "$CS" ]; then
+    echo "$CS existe déjà et n'est pas un lien : laissé tel quel."
+else
+    ln -sfn "$SRC_DIR/klipper_extras/indx_chamber_soak.py" "$CS"
+    echo "Lien : $CS"
+    if [ "$DEST" = "$KLIPPER_DIR/klippy/extras" ] && ! grep -qs "klippy/extras/indx_chamber_soak.py" "$KLIPPER_DIR/.git/info/exclude"; then
+        echo "klippy/extras/indx_chamber_soak.py" >> "$KLIPPER_DIR/.git/info/exclude"
+    fi
+fi
+
 PY="$KLIPPY_ENV/bin/python"
 if [ -x "$PY" ]; then
     if ! "$PY" -c "import numpy" 2>/dev/null; then
@@ -71,7 +83,7 @@ else
     echo "Attention : $PY introuvable, vérifie que numpy est installé pour Klippy."
 fi
 
-for f in indx_auto_pa.cfg indx_heatsink_speed.cfg; do
+for f in indx_auto_pa.cfg indx_heatsink_speed.cfg indx_chamber_soak.cfg; do
     if [ -d "$CONFIG_DIR" ] && [ ! -e "$CONFIG_DIR/$f" ]; then
         cp "$SRC_DIR/config/$f" "$CONFIG_DIR/$f"
         echo "Copié : $CONFIG_DIR/$f"
