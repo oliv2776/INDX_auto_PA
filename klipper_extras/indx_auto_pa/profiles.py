@@ -219,7 +219,8 @@ class ProfileStore:
         return p
 
     def edit(self, name, material=None, temp=None, nozzle=None, note=None,
-             k=None, max_flow=None, clear_pa=False, clear_flow=False, clear_brand=False):
+             k=None, max_flow=None, clear_pa=False, clear_flow=False, clear_brand=False,
+             flow_ratio=None, clear_flow_ratio=False):
         p = self._entry(name, material)
         if temp is not None:
             p["temp"] = temp
@@ -233,6 +234,12 @@ class ProfileStore:
             p.pop("flow", None)
         if clear_brand:
             p.pop("brand", None)
+        if clear_flow_ratio:
+            p.pop("flow_ratio", None)
+        if flow_ratio is not None:
+            # measured by hand (Orca's flow rate test): Auto PA cannot measure it
+            p["flow_ratio"] = {"value": round(float(flow_ratio), 4), "source": "manuel",
+                               "date": _now()}
         if k is not None:
             self.record_pa(p["name"], k, temp=temp if temp is not None else p.get("temp"),
                            source="manuel")

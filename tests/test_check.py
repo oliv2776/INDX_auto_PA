@@ -145,3 +145,11 @@ def test_preset_type_from_its_parent(tmp_path):
     p.write_text(json.dumps({"name": "Polymaker PLA Pro perso", "inherits": ""}))
     assert sl.value(sl.read_preset(str(p))["settings"], "filament_type") == "PLA"
     assert sl.guess_type("SUNLU PLA+ 2.0 @System") == "PLA" and sl.guess_type("Mon truc") is None
+
+
+def test_flow_ratio_compared(tmp_path):
+    s = {"filament_flow_ratio": ["0.95"]}
+    rows = sl.compare(s, {"flow_ratio": {"value": 0.973}})
+    assert rows[0]["key"] == "filament_flow_ratio" and rows[0]["state"] == "diff"
+    assert "0.973" in rows[0]["advice"]
+    assert sl.compare(s, {"flow_ratio": {"value": 0.953}})[0]["state"] == "ok"

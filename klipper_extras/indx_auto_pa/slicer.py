@@ -230,6 +230,13 @@ def compare(settings, profile, idx=0, loaded=None):
                 "ok" if ok else "diff",
                 None if ok else "mets %.2f mm (Filament, Remplacements, Rétraction)" % rt["length"],
                 "mm")
+    # flow ratio (typed in from Orca's flow rate test)
+    fr = (p.get("flow_ratio") or {}).get("value")
+    fr_orca = number(settings, "filament_flow_ratio", idx)
+    if fr is not None and fr_orca is not None:
+        ok = abs(fr_orca - fr) <= 0.005
+        row("filament_flow_ratio", "Flow ratio", round(fr_orca, 4), round(fr, 4), "ok" if ok else "diff",
+            None if ok else "mets %.3f (Filament, Flow ratio)" % fr)
     # the manufacturer's range
     br = p.get("brand") or {}
     if t_orca is not None and (br.get("temp_min") is not None or br.get("temp_max") is not None):

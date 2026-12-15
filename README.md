@@ -716,12 +716,17 @@ Dans l'onglet **Profils** de l'interface, ou dans la console :
 INDX_AUTO_PA_PROFILE                                  # la liste
 INDX_AUTO_PA_PROFILE NAME=PETG_CF MATERIAL=PETG TEMP=250 NOTE="noir, 1 kg"
 INDX_AUTO_PA_PROFILE NAME=PLA K=0.045 MAX_FLOW=18     # saisi à la main
-INDX_AUTO_PA_PROFILE NAME=PLA CLEAR=FLOW              # efface le débit max (PA, FLOW ou ALL)
+INDX_AUTO_PA_PROFILE NAME=PLA FLOW_RATIO=0.973        # résultat du test de flow ratio d'Orca
+INDX_AUTO_PA_PROFILE NAME=PLA CLEAR=FLOW              # efface le débit max (PA, FLOW, FLOW_RATIO, BRAND ou ALL)
 INDX_AUTO_PA_PROFILE NAME=PLA DELETE=1                # supprime le profil
 ```
 
 Une valeur saisie à la main est marquée « manuel » ; une mesure suivante la
-remplace. Dans l'onglet Résultats, **Mettre dans le profil** remplace la
+remplace. Le flow ratio ne se mesure pas avec la cellule de charge (elle voit
+une pression, pas le volume déposé) : fais le test de flow ratio d'Orca
+(Calibration, Flow rate) et saisis le résultat (`FLOW_RATIO=`, ou le champ
+de la fenêtre Modifier). L'export Orca le reprend et `INDX_AUTO_PA_CHECK`
+signale un écart de plus de 0,005. Dans l'onglet Résultats, **Mettre dans le profil** remplace la
 valeur du profil par celle d'une mesure plus ancienne.
 
 Dans une macro : `printer.indx_auto_pa.profiles["PLA"].pa.k`,
@@ -806,6 +811,7 @@ profil Auto PA du filament :
 | pressure advance | désactivé dans Orca, ou K à plus de 8 % (0,002 au moins) du K mesuré |
 | vitesse volumétrique max | au-dessus de 70 % de la limite de fusion mesurée (« marge » quand elle est bien en dessous) |
 | rétraction | plus de 0,1 mm d'écart avec celle d'`INDX_RETRACT_TEST` |
+| flow ratio | plus de 0,005 d'écart avec celui saisi dans le profil |
 | plage du fabricant | la température d'Orca en sort (profil avec une marque) |
 
 Le profil comparé : celui nommé dans le profil Orca (`<NOM> INDX Auto PA`),
@@ -1288,7 +1294,7 @@ l'attente surveille.
 | `INDX_AUTO_PA_RESULT` | affiche les derniers résultats (PA et débit max) |
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
-| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
+| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [FLOW_RATIO=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compare les réglages d'Orca d'un G-code ou d'un profil Orca aux mesures ([détails](#vérifier-les-réglages-dorca)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |

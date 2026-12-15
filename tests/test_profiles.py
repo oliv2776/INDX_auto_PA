@@ -188,3 +188,13 @@ def test_profile_command_brand(tmp_path):
     assert st["brand"]["orca"] == "SUNLU PLA+ 2.0 @System"
     mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "SUNLU_PLA+", "CLEAR": "BRAND"}))
     assert "brand" not in mod.get_status(0)["profiles"]["SUNLU_PLA+"]
+
+
+def test_flow_ratio_typed_in(tmp_path):
+    printer, mod = _setup(tmp_path)
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "FLOW_RATIO": 0.973}))
+    p = mod.profiles.get("PLA")
+    assert p["flow_ratio"]["value"] == 0.973 and p["flow_ratio"]["source"] == "manuel"
+    assert "flow ratio 0.973" in printer.gcode.responses[-1]
+    mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "CLEAR": "FLOW_RATIO"}))
+    assert "flow_ratio" not in mod.profiles.get("PLA")

@@ -1435,9 +1435,9 @@ class IndxAutoPA:
     # -- filament profiles ---------------------------------------------------
     cmd_INDX_AUTO_PA_PROFILE_help = (
         "Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
-        "[MAX_FLOW=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
+        "[MAX_FLOW=] [FLOW_RATIO=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
         "[BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] "
-        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|BRAND efface")
+        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|FLOW_RATIO|BRAND efface")
 
     def cmd_INDX_AUTO_PA_PROFILE(self, gcmd):
         raw = gcmd.get("NAME", "").strip()
@@ -1454,8 +1454,8 @@ class IndxAutoPA:
             gcmd.respond_info("INDX_AUTO_PA : profil %s supprimé" % name)
             return
         clear = gcmd.get("CLEAR", "").strip().upper()
-        if clear not in ("", "PA", "FLOW", "BRAND", "ALL"):
-            raise gcmd.error("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, BRAND ou ALL")
+        if clear not in ("", "PA", "FLOW", "FLOW_RATIO", "BRAND", "ALL"):
+            raise gcmd.error("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, FLOW_RATIO, BRAND ou ALL")
         note = gcmd.get("NOTE", None)
         brand = self._brand_params(gcmd)
         try:
@@ -1467,7 +1467,9 @@ class IndxAutoPA:
                 k=gcmd.get_float("K", None, minval=0.0, maxval=2.0),
                 max_flow=gcmd.get_float("MAX_FLOW", None, above=0.0, maxval=200.0),
                 clear_pa=clear in ("PA", "ALL"), clear_flow=clear in ("FLOW", "ALL"),
-                clear_brand=clear in ("BRAND", "ALL"))
+                clear_brand=clear in ("BRAND", "ALL"),
+                flow_ratio=gcmd.get_float("FLOW_RATIO", None, minval=0.5, maxval=1.5),
+                clear_flow_ratio=clear in ("FLOW_RATIO", "ALL"))
             if brand:
                 p = self.profiles.set_brand(name, **brand)
         except ValueError as e:
@@ -1638,6 +1640,9 @@ class IndxAutoPA:
         rr = p.get("retract") or {}
         if rr.get("length") is not None:
             parts.append("rétraction %.2f mm" % rr["length"])
+        fr = p.get("flow_ratio") or {}
+        if fr.get("value") is not None:
+            parts.append("flow ratio %.3f" % fr["value"])
         tt = p.get("temps") or {}
         if tt.get("chosen") is not None:
             parts.append("(température testée : %.0f °C)" % tt["chosen"])

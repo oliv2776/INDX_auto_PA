@@ -851,7 +851,7 @@
       box.appendChild(h('div', { 'class': 'empty', text: "Aucun profil pour l'instant. Chaque mesure en crée ou en met un à jour, au nom du filament." }));
       return;
     }
-    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Rétraction', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
+    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Rétraction', 'Flow ratio', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
     names.forEach(function (n) {
       var p = profiles()[n];
       var pa = p.pa || {}, fl = p.flow || {};
@@ -883,6 +883,10 @@
             [Math.round(p.temp) + ' °C', rangeWarn(p, p.temp) ? h('span', { 'class': 'badge warn', style: 'margin-left:6px', title: rangeWarn(p, p.temp), text: 'hors plage' }) : null])
           : h('td', { 'class': 'muted', text: '–' }),
         kCell, fCell, rCell,
+        p.flow_ratio && p.flow_ratio.value != null
+          ? h('td', { title: 'saisi à la main' + (p.flow_ratio.date ? ' le ' + dateShort(p.flow_ratio.date) : '') },
+              [h('b', { text: num(p.flow_ratio.value, 3) }), h('span', { 'class': 'muted', text: ' ' + dateShort(p.flow_ratio.date) })])
+          : h('td', { 'class': 'muted', text: '–', title: 'Pas mesuré : fais le test de flow ratio d\'Orca et saisis le résultat avec Modifier' }),
         h('td', { 'class': 'muted', text: p.note || '' }),
         h('td', {}, [h('div', { 'class': 'actions', style: 'justify-content:flex-end' }, [
           useBtn,
@@ -913,6 +917,7 @@
       field('Buse (mm)', 'NOZZLE', p && p.nozzle ? p.nozzle : '', { type: 'number', min: 0.1, max: 2, step: 0.05 }),
       field('K', 'K', p && p.pa ? p.pa.k : '', { type: 'number', min: 0, max: 2, step: 0.0005 }),
       field('Débit max (mm³/s)', 'MAX_FLOW', p && p.flow ? p.flow.max_flow : '', { type: 'number', min: 0, max: 200, step: 0.1 }),
+      field('Flow ratio (test d\'Orca)', 'FLOW_RATIO', p && p.flow_ratio ? p.flow_ratio.value : '', { type: 'number', min: 0.5, max: 1.5, step: 0.001 }),
       field('Note', 'NOTE', p ? p.note : '', { maxlength: 60 })
     ]);
     function input(n) { return form.querySelector('[name=' + n + ']'); }
@@ -972,7 +977,7 @@
       var parts = ['INDX_AUTO_PA_PROFILE', 'NAME=' + nm];
       var mat = cleanName(v('MATERIAL'));
       if (mat && (!p || mat !== p.material)) parts.push('MATERIAL=' + mat);
-      [['TEMP', p && p.temp], ['NOZZLE', p && p.nozzle], ['K', p && p.pa && p.pa.k], ['MAX_FLOW', p && p.flow && p.flow.max_flow]].forEach(function (x) {
+      [['TEMP', p && p.temp], ['NOZZLE', p && p.nozzle], ['K', p && p.pa && p.pa.k], ['MAX_FLOW', p && p.flow && p.flow.max_flow], ['FLOW_RATIO', p && p.flow_ratio && p.flow_ratio.value]].forEach(function (x) {
         var s_ = v(x[0]);
         if (s_ !== '' && isFinite(parseFloat(s_)) && parseFloat(s_) !== x[1]) parts.push(x[0] + '=' + parseFloat(s_));
       });
@@ -1230,7 +1235,12 @@
       if (!fm.known) notes.push('Section [fan] introuvable dans la config de Klipper (onglet Calibrations pas encore chargé ?) : ventilateur calculé sans min_power.');
       if (F.hot) notes.push(F.type + ' : l\'adhésion entre couches demande une enceinte chaude (45 °C et plus). Fais-la attendre par l\'imprimante avec une sonde d\'enceinte (INDX_CHAMBER_SOAK) et garde les portes fermées.');
     }
-    notes.push('Non mesuré ici : le flow ratio. Fais la calibration de débit d\'Orca (Calibration, Flow rate).');
+    var fr = p.flow_ratio || {};
+    if (fr.value != null) {
+      set('Filament', 'Flow ratio', 'filament_flow_ratio', +Number(fr.value).toFixed(4), 'test d\'Orca, saisi' + (fr.date ? ' le ' + dateShort(fr.date) : ''));
+    } else {
+      notes.push('Flow ratio pas renseigné : fais le test de débit d\'Orca (Calibration, Flow rate) et saisis le résultat avec Modifier.');
+    }
     json.filament_notes = ['Profil généré par INDX Auto PA le ' + new Date().toISOString().slice(0, 10) + ' depuis le profil ' + p.name + '. ' +
       rows.filter(function (r) { return r.from; }).map(function (r) { return r.label + ' ' + r.value + ' : ' + r.from; }).join(' ; ') + '.'];
     if (parent.why) notes.unshift('Profil parent : ' + parent.name + ' (' + parent.why + ').');

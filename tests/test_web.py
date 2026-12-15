@@ -252,7 +252,7 @@ def test_orca_profile_math(server, browser):
     assert j["reduce_fan_stop_start_freq"] == ["0"] and j["fan_cooling_layer_time"] == ["15"]
     assert j["filament_extruder_variant"] == ["Direct Drive Standard"]
     notes = " ".join(o["notes"])
-    assert "remesure-le à 255" in notes and "INDX_CHAMBER_SOAK" in notes and "flow ratio" in notes
+    assert "remesure-le à 255" in notes and "INDX_CHAMBER_SOAK" in notes and "Flow ratio pas renseigné" in notes
     # Klipper: off_below, no scaling; PLA family keeps the fan on
     k = pg.evaluate("""() => window.IAP.buildOrca({name: 'PLA_SILK', material: 'PLA', temp: 215},
                                                  {fan: {off_below: 0.1, max_power: 0.8}}).json""")
@@ -260,6 +260,9 @@ def test_orca_profile_math(server, browser):
     assert k["fan_min_speed"] == ["75"] and k["fan_max_speed"] == ["100"]   # 0.6 / 0.8
     assert k["reduce_fan_stop_start_freq"] == ["1"]
     assert "pressure_advance" not in k and "filament_max_volumetric_speed" not in k
+    fr = pg.evaluate("""() => window.IAP.buildOrca({name: 'PLA', material: 'PLA',
+        flow_ratio: {value: 0.973, source: 'manuel', date: '2026-12-15 12:00:00'}}, {}).json.filament_flow_ratio""")
+    assert fr == ["0.973"]
     # unknown material: no fan, a note
     u = pg.evaluate("() => window.IAP.buildOrca({name: 'XYZ', material: 'XYZ'}, {})")
     assert "fan_min_speed" not in u["json"] and "non reconnu" in " ".join(u["notes"])
