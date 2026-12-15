@@ -47,7 +47,7 @@
    - [Profiles fill themselves](#profiles-fill-themselves)
    - [Filament and temperature of a measurement](#filament-and-temperature-of-a-measurement)
    - [Applying a profile's K](#applying-a-profiles-k)
-   - [Guided path for a new filament](#guided-path-for-a-new-filament)
+   - [Steps of a filament](#steps-of-a-filament)
    - [Printed flow ratio test (INDX_FLOW_RATIO_TEST)](#printed-flow-ratio-test-indx_flow_ratio_test)
    - [Managing profiles](#managing-profiles)
    - [Filament brand (Open Filament Database)](#filament-brand-open-filament-database)
@@ -58,10 +58,13 @@
 
 8. [Web interface](#web-interface)
    - [Opening the interface](#opening-the-interface)
-   - [Measure tab](#measure-tab)
-   - [Profiles tab](#profiles-tab)
-   - [Results tab](#results-tab)
-   - [Calibrations tab](#calibrations-tab)
+   - [Home](#home)
+   - [Filaments](#filaments)
+   - [Measurements](#measurements)
+   - [Printer](#printer)
+   - [Orca](#orca)
+   - [Settings](#settings)
+   - [Light or dark theme](#light-or-dark-theme)
    - [How it works](#how-it-works)
    - [French or English](#french-or-english)
 9. [With the INDX Suite](#with-the-indx-suite)
@@ -199,8 +202,9 @@ INDX_AUTO_PA TEMP=215 FILAMENT=PLA
 INDX_MAX_FLOW TEMP=215 FILAMENT=PLA
 ```
 
-For a new filament, the **Guided path** button of the Profiles tab gives the
-steps in order (see [Guided path](#guided-path-for-a-new-filament)):
+For a new filament, **+ New** in the **Filaments** page of the interface
+creates its profile, then its page gives the steps in order (see
+[Steps of a filament](#steps-of-a-filament)):
 temperature, max flow, K, retraction, printed flow ratio test (prepared by
 the tool, see [Printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test)),
 final Orca profile. As the first line of Orca's start G-code,
@@ -398,8 +402,9 @@ before trusting the result.
 
 1. Load the filament. The tool is on the head, and nothing lies on the bed
    under the nozzle.
-2. Start the measurement from the **Measure** tab of the
-   [web interface](#web-interface), or in the console:
+2. Start the measurement from the **Pressure advance** step of the
+   filament's page in the [web interface](#web-interface) (or **Free
+   measurement** in the **Measurements** page), or in the console:
 
    ```
    INDX_AUTO_PA TEMP=215 FILAMENT=PLA
@@ -493,7 +498,8 @@ limit, for walls printed for a long time at a steady flow.
 
 ### Running a max flow measurement
 
-From the **Mesurer** tab of the interface, or in the console:
+From the **Max flow** step of the filament's page in the interface (or
+**Free measurement**), or in the console:
 
 ```
 INDX_MAX_FLOW TEMP=230 FILAMENT=PETG
@@ -558,8 +564,8 @@ Examples:
 
 Two more measurements with the load cell, for what is usually tuned with
 test prints: the filament temperature and the retraction length. The
-results go into the filament profile, and the Calibrations tab shows them,
-with a button to run them.
+results go into the filament profile, and the filament's page shows them,
+each in its step, with its form.
 
 ### Testing temperatures (INDX_FLOW_TEMPS)
 
@@ -589,10 +595,10 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # then K at the chosen tempera
 The other `INDX_MAX_FLOW` parameters (`MIN=`, `MAX=`, `STEP=`...) are passed
 to each measurement. Count about one minute per temperature, plus heating,
 and as much filament as `INDX_MAX_FLOW` each time. Each measurement keeps
-its report in the Results tab.
+its report in the Measurements page.
 
 K depends on the temperature: after a change, measure it again (`PA=1`,
-or the measure PA button).
+or the filament's **Pressure advance** step).
 
 ### Measuring retraction (INDX_RETRACT_TEST)
 
@@ -692,10 +698,10 @@ Each measurement saves its result in the filament profile (the name of
   knows it.
 
 **A profile holds for one nozzle.** Its nozzle is chosen when it is
-created (the dialog offers the tool's, else 0.4) or in the guided path;
+created (the dialog offers the tool's, else 0.4) or in its page's header;
 without one, the first measurement gives it the tool's. A measurement made
 with another nozzle does not change it: it is saved with its own nozzle,
-the console warns, and the path marks it **to redo**. For the same filament
+the console warns, and the step is marked **to redo**. For the same filament
 on another nozzle, create another profile (`ABS_06` for ABS on 0.6).
 
 The profile is **not** updated when the result is not reliable: K at the
@@ -750,28 +756,34 @@ or in the slicer's filament start G-code.
 Max flow is not applied in Klipper: it is a slicer setting (max volumetric
 speed of the filament profile).
 
-### Guided path for a new filament
+### Steps of a filament
 
-Optional. The **Guided path** button of the Profiles tab opens the steps of
-a filament in the order in which the measurements agree with each other.
-Each step shows its state, what it does and a button to run it; the next
-one to do is highlighted.
+The **Calibration** tab of a filament's page (**Filaments** page) gives its
+steps in the order in which the measurements agree with each other. Each
+step shows its state and value; the current one is open, with what it does,
+its form and the button to run it. Nothing forces you to follow them: each
+can be run, redone or skipped.
+
+Before the steps, the profile: **+ New** opens the **New profile** dialog
+(name, INDX material, nozzle, brand in the Open Filament Database,
+temperature). A profile without a nozzle or a temperature says so in its
+page's header; the nozzle is picked in its **Nozzle** list.
 
 | # | Step | What it runs | Done when |
 |---|---|---|---|
-| 1 | Identify the filament | the **New profile** dialog: name, INDX material, nozzle, brand (Open Filament Database), temperature; then the step's **Nozzle** list | the profile exists, with a nozzle and a temperature |
-| 2 | Load the filament | nothing: load it with the INDX macro, then **It is loaded** | the INDX reports this filament in a tool with the profile's nozzle, or you confirmed it |
-| 3 | Choose the temperature (optional) | `INDX_FLOW_TEMPS` | a temperature is chosen |
-| 4 | Max flow | `INDX_MAX_FLOW` | measured at the profile temperature |
-| 5 | Pressure advance | `INDX_AUTO_PA` | K measured at the profile temperature |
-| 6 | Retraction (optional) | `INDX_RETRACT_TEST` | measured |
-| 7 | Flow ratio (optional) | `INDX_FLOW_RATIO_TEST`: prepare, print, pick the smoothest block (see [Printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test)); or typed in by hand | picked or typed in |
-| 8 | Final Orca profile | the Orca profile, to import again (same name), and `INDX_AUTO_PA_CHECK QUIET=1` to put at the top of Orca's start G-code | downloaded since the last measurement |
+| 1 | Load the filament | nothing: load it with the INDX macro, then **It is loaded** | the INDX reports this filament in a tool with the profile's nozzle, or you confirmed it |
+| 2 | Choose the temperature (optional) | `INDX_FLOW_TEMPS` | a temperature is chosen |
+| 3 | Max flow | `INDX_MAX_FLOW` | measured at the profile temperature |
+| 4 | Pressure advance | `INDX_AUTO_PA` | K measured at the profile temperature |
+| 5 | Retraction (optional) | `INDX_RETRACT_TEST` | measured |
+| 6 | Flow ratio (optional) | `INDX_FLOW_RATIO_TEST`: prepare, print, pick the smoothest block (see [Printed flow ratio test](#printed-flow-ratio-test-indx_flow_ratio_test)); or typed in by hand | picked or typed in |
+| 7 | Final Orca profile | the Orca profile, to import again (same name), and `INDX_AUTO_PA_CHECK QUIET=1` to put at the top of Orca's start G-code | downloaded since the last measurement |
+| 8 | Check a print (optional) | `INDX_AUTO_PA_CHECK FILE=... FILAMENT=...` on a G-code sliced with this profile | Orca follows the measurements (differences: **to fix**) |
 
 Good to know:
 
 * **The state comes from the profile**, so measurements made elsewhere
-  (Measure tab, console) count too. If the profile temperature changes, the
+  (**Free measurement**, console) count too. If the profile temperature changes, the
   max flow and K go back to **to redo**, and so does the final Orca profile.
   A measurement made with another nozzle than the profile's is **to redo**
   too.
@@ -788,14 +800,17 @@ Good to know:
 * Before starting, the confirmation shows the command and warns when the
   INDX reports another filament or another nozzle in the tool.
 * The measurement is followed in the card at the top of the page, whatever
-  the tab, with the emergency stop.
+  the page; the emergency stop is in the top bar.
 * **Skip** jumps over a step, **Resume** brings it back; a done step can be
   redone.
-* **Resuming the path of a filament already created**: the **Path** button
-  of its row in the profiles table, or the path's **Filament** list.
+* The profile is **ready** once steps 1 to 7 are done or skipped: checking
+  a print stays optional.
+* **Resuming a filament already created**: its row in the **Filaments**
+  page's list, or **Continue the calibration** on **Home** for the one on
+  the head.
 * What the printer cannot know (filament confirmed, steps skipped, Orca
   profile downloaded) is kept in the browser.
-* `INDX_FLOW_TEMPS` saves the max flow too: after step 3, step 4 is usually
+* `INDX_FLOW_TEMPS` saves the max flow too: after step 2, step 3 is usually
   already done.
 
 ### Printed flow ratio test (INDX_FLOW_RATIO_TEST)
@@ -851,8 +866,7 @@ settings to compare). An expression the test cannot replace (a sum like
 a start without it, or set the option.
 
 In the page, the **Flow ratio (printed test)** step of the
-[guided path](#guided-path-for-a-new-filament), or the **Test flow ratio**
-button of the Calibrations tab:
+[filament](#steps-of-a-filament), or **Free measurement**, **Flow ratio**:
 
 1. **Prepare the test**: normal (±0.05 by 0.01, 11 blocks) or fine (±0.02
    by 0.005, 9 blocks), around the profile's flow ratio (else that of the
@@ -896,7 +910,7 @@ difference of more than 0.005.
 
 ### Managing profiles
 
-In the **Profiles** tab of the interface, or in the console:
+In the **Filaments** page of the interface, or in the console:
 
 ```
 INDX_AUTO_PA_PROFILE                                  # the list
@@ -915,7 +929,7 @@ the volume laid down): it is picked on the
 [printed test](#printed-flow-ratio-test-indx_flow_ratio_test), or typed in
 after Orca's test (`FLOW_RATIO=`, or the field of the edit dialog).
 The Orca export uses it and `INDX_AUTO_PA_CHECK` flags a difference of more
-than 0.005. In the Results tab, **Put into the profile** replaces the profile's value with that of an older measurement.
+than 0.005. In the Measurements page, **Put into the profile** replaces the profile's value with that of an older measurement.
 
 In a macro: `printer.indx_auto_pa.profiles["PLA"].pa.k`,
 `printer.indx_auto_pa.profiles["PLA"].flow.max_flow`,
@@ -954,8 +968,8 @@ PRODUCT="PLA+ 2.0" TEMP_MIN=205 TEMP_MAX=235 DENSITY=1.23`, and
 
 ### OrcaSlicer profile
 
-In the **Profiles** tab, the **Orca** button of a profile shows the settings
-to put in Orca, with where each value comes from, and downloads a filament
+In a filament's page, the **Orca** tab shows the settings
+to put in Orca, with where each value comes from, and **Download the .json** downloads a filament
 profile ready to import (File, Import, Import Configs). Orca cannot read
 profiles from the printer: you import the file, or copy the values by hand.
 
@@ -1017,7 +1031,7 @@ As the first line of Orca's start G-code, `INDX_AUTO_PA_CHECK QUIET=1`
 warns in the console at each print whose Orca profile does not follow the
 measurements.
 
-In the **Profiles** tab, the **Orca settings** card lists
+In the **Orca** page, the **Check Orca's settings** card lists
 the latest G-code files on the printer (**Compare** button) and accepts
 Orca filament profiles dropped from the computer (on a Mac:
 `~/Library/Application Support/OrcaSlicer/user/default/filament/`, reached
@@ -1043,131 +1057,199 @@ replaces the old one and keeps all its other settings.
 * or `http://<printer-address>/server/indx_auto_pa/web/`, which also works
   with Fluidd and on a phone.
 
-The top band shows the nozzle temperature, the chamber temperature (with
-`[indx_chamber_soak]`) and the connection to Moonraker. During the chamber
-soak, a card shows its progress with the **Skip the wait** button. A yellow message shows when Klipper is not ready, when
-`[indx_auto_pa]` is missing from `printer.cfg` or when a print is running.
-The **EN** / **FR** button switches the language (see
-[French or English](#french-or-english)).
+The page looks like Mainsail: a menu on the left, cards with a title bar,
+uppercase buttons, dark by default (see
+[Light or dark theme](#light-or-dark-theme)). The top bar shows Klipper's
+state, the nozzle temperature, the chamber temperature (with
+`[indx_chamber_soak]`), the theme button, the **EN**/**FR** button, the way
+back to Mainsail and the **emergency stop** (M112, after a confirmation),
+always visible.
 
-### Measure tab
+Above every page:
+* a yellow message when Klipper is not ready, when `[indx_auto_pa]` is
+  missing from `printer.cfg` or when a print is running;
+* during the chamber soak, its progress with the **Skip the wait** button;
+* during a measurement, a card with the stage (homing, heating, sweep,
+  analysis), a progress bar and, folded, Klipper's console.
 
-**Measure**:
+On a phone, the menu becomes a bar at the bottom of the screen; the list of
+filaments and a filament's page show one after the other.
 
-* **Every calibration**, in the order of a new filament: **Temperatures**
-  (`INDX_FLOW_TEMPS`, with "keep the chosen temperature" and "then measure
-  K"), **Max flow**, **Pressure advance**, **Retraction**
-  (`INDX_RETRACT_TEST`) and **Flow ratio (printed test)**, which opens the
-  preparation of the
-  [printed test](#printed-flow-ratio-test-indx_flow_ratio_test). Empty
-  fields take the default values, shown in grey (those of the INDX Suite or
-  of `[indx_auto_pa]`).
-* **Filament**: the field suggests the profiles and the INDX presets.
-  Empty, it is the loaded filament. A line under the form says which
-  filament and temperature the measurement will use, and what its profile
-  already holds. The **Save to the filament profile** box is ticked by default.
-* **Before starting**: an estimate of the time and filament (PA and max
-  flow), then a confirmation that shows the exact command.
-* **During the measurement**: the stage (homing, heating, sweep,
-  analysis), a progress bar, Klipper's messages and an **emergency stop**
-  button (M112), in a card at the top of the page that stays visible in
-  every tab.
-* At the end, the page opens the new measurement in the Results tab (for a
-  temperature test: its last max flow measurement).
+The menu has six pages; the address keeps the page (`#filaments/PLA`,
+`#results`...), so the browser's Back button and bookmarks work.
 
-Buttons are greyed out while a measurement or a print is running.
+| Page | What it shows |
+|---|---|
+| **Home** | the filament on the head and how far its calibration is, what is left to do, the latest measurements, the latest Orca check |
+| **Filaments** | one profile per filament: its steps in order, each with its form, its values, its measurements and its Orca profile |
+| **Measurements** | every saved measurement, its curves, and the **Free measurement** |
+| **Printer** | what holds for every filament: INDX setup, scanner, motion, chamber and fans |
+| **Orca** | the check of Orca's settings, and the start and end G-code of the flow ratio test |
+| **Settings** | the language, the theme, the measurements' defaults |
 
-### Profiles tab
+### Home
 
-**Profiles**:
+* **Filament on the head**: the one the INDX reports in the tool on the
+  head, with a ring of the steps done (5/8, say), the next step, its values
+  (K, max flow, retraction, flow ratio) and **Continue the calibration**,
+  which opens its page. Without a profile: **Create the profile**, its name
+  already filled in.
+* **To do**: the printer calibrations that are missing (a pending
+  `SAVE_CONFIG` among them) and, for each filament, its next step to do or
+  redo. Loading the filament is left out: it is a reminder, not a task.
+* **Latest measurements**: the five newest; a click opens the measurement.
+* **Orca**: the result of the latest comparison, or a button to compare the
+  latest G-code sent to the printer.
 
-* the filament loaded in the tool on the head, according to the INDX;
-* a table of the profiles: nozzle, temperature (**out of range** badge when
-  it is outside the manufacturer's range), K, max flow, retraction and flow
-  ratio with their date ("typed" for a typed-in value), brand, note, and the
-  **loaded** badge on the profile of the loaded filament;
-* per profile: **Apply K**, **Path** (reopens the guided path of this
-  filament), **Measure PA** and **Measure
-  flow** (the form filled in with this filament), **Orca** (the settings
-  and the filament profile to import, see
-  [OrcaSlicer profile](#orcaslicer-profile)), **Edit**,
-  **Delete**;
-* **Guided path**, the steps of a new filament in order (see
-  [Guided path](#guided-path-for-a-new-filament));
-* **New profile**, for a filament not measured yet; in a
-  profile's dialog, the brand search in the Open Filament Database (see
-  [Filament brand](#filament-brand-open-filament-database)) and the flow
-  ratio field;
-* the **Orca settings** card: the latest G-code files on the printer and
-  the Orca profiles dropped from the computer, compared with the
-  measurements (see [Checking Orca's settings](#checking-orcas-settings)).
+### Filaments
 
-### Results tab
+On the left, the profiles with how far they are (the filament on the head
+first, marked **on T0**) and a search; **+ New** creates a profile (see
+[Filament brand](#filament-brand-open-filament-database)). The loaded
+filament that has no profile yet is listed too: a click creates it.
 
-**Results**: on the left, all saved measurements, newest at the top. On
-the right, the chosen measurement.
+On the right, the filament's page:
+* the header: material, **Nozzle** (a list: changing it updates the
+  profile), temperature (**out of range** when it is outside the
+  manufacturer's), brand, note; **Apply K**, **Edit**, **Delete**;
+* **Calibration**: the [steps of the filament](#steps-of-a-filament), with
+  their state. The current step is open; a click on another's title opens
+  it. A measurement step holds its form (temperature filled in with the
+  profile's, advanced settings folded, an estimate of the time and
+  filament) and **Start the measurement**;
+* **Measurements**: the profile's values with where they come from
+  (measured or typed in, temperature, date) and this filament's
+  measurements; a click opens the measurement;
+* **Orca**: the settings of the Orca filament profile with where each value
+  comes from, **Download the .json** (see
+  [OrcaSlicer profile](#orcaslicer-profile)), and the comparison of
+  a G-code sliced with this profile.
+
+After a measurement started from a step, the page stays on the filament and
+a message offers **View the measurement**.
+
+### Measurements
+
+On the left, all saved measurements, newest at the top. On the right, the
+chosen measurement: the result in large type, the main chart, then
+**Technical details**, folded.
 
 **Filters**, above the list: the kind (**All**, **PA**, **Flow**,
 **Retraction**, with their count) and, when there are several, the
 filament. The browser remembers them.
 
 **Pressure advance:**
-* K, where it comes from and the spread between estimators, with the
-  warnings (K at the edge of the range, estimators disagreeing);
-* the five estimators, each with an **apply** button;
-* the **median cycle**, with a slider to step through the K values and a
-  "all K" box to see them all in grey;
-* the curves of the five estimators, and the table per K.
+* the K, **reliable** or **to check** with how many estimators agree
+  (within 1.5 K steps), where it comes from and the warnings (K at the edge
+  of the range, estimators that disagree);
+* the **median cycle**, with a slider to go through the K values (starting
+  on the K kept) and the "all K" box to show them all in grey;
+* in the details: the five estimators, each with an **apply** button, their
+  curves and the per-K table.
 
 **Max flow:**
-* the advised flow, the limit and the sign that gave it;
-* force against flow with the low-flow curve, the standard deviation, the
-  nozzle temperature and heater power, the full capture, and the table per
-  step.
+* the recommended flow, the limit and the sign that gave it, the force
+  against flow with the low-flow curve;
+* in the details: the limit signs, the standard deviation, the temperature
+  and the heater power, the full capture and the per-step table.
 
 **Retraction:**
-* the advised retraction, the flow and speed of the measurement;
-* the pressure left against the length (just after the stop and at the end
-  of the pause), the restart after the retraction, and the table per
-  length;
-* **put into the profile** (the profile's `RETRACT=` and `RETRACT_SPEED=`),
-  the CSV, delete.
+* the recommended retraction, the flow and speed of the measurement, the
+  pressure left against the length (right after the stop and at the end of
+  the pause);
+* in the details: the recovery after the retraction and the per-length
+  table.
 
 **Everywhere:**
 * on hover, a tooltip gives the values;
 * a click on a legend series hides it;
-* **compare**: tick one or two other measurements of the same
-  type to overlay their curves (two filaments, two temperatures…);
-* buttons: apply K, **Put into the profile** (replace the profile's value
-  with this measurement's), download the HTML report or the CSV, delete
-  the measurement.
+* **compare**: tick one or two other measurements of the same kind to
+  overlay their curves (two filaments, two temperatures…);
+* buttons: apply the K, **put into the profile** (replaces the profile's
+  value with this measurement's), download the HTML report or the CSV,
+  delete the measurement.
 
-Light or dark theme, following the system.
+**Free measurement** starts a measurement outside a filament's steps, for a
+trial or a filament without a profile: **Temperatures**
+(`INDX_FLOW_TEMPS`), **Max flow**, **PA**, **Retraction**
+(`INDX_RETRACT_TEST`) or **Flow ratio** (the preparation of the
+[printed test](#printed-flow-ratio-test-indx_flow_ratio_test)):
+* **Filament**: the field offers the profiles and the INDX presets. Empty,
+  it is the loaded filament. A line tells which filament and temperature
+  the measurement will use, and what its profile already holds. The **Save to
+  the filament profile** box is ticked by default.
+* Empty fields take the defaults, shown in grey (those of the INDX Suite or
+  of `[indx_auto_pa]`).
+* **Continue** shows the exact command before starting; at the end, the
+  page opens the new measurement (for a temperature test: its last max flow
+  measurement).
 
-### Calibrations tab
+The buttons that start something are greyed out while a measurement or a
+print is running.
 
-**Calibrations**: what is calibrated on the printer and what is missing,
-on one page. Nothing is measured to show it: the page reads what Klipper,
-the INDX Suite and Auto PA already know. **Refresh** reads
-everything again, and has the INDX Suite recompute the state of its setup
-(`INDX_STATUS QUIET=1`, which moves nothing).
+### Printer
+
+What is calibrated on the printer and what is missing, one card per part.
+Nothing is measured to show it: the page reads what Klipper and the INDX
+Suite already know. **Refresh** reads everything again, and has the INDX
+Suite recompute its setup state (`INDX_STATUS QUIET=1`, which moves
+nothing). The menu shows how many calibrations are to do.
 
 | Part | Where it comes from | What counts as done |
 |---|---|---|
-| INDX setup | `_INDX_STATE` of the INDX Suite | each setup step; **Resume the setup** runs `INDX_SETUP` at the next step. The bed soak time (optional INDX step) is marked optional |
-| Scanner | `[probe_eddy_current]` in the config | coil current (`reg_drive_current` not 0), height calibration (`calibrate`), twist map (`[axis_twist_compensation <scanner>]` measured), scanner mesh at print start (`INDX_PRINT_SETUP MESH=scanner`, optional) |
+| INDX setup | `_INDX_STATE` of the INDX Suite | each setup step; **Resume the setup** runs `INDX_SETUP` at the next step. The bed soak time (INDX's optional step) is marked optional |
+| Scanner | `[probe_eddy_current]` in the config | coil drive current (`reg_drive_current` other than 0), height calibration (`calibrate`), twist map (`[axis_twist_compensation <scanner>]` measured), print-start mesh with the scanner (`INDX_PRINT_SETUP MESH=scanner`, optional) |
 | Motion | `[input_shaper]`, `[skew_correction]`, `bed_mesh`, `phase_correction` | input shaper frequencies saved; skew profiles (optional); saved meshes (for information); with [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction): profile measured, up to date with the driver settings, enabled and applied to each motor |
-| Filaments | Auto PA profiles, INDX presets, loaded filament | K, max flow, retraction, tested temperature (optional) and flow ratio of each filament. The loaded one comes first: to do if a measurement is missing; the others are only "not measured" |
+| Chamber and fans | `[indx_chamber_soak]`, `[fan]`, `[indx_heatsink_speed]` | for information: the chamber temperature and its sensor, the part fan's `min_power` or `off_below` (used by the Orca export), the heatsink fan speed |
 
 A button runs the missing command (scanner calibration,
 `SHAPER_CALIBRATE`, twist map...), after a confirmation that shows it.
 These commands move or heat the printer and some ask questions in
-Mainsail: follow them in its console. The filament buttons open the
-measurement form with the filament filled in, or the preparation of the
-printed flow ratio test.
+Mainsail: follow them in its console.
 
 When values wait for `SAVE_CONFIG`, a banner says so, with the button
 (Klipper restarts).
+
+The filaments are no longer here: each has its page in **Filaments**.
+
+### Orca
+
+* **Check Orca's settings**: the latest G-code files on the printer and the
+  Orca profiles dropped from the computer, compared with the measurements
+  (see [Checking Orca's settings](#checking-orcas-settings)). The **Auto PA
+  profile** list forces the profile compared with.
+* **Start and end G-code of the flow ratio test**: what the
+  [printed test](#printed-flow-ratio-test-indx_flow_ratio_test) will use,
+  and where it comes from (latest Orca file, pasted text, or options of
+  `[indx_auto_pa]`). **Save** keeps what is pasted; **Use Orca's latest
+  G-code again** forgets it. The page asks the printer with
+  `INDX_FLOW_RATIO_TEST INFO=1`, which moves nothing.
+
+### Settings
+
+* **Language**: French or English (see [French or English](#french-or-english)).
+* **Theme**: **Like Mainsail**, **Dark** or **Light** (see
+  [Light or dark theme](#light-or-dark-theme)).
+* **Measurements**: the defaults of `[indx_auto_pa]` (K range, flows,
+  steps, margin...), used when a field is left empty. They are changed in
+  `indx_auto_pa.cfg`, then when Klipper restarts.
+
+### Light or dark theme
+
+Three choices, in **Settings**:
+* **Like Mainsail** (the default): the light or dark mode and the primary
+  colour chosen in Mainsail's settings, which the page reads from
+  Moonraker's database (`mainsail` / `uiSettings`). With nothing set in
+  Mainsail: dark and blue, like Mainsail;
+* **Dark** or **Light**, for this browser, whatever Mainsail uses.
+
+The sun or moon button of the top bar switches straight from one to the
+other. The choice is kept in the browser and applied before the page is
+drawn.
+
+Mainsail's primary colour is used for the accents (menu, tabs, curves); for
+filled buttons and links, the page darkens or lightens it just enough for
+the text to stay readable (a contrast of at least 4.5:1).
 
 ### How it works
 
@@ -1190,7 +1272,7 @@ search (the Open Filament Database, read by the browser).
 ### French or English
 
 The interface and the console messages are in French by default. The
-**EN** button of the top band switches the page to English (it becomes
+**EN** button of the top bar (or **Settings**, **Language**) switches the page to English (it becomes
 **FR** to switch back):
 
 * the choice is kept in the browser;
@@ -1711,7 +1793,7 @@ Example, in a macro:
 ### Where the results are
 
 In `~/printer_data/config/indx_auto_pa/`, so also visible in Mainsail's
-*Machine* tab. The easiest is to browse them in the **Results** tab of the
+*Machine* tab. The easiest is to browse them in the **Measurements** page of the
 [web interface](#web-interface).
 
 The last 10 results are kept, PA and max flow together (`keep_results`).
@@ -1971,7 +2053,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_eddy_check.py` | scanner diagnosis: clean signal, touching nozzle, passing jump, weak signal far from the bed, noise, missing data; `SAVE=1`: steps read again, table in Kalico's format |
 | `test_heatsink.py` | speed cap, `on_temp` threshold, Kalico's rules kept, stuck detection, board protection, against a copy of Kalico's fan |
 | `test_config.py` | documented options known to the module, extension declaration following the INDX Suite's rules, no value cut by a `;` or a `#`, macros that compile as in Klipper |
-| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button, guided path (step states, profile created, step skipped, measurement run, resumed after a reload), flow ratio test (pasted start, print, block picked), full Measure tab (order of the cards, retraction started from the page), results filter (kind, filament) and retraction detail, nozzle and Path button of the guided path |
+| `test_web.py` | the interface in a real browser against the fake Moonraker: pages and navigation (address, back), home (filament on the head, to do, latest measurements), a filament's page (list, search, profile created, values, measurements, nozzle and measurement to redo, Orca export), steps (states, load confirmed, step skipped, measurement started from its form, resumed after a reload), flow ratio test (pasted start, print, block picked, G-code of the Orca page), measurements (list, curves, folded details, comparison, K slider, filters, retraction), free measurement of every kind, Printer page, brand search, Orca check, chamber soak, FR/EN, light, dark and like-Mainsail theme (readable primary colour), phone layout |
 | `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
 | `test_flowtest.py` | flow ratio test: extrusion rule against a real Orca line, rendering of Orca's start (`[var]`, `{var[i]}`, `{if}`), bed, every line of every block at its flow ratio, speeds under the max flow, objects before the start, command (`PRINT=1`, `PICK=`, pasted start, `INFO=1`, errors) |
 | `test_demo.py` | `tests/demo_server.py` with `numpy` and `aiohttp` blocked: page files, samples, websocket, commands, file upload (multipart without `cgi`), a clear message for a measurement without `numpy`, no access outside the served folders |
@@ -1989,8 +2071,8 @@ python3 tests/demo_server.py          # Windows: py tests\demo_server.py
 The browser opens on `http://localhost:7125/server/indx_auto_pa/web/`
 (Ctrl+C to stop). It is a fake Moonraker made with Python's standard
 library only: it runs the real module on the fake Klippy, as if ABS were
-loaded in T0, with the INDX presets. The Results tab starts with four
-sample measurements (two PA, one max flow, one retraction). Everything else works: profiles, guided path, brands
+loaded in T0, with the INDX presets. The Measurements page starts with four
+sample measurements (two PA, one max flow, one retraction). Everything else works: profiles and their steps, brands
 (with Internet), Orca export and check, flow ratio test (the G-code is
 written to the demo's G-code folder), chamber soak, FR/EN. Only a **new
 simulated measurement** needs `numpy`: without it, the page says so and the

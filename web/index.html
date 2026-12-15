@@ -5,257 +5,182 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Auto PA</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="band">
-  <div class="band-title">
+<header class="appbar">
+  <a class="brand" href="#home" title="Accueil">
     <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M16,11.78L20.24,4.45L21.97,5.45L16.74,14.5L10.23,10.75L5.46,19H22V21H2V3H4V17.54L9.5,8L16,11.78Z"/></svg>
-    <h1>Auto PA <span class="sub">pressure advance et débit max par la cellule de charge</span></h1>
+    <span class="brand-name">Auto PA</span>
+    <span class="brand-sub">pressure advance et débit max par la cellule de charge</span>
+  </a>
+  <div class="grow"></div>
+  <div class="appbar-chips">
+    <span id="st-conn" class="chip off">connexion…</span>
+    <span id="st-temp" class="chip" title="Température de buse">– °C</span>
+    <span id="st-chamber" class="chip" title="Température de l'enceinte ([indx_chamber_soak])" hidden></span>
   </div>
-  <div class="band-status">
-    <span id="st-temp" class="pill" title="Température de buse">– °C</span>
-    <span id="st-chamber" class="pill" title="Température de l'enceinte ([indx_chamber_soak])" hidden></span>
-    <span id="st-conn" class="pill off">connexion…</span>
-    <button type="button" id="btn-lang" class="pill link lang" title="Langue / Language">EN</button>
-    <a class="pill link" href="/" title="Retour à Mainsail">Mainsail</a>
-  </div>
+  <button type="button" id="btn-theme" class="icon-btn" title="Thème clair ou sombre" aria-label="Thème clair ou sombre">
+    <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+  </button>
+  <button type="button" id="btn-lang" class="small lang" title="Langue / Language">EN</button>
+  <a class="button small appbar-link" href="/" title="Retour à Mainsail">Mainsail</a>
+  <button type="button" id="btn-estop" class="estop" title="Arrêt d'urgence de l'imprimante (M112)" aria-label="Arrêt d'urgence">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 7.5v6M12 16.5v.5"/></svg>
+  </button>
 </header>
 
-<nav class="tabs" role="tablist">
-  <button role="tab" id="tab-btn-measure" aria-selected="true" aria-controls="tab-measure">Mesurer</button>
-  <button role="tab" id="tab-btn-profiles" aria-selected="false" aria-controls="tab-profiles">Profils <span id="prof-count" class="count"></span></button>
-  <button role="tab" id="tab-btn-results" aria-selected="false" aria-controls="tab-results">Résultats <span id="res-count" class="count"></span></button>
-  <button role="tab" id="tab-btn-calib" aria-selected="false" aria-controls="tab-calib">Calibrations <span id="cal-count" class="count"></span></button>
+<div class="layout">
+<nav class="sidenav" aria-label="Pages">
+  <a class="nav-item" id="nav-home" data-page="home" href="#home">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Accueil</span></a>
+  <a class="nav-item" id="nav-filaments" data-page="filaments" href="#filaments">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><span>Filaments</span><span id="prof-count" class="nav-count"></span></a>
+  <a class="nav-item" id="nav-results" data-page="results" href="#results">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-9M12 20V4M19 20v-7M2 20h20"/></svg><span>Mesures</span><span id="res-count" class="nav-count"></span></a>
+  <a class="nav-item" id="nav-printer" data-page="printer" href="#printer">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="8" rx="1"/><path d="M7 9V3h10v6M7 17v4h10v-4"/></svg><span>Imprimante</span><span id="cal-count" class="nav-count warn"></span></a>
+  <a class="nav-item" id="nav-orca" data-page="orca" href="#orca">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg><span>Orca</span></a>
+  <a class="nav-item" id="nav-settings" data-page="settings" href="#settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Réglages</span></a>
 </nav>
 
 <main>
-  <div id="chamber-wait" class="card chamber-wait" hidden>
+  <div id="banner" class="banner" hidden></div>
+  <div id="chamber-wait" class="card notice chamber-wait" hidden>
     <div>
-      <div class="run-title">Attente de l'enceinte</div>
+      <div class="notice-title">Attente de l'enceinte</div>
       <div id="chamber-text" class="muted"></div>
     </div>
     <button type="button" id="btn-chamber-skip">Passer l'attente</button>
   </div>
-  <div id="run" class="card run" hidden>
-    <div class="run-head">
-      <div>
-        <div id="run-title" class="run-title">Mesure en cours</div>
-        <div id="run-state" class="muted"></div>
-      </div>
-      <button type="button" id="btn-estop" class="danger" title="Arrêt d'urgence de l'imprimante (M112)">Arrêt d'urgence</button>
+  <section id="run" class="card run" hidden aria-live="polite">
+    <div class="card-head">
+      <svg class="head-icon spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>
+      <h2 id="run-title">Mesure en cours</h2>
+      <span id="run-state" class="muted small"></span>
     </div>
-    <div class="progress" aria-hidden="true"><div id="run-bar"></div></div>
-    <pre id="run-log" class="log" aria-live="polite"></pre>
-  </div>
-  <section id="tab-measure" role="tabpanel">
-    <div id="banner" class="banner" hidden></div>
-
-    <p class="muted small cards-intro">Dans l'ordre pour un nouveau filament : températures, débit max, pressure advance, rétraction, puis le test de flow ratio imprimé. Le parcours guidé de l'onglet Profils enchaîne ces étapes.</p>
-    <div class="cards">
-      <form id="form-temps" class="card" autocomplete="off">
-        <h2>Températures</h2>
-        <p class="muted">Le débit max à plusieurs températures autour de celle du filament, dans la plage du fabricant. Garde la plus basse qui fond assez vite. Environ 1 min par température, plus la chauffe.</p>
-        <div class="fields">
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
-          <label>Température centrale (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
-          <label>Températures (°C)<input name="TEMPS" type="text" placeholder="240,245,250" pattern="^\s*\d{3}(\s*,\s*\d{3})*\s*$" title="ex. 240,245,250"></label>
-          <label>Débit voulu (mm³/s)<input name="TARGET" type="number" min="1" max="80" step="0.5"></label>
-        </div>
-        <p class="muted small fil-hint" data-hint="temps"></p>
-        <label class="check"><input name="APPLY" type="checkbox" checked> Garder la température retenue dans le profil</label>
-        <label class="check"><input name="PA" type="checkbox"> Mesurer ensuite le K à cette température</label>
-        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
-        <div class="form-foot">
-          <span class="muted estimate"></span>
-          <button type="submit" class="primary">Lancer le test</button>
-        </div>
-      </form>
-
-      <form id="form-flow" class="card" autocomplete="off">
-        <h2>Débit max</h2>
-        <p class="muted">Extrusion dans l'air par paliers de débit croissants. La limite est le débit où la hotend ne fond plus assez vite.</p>
-        <div class="fields">
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
-          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
-          <label>Débit mini (mm³/s)<input name="MIN" type="number" min="0.5" max="100" step="0.5"></label>
-          <label>Débit maxi (mm³/s)<input name="MAX" type="number" min="5" max="100" step="0.5"></label>
-          <label>Pas (mm³/s)<input name="STEP" type="number" min="0.25" max="10" step="0.25"></label>
-          <label>Ventilateur (%)<input name="FAN" type="number" min="0" max="100" step="5"></label>
-        </div>
-        <details>
-          <summary>Avancé</summary>
-          <div class="fields">
-            <label>Durée d'un palier (s)<input name="DWELL" type="number" min="0.5" max="20" step="0.5"></label>
-            <label>Marge (%)<input name="DERATE_PCT" type="number" min="0" max="50" step="1"></label>
-          </div>
-        </details>
-        <p class="muted small fil-hint" data-hint="flow"></p>
-        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
-        <div class="form-foot">
-          <span class="muted estimate" data-est="flow"></span>
-          <button type="submit" class="primary">Lancer la mesure</button>
-        </div>
-      </form>
-
-      <form id="form-pa" class="card" autocomplete="off">
-        <h2>Pressure advance</h2>
-        <p class="muted">Extrusion dans l'air en créneaux lent / rapide pour une série de K. Le K qui donne la réponse la plus nette est appliqué.</p>
-        <div class="fields">
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
-          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
-          <label>K de départ<input name="KSTART" type="number" min="0" max="2" step="0.001"></label>
-          <label>K max<input name="KEND" type="number" min="0.01" max="2" step="0.001"></label>
-          <label>Pas de K<input name="KSTEP" type="number" min="0.001" max="0.1" step="0.001"></label>
-          <label>Cycles par K<input name="CYCLES" type="number" min="4" max="40" step="1"></label>
-        </div>
-        <details>
-          <summary>Avancé</summary>
-          <div class="fields">
-            <label>Débit rapide (mm³/s)<input name="VFR" type="number" min="1" max="60" step="0.01"></label>
-            <label>Débit lent (mm³/s)<input name="VFR_LOW" type="number" min="0.2" max="20" step="0.01"></label>
-            <label>Estimateur
-              <select name="ESTIMATOR">
-                <option value="">par défaut</option>
-                <option value="median">médiane des estimateurs</option>
-                <option value="bd">bd_pressure</option>
-                <option value="fall">aire de descente</option>
-                <option value="segments">estimation par segment</option>
-                <option value="integral">aire intégrale U1</option>
-                <option value="phase">déphasage</option>
-              </select>
-            </label>
-          </div>
-        </details>
-        <p class="muted small fil-hint" data-hint="pa"></p>
-        <label class="check"><input name="APPLY" type="checkbox" checked> Appliquer le K trouvé</label>
-        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
-        <div class="form-foot">
-          <span class="muted estimate" data-est="pa"></span>
-          <button type="submit" class="primary">Lancer la mesure</button>
-        </div>
-      </form>
-
-      <form id="form-retract" class="card" autocomplete="off">
-        <h2>Rétraction</h2>
-        <p class="muted">Extrusion dans l'air, arrêt, puis des rétractions de plus en plus longues : la cellule de charge mesure la pression qui reste dans la buse. À faire après le pressure advance. Environ 40 s.</p>
-        <div class="fields">
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
-          <label>Température (°C)<input name="TEMP" type="number" min="150" max="350" step="1"></label>
-          <label>Débit (mm³/s)<input name="FLOW" type="number" min="1" max="40" step="0.5" placeholder="10"></label>
-          <label>Vitesse de rétraction (mm/s)<input name="SPEED" type="number" min="5" max="120" step="1" placeholder="35"></label>
-        </div>
-        <details>
-          <summary>Avancé</summary>
-          <div class="fields">
-            <label>Longueurs (mm)<input name="LENGTHS" type="text" placeholder="0,0.2,0.4,0.6,0.8,1.0,1.2,1.6,2.0" pattern="^\s*[0-9.]+(\s*,\s*[0-9.]+)*\s*$"></label>
-            <label>Pause (s)<input name="HOLD" type="number" min="0.5" max="5" step="0.1" placeholder="1"></label>
-            <label>Seuil (%)<input name="THRESHOLD" type="number" min="1" max="50" step="1" placeholder="5"></label>
-          </div>
-        </details>
-        <p class="muted small fil-hint" data-hint="retract"></p>
-        <label class="check"><input name="SAVE_PROFILE" type="checkbox" checked> Enregistrer dans le profil du filament</label>
-        <div class="form-foot">
-          <span class="muted estimate"></span>
-          <button type="submit" class="primary">Lancer la mesure</button>
-        </div>
-      </form>
-
-      <form id="form-ratio" class="card" autocomplete="off">
-        <h2>Flow ratio (test imprimé)</h2>
-        <p class="muted">Les blocs du test de flow ratio d'Orca, préparés avec tes réglages Orca et tes mesures, à imprimer ; tu choisis ensuite le bloc le plus lisse. À faire après le K et la rétraction : le test s'en sert.</p>
-        <div class="fields">
-          <label>Filament<input name="FILAMENT" type="text" maxlength="40" list="fil-list" autocomplete="off"></label>
-        </div>
-        <p class="muted small fil-hint" data-hint="ratio"></p>
-        <div class="form-foot">
-          <span class="muted estimate"></span>
-          <button type="submit" class="primary">Préparer le test</button>
-        </div>
-      </form>
-
-    </div>
-    <p class="muted small">Avant de lancer : un outil sur la tête, rien sur le plateau sous la buse, le filament chargé. La tête prend l'origine si besoin, monte à Z 50 au centre du plateau puis extrude dans le vide. Ne lance pas pendant une impression.</p>
-  </section>
-
-  <section id="tab-profiles" role="tabpanel" hidden>
-    <div class="card wizard" id="wizard" hidden>
-      <div class="detail-head">
-        <div>
-          <h2>Parcours nouveau filament</h2>
-          <p class="muted small" style="margin:0">Facultatif : les mesures et réglages d'un filament dans le bon ordre. Chaque étape peut être refaite ou passée ; l'état vient du profil.</p>
-        </div>
-        <div class="actions">
-          <label class="small wiz-pick">Filament <select id="wiz-profile"></select></label>
-          <button type="button" id="wiz-close">Fermer</button>
-        </div>
-      </div>
-      <p id="wiz-progress" class="small"></p>
-      <div id="wiz-body"></div>
-    </div>
-    <div class="card">
-      <div class="detail-head">
-        <div>
-          <h2>Profils de filament</h2>
-          <p class="muted small" style="margin:0">Le K et le débit max de chaque filament, enregistrés après chaque mesure ou saisis à la main. Les noms suivent les matériaux de l'INDX. <code>INDX_AUTO_PA_USE</code> applique le K du filament chargé (par exemple dans ton PRINT_START).</p>
-        </div>
-        <div class="actions"><button type="button" id="btn-wizard" title="Les étapes dans l'ordre, pour un nouveau filament ou un profil à compléter">Parcours guidé</button><button type="button" id="btn-new-profile" class="primary">Nouveau profil</button></div>
-      </div>
-      <p id="prof-loaded" class="small"></p>
-      <div id="prof-list" class="table-wrap"></div>
-    </div>
-    <div class="card" id="orca-check">
-      <div class="detail-head">
-        <div>
-          <h2>Réglages d'Orca</h2>
-          <p class="muted small" style="margin:0">Compare ce qu'Orca imprime à tes mesures : les réglages d'un G-code envoyé à l'imprimante (Orca les écrit à la fin du fichier), ou un profil filament Orca glissé ici depuis ton ordinateur (<code>~/Library/Application Support/OrcaSlicer/user/default/filament/</code> sur Mac). Au démarrage d'une impression : <code>INDX_AUTO_PA_CHECK QUIET=1</code>.</p>
-        </div>
-        <div class="actions">
-          <label class="small">Profil Auto PA
-            <select id="chk-profile"><option value="">automatique</option></select>
-          </label>
-          <button type="button" id="btn-chk-refresh">Actualiser</button>
-        </div>
-      </div>
-      <div class="chk-grid">
-        <div>
-          <div class="chart-title">G-code sur l'imprimante</div>
-          <div id="chk-files" class="chk-files"></div>
-        </div>
-        <div>
-          <div class="chart-title">Profils filament Orca</div>
-          <label id="chk-drop" class="chk-drop">
-            <input type="file" id="chk-input" accept=".json,application/json" multiple hidden>
-            Glisse ici tes profils filament Orca (.json), ou clique pour les choisir
-          </label>
-          <div id="chk-presets" class="chk-files"></div>
-        </div>
-      </div>
-      <div id="chk-result"></div>
+    <div class="card-body">
+      <div class="progress" aria-hidden="true"><div id="run-bar"></div></div>
+      <details class="run-log">
+        <summary>Console</summary>
+        <pre id="run-log" class="log"></pre>
+      </details>
     </div>
   </section>
 
-  <section id="tab-calib" role="tabpanel" hidden>
-    <div class="card">
-      <div class="detail-head">
-        <div>
-          <h2>Calibrations</h2>
-          <p class="muted small" style="margin:0">Ce qui est calibré sur cette imprimante et ce qui manque, d'après Klipper, l'INDX Suite et les profils Auto PA. Un bouton lance la commande qui manque : elle peut faire bouger ou chauffer l'imprimante, suis-la dans la console de Mainsail.</p>
-        </div>
-        <div class="actions"><button type="button" id="btn-cal-refresh" data-needs-idle="1">Actualiser</button></div>
-      </div>
-      <p id="cal-summary" class="small"></p>
-      <div id="cal-list"></div>
+  <!-- Accueil -->
+  <section id="page-home" class="page" hidden>
+    <div class="home-grid">
+      <section class="card" id="home-loaded-card">
+        <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><h2>Filament sur la tête</h2></div>
+        <div class="card-body" id="home-loaded"></div>
+      </section>
+      <section class="card" id="home-todo-card">
+        <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><h2>À faire</h2><span id="home-todo-count" class="chip"></span></div>
+        <div class="card-body flush" id="home-todo"></div>
+      </section>
+      <section class="card" id="home-results-card">
+        <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-9M12 20V4M19 20v-7M2 20h20"/></svg><h2>Dernières mesures</h2><div class="grow"></div><a class="button small text" href="#results">Tout voir</a></div>
+        <div class="card-body flush" id="home-results"></div>
+      </section>
+      <section class="card" id="home-orca-card">
+        <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg><h2>Orca</h2><div class="grow"></div><a class="button small text" href="#orca">Vérifier</a></div>
+        <div class="card-body" id="home-orca"></div>
+      </section>
     </div>
   </section>
 
-  <section id="tab-results" role="tabpanel" hidden>
+  <!-- Filaments -->
+  <section id="page-filaments" class="page" hidden>
+    <div class="fil-layout" id="fil-layout">
+      <aside class="card fil-side">
+        <div class="card-head"><h2>Filaments</h2><div class="grow"></div><button type="button" id="btn-new-profile" class="primary small" title="Créer un profil de filament">+ Nouveau</button></div>
+        <div class="card-body tight"><input type="search" id="fil-search" placeholder="Chercher un filament" aria-label="Chercher un filament" autocomplete="off"></div>
+        <div id="fil-nav" class="fil-nav"></div>
+      </aside>
+      <div id="fil-detail" class="fil-detail"></div>
+    </div>
+  </section>
+
+  <!-- Mesures -->
+  <section id="page-results" class="page" hidden>
     <div class="results">
-      <aside id="res-list" class="res-list" aria-label="Mesures enregistrées"></aside>
+      <aside class="card res-side">
+        <div class="card-head"><h2>Mesures</h2><div class="grow"></div><button type="button" id="btn-free" class="small" title="Une mesure sans passer par le parcours d'un filament">Mesure libre</button></div>
+        <div id="res-list" class="res-list" aria-label="Mesures enregistrées"></div>
+      </aside>
       <div id="res-detail" class="res-detail"></div>
     </div>
   </section>
+
+  <!-- Imprimante -->
+  <section id="page-printer" class="page" hidden>
+    <div class="page-head">
+      <div>
+        <h1>Imprimante</h1>
+        <p class="muted small">Ce qui vaut pour tous les filaments, d'après Klipper et l'INDX Suite. Un bouton lance la commande qui manque : elle peut faire bouger ou chauffer l'imprimante, suis-la dans la console de Mainsail. <span id="cal-summary"></span></p>
+      </div>
+      <button type="button" id="btn-cal-refresh" data-needs-idle="1">Actualiser</button>
+    </div>
+    <div id="cal-pending"></div>
+    <div id="cal-list" class="printer-grid"></div>
+  </section>
+
+  <!-- Orca -->
+  <section id="page-orca" class="page" hidden>
+    <section class="card" id="orca-check">
+      <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><h2>Vérifier les réglages d'Orca</h2><div class="grow"></div>
+        <label class="inline small">Profil Auto PA <select id="chk-profile"><option value="">automatique</option></select></label>
+        <button type="button" id="btn-chk-refresh" class="small">Actualiser</button></div>
+      <div class="card-body">
+        <p class="muted small">Compare ce qu'Orca imprime à tes mesures : les réglages d'un G-code envoyé à l'imprimante (Orca les écrit à la fin du fichier), ou un profil filament Orca glissé ici depuis ton ordinateur (<code>~/Library/Application Support/OrcaSlicer/user/default/filament/</code> sur Mac). Au démarrage d'une impression : <code>INDX_AUTO_PA_CHECK QUIET=1</code>.</p>
+        <div class="chk-grid">
+          <div>
+            <div class="sub-title">G-code sur l'imprimante</div>
+            <div id="chk-files" class="chk-files"></div>
+          </div>
+          <div>
+            <div class="sub-title">Profils filament Orca</div>
+            <label id="chk-drop" class="chk-drop">
+              <input type="file" id="chk-input" accept=".json,application/json" multiple hidden>
+              Glisse ici tes profils filament Orca (.json), ou clique pour les choisir
+            </label>
+            <div id="chk-presets" class="chk-files"></div>
+          </div>
+        </div>
+        <div id="chk-result"></div>
+      </div>
+    </section>
+    <section class="card" id="orca-gcode">
+      <div class="card-head"><svg class="head-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg><h2>G-code de démarrage et de fin du test de flow ratio</h2></div>
+      <div class="card-body" id="ft-gcode-box"></div>
+    </section>
+  </section>
+
+  <!-- Réglages -->
+  <section id="page-settings" class="page" hidden>
+    <div class="settings-grid">
+      <section class="card">
+        <div class="card-head"><h2>Affichage</h2></div>
+        <div class="card-body">
+          <div class="set-row"><div><b>Langue</b><div class="muted small">Pour cette page et les messages de la console.</div></div>
+            <div class="seg" id="set-lang" role="group" aria-label="Langue"></div></div>
+          <div class="set-row"><div><b>Thème</b><div class="muted small" id="set-theme-hint"></div></div>
+            <div class="seg" id="set-theme" role="group" aria-label="Thème"></div></div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Mesures</h2></div>
+        <div class="card-body" id="set-defaults"></div>
+      </section>
+    </div>
+  </section>
 </main>
+</div>
 
 <footer>
   INDX_auto_PA · d'après <a href="https://github.com/CNCKitchen/PrusaPATuner" target="_blank" rel="noopener">PrusaPATuner</a> (Stefan Hermann, CNC Kitchen) et <a href="https://github.com/vzagranichnyy/KAPAT" target="_blank" rel="noopener">KAPAT</a> · AGPL-3.0 · filaments : <a href="https://openfilamentdatabase.org" target="_blank" rel="noopener">Open Filament Database</a> · <a href="https://github.com/oliv2776/INDX_auto_PA" target="_blank" rel="noopener">source</a> · pas un module Bondtech
@@ -268,7 +193,7 @@
     <h3 id="dlg-title"></h3>
     <div id="dlg-body"></div>
     <div class="dlg-foot">
-      <button value="cancel" type="submit" formnovalidate>Annuler</button>
+      <button value="cancel" type="submit" formnovalidate class="text">Annuler</button>
       <button value="ok" type="submit" id="dlg-ok" class="primary">OK</button>
     </div>
   </form>

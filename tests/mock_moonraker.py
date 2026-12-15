@@ -167,6 +167,7 @@ class Server:
         self.clients = set()
         self.busy = None   # fake activity while a command runs
         self.printed = []  # files started with printer.print.start
+        self.db = {}       # Moonraker database: (namespace, key) -> value
         self.print_state = {"state": "standby", "filename": ""}
         self.chamber = {"active": False, "sensor": "temperature_sensor chamber",
                         "temperature_now": 31.0, "targets": {"ABS": 45.0}, "last": None}
@@ -298,6 +299,14 @@ class Server:
                 result = "ok"
             elif method == "server.mock.printed":
                 result = list(self.printed)
+            elif method == "server.database.get_item":
+                key = (params.get("namespace"), params.get("key"))
+                if key not in self.db:
+                    raise KeyError("Key '%s' in namespace '%s' not found" % (key[1], key[0]))
+                result = {"namespace": key[0], "key": key[1], "value": self.db[key]}
+            elif method == "server.database.post_item":
+                self.db[(params.get("namespace"), params.get("key"))] = params.get("value")
+                result = {"namespace": params.get("namespace"), "key": params.get("key"), "value": params.get("value")}
             else:
                 raise ValueError("Method not found: %s" % method)
             await ws.send_str(json.dumps({"jsonrpc": "2.0", "result": result, "id": mid}))

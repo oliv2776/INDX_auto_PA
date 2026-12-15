@@ -2,6 +2,7 @@
 Skipped when aiohttp or Playwright (with its Chromium) is not installed."""
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -65,21 +66,69 @@ def _page(browser, url, errors):
     return pg
 
 
+def _nav(pg, where):
+    """Go to a page of the interface by its address (#filaments/PETG...)."""
+    pg.evaluate("h => { location.hash = h; }", "#" + where)
+    page = where.split("/")[0]
+    pg.wait_for_selector("#page-%s:not([hidden])" % page, timeout=5000)
+
+
+def _free(pg, kind):
+    """Open Mesure libre on one kind of measurement."""
+    _nav(pg, "results")
+    pg.click("#btn-free")
+    pg.click("#dlg .seg-btn[data-kind=%s]" % kind)
+
+
+def test_pages_and_navigation(server, browser):
+    """Home by default; the side menu opens each page and the address keeps it."""
+    errors = []
+    pg = _page(browser, server, errors)
+    assert pg.is_visible("#page-home") and pg.get_attribute("#nav-home", "aria-current") == "page"
+    for p in ("filaments", "results", "printer", "orca", "settings", "home"):
+        pg.click("#nav-" + p)
+        pg.wait_for_selector("#page-%s:not([hidden])" % p)
+        assert pg.evaluate("location.hash") == "#" + p
+        assert pg.get_attribute("#nav-" + p, "aria-current") == "page"
+        assert len(pg.query_selector_all("main > section.page:not([hidden])")) == 1
+    pg.go_back()
+    pg.wait_for_selector("#page-settings:not([hidden])")
+    assert not errors, errors
+
+
+def test_home_page(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.wait_for_selector("#home-todo .row", timeout=10000)
+    assert "ABS" in pg.inner_text("#home-loaded")                 # INDX's loaded filament
+    todo = pg.inner_text("#home-todo")
+    assert "SAVE_CONFIG" in todo and "Carte de torsion" in todo    # printer, from Klipper
+    assert "Débit max" in todo                                     # a filament's next step
+    assert "Charger le filament" not in todo                       # a reminder, not a task
+    assert len(pg.query_selector_all("#home-results .row")) >= 4
+    pg.click("#home-results .row >> nth=0")
+    pg.wait_for_selector("#page-results:not([hidden]) .res-item[aria-current=true]")
+    assert not errors, errors
+
+
 def test_results_and_charts(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-results")
+    pg.click("#nav-results")
     pg.wait_for_selector(".res-item", timeout=10000)
     assert len(pg.query_selector_all(".res-item")) == 4
-    # newest first: the max flow result, with its charts
+    # newest first: the max flow result, its main chart, the rest folded
     assert "Débit" in pg.inner_text(".res-item[aria-current=true]")
     assert pg.query_selector(".hero") is not None
     assert len(pg.query_selector_all(".chart svg")) >= 3
-    # a PA result, compared with the other one
+    assert not pg.is_visible("#res-detail details.tech table")
+    pg.click("#res-detail details.tech summary")
+    assert pg.is_visible("#res-detail details.tech table")
+    # a PA result: K, how many estimators agree, compared with the other one
     pa = [it for it in pg.query_selector_all(".res-item") if "PA" in it.inner_text()]
     pa[0].click()
     pg.wait_for_selector("text=Cycle médian")
-    # ticking re-renders the list: click, then read the new state
+    assert "méthodes d'accord" in pg.inner_text(".hero")
     pg.locator(".res-item input[type=checkbox]").first.click()
     pg.wait_for_timeout(300)
     assert pg.locator(".res-item input[type=checkbox]").first.is_checked()
@@ -90,60 +139,77 @@ def test_results_and_charts(server, browser):
     assert not errors, errors
 
 
-def test_launch_from_the_page(server, browser):
+def test_free_measurement_from_the_page(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.fill("#form-flow input[name=TEMP]", "245")
-    pg.fill("#form-flow input[name=FILAMENT]", "ASA web")
-    pg.click("#form-flow button[type=submit]")
-    assert "INDX_MAX_FLOW TEMP=245 FILAMENT=ASA_web" in pg.inner_text("#dlg-body")
-    pg.click("#dlg-ok")
+    _free(pg, "flow")
+    pg.fill("#dlg input[name=TEMP]", "245")
+    pg.fill("#dlg input[name=FILAMENT]", "ASA web")
+    assert "paliers" in pg.inner_text("#dlg .estimate")
+    pg.click("#dlg-ok")                                   # continue
+    pg.wait_for_selector("#dlg[open] #dlg-body code")
+    assert "INDX_MAX_FLOW FILAMENT=ASA_web TEMP=245" in pg.inner_text("#dlg-body")
+    pg.click("#dlg-ok")                                   # start
     pg.wait_for_selector("#run:not([hidden])", timeout=5000)
-    pg.wait_for_selector("#tab-results:not([hidden])", timeout=60000)
     pg.wait_for_function("document.querySelector('.res-item[aria-current=true]') && "
                          "document.querySelector('.res-item[aria-current=true]').innerText.includes('ASA_WEB')",
-                         timeout=10000)
-    assert not errors, errors
-
-
-def test_profiles_tab(server, browser):
-    errors = []
-    pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#prof-list table", timeout=10000)
-    rows = pg.inner_text("#prof-list")
-    assert "PLA" in rows and "PETG" in rows          # made by the seeded measurements
-    assert "ABS" in pg.inner_text("#prof-loaded")    # INDX's loaded filament
-    # a new profile from the dialog
-    pg.click("#btn-new-profile")
-    pg.fill("#dlg input[name=NAME]", "abs")
-    pg.fill("#dlg input[name=K]", "0.052")
-    pg.fill("#dlg input[name=NOTE]", "noir mat")
-    pg.click("#dlg-ok")
-    # wait for the note: a seeded profile can already show K 0.0520
-    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('noir mat')",
-                         timeout=10000)
-    assert "0.0520" in pg.locator("#prof-list tr", has_text="noir mat").inner_text()
-    assert "chargé" in pg.inner_text("#prof-list")   # ABS is the loaded filament
-    # the measure form now knows it
-    pg.click("#tab-btn-measure")
-    assert "Profil ABS : K 0.0520" in pg.inner_text("[data-hint=pa]")
+                         timeout=60000)
+    assert pg.evaluate("location.hash") == "#results"
     assert not errors, errors
 
 
 def test_measurement_hint_uses_presets(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.fill("#form-pa input[name=FILAMENT]", "tpu")
-    hint = pg.inner_text("[data-hint=pa]")
-    assert "Pas encore de profil TPU" in hint
+    _free(pg, "pa")
+    pg.fill("#dlg input[name=FILAMENT]", "tpu")
+    assert "Pas encore de profil TPU" in pg.inner_text("#dlg [data-hint=pa]")
+    pg.click("#dlg button[value=cancel]")
     assert not errors, errors
 
 
-def test_calibrations_tab(server, browser):
+def test_filaments_page(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-calib")
+    pg.click("#nav-filaments")
+    pg.wait_for_selector("#fil-nav .fil-item[data-name=PLA]", timeout=10000)
+    nav = pg.inner_text("#fil-nav")
+    assert "PLA" in nav and "PETG" in nav                # made by the seeded measurements
+    assert "pas encore de profil" in nav                 # ABS, loaded, without a profile
+    assert "Nouveau filament" in pg.inner_text("#fil-detail")
+    # the search filters the list
+    pg.fill("#fil-search", "petg")
+    assert pg.query_selector("#fil-nav .fil-item[data-name=PLA]") is None
+    pg.fill("#fil-search", "")
+    # a new profile from the dialog opens its page
+    pg.click("#btn-new-profile")
+    pg.fill("#dlg input[name=NAME]", "abs")
+    pg.fill("#dlg input[name=K]", "0.052")
+    pg.fill("#dlg input[name=NOTE]", "noir mat")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.querySelector('#fil-detail h1') && "
+                         "document.querySelector('#fil-detail h1').innerText === 'ABS'", timeout=10000)
+    assert pg.evaluate("location.hash") == "#filaments/ABS"
+    head = pg.inner_text("#fil-detail .fil-head")
+    assert "noir mat" in head and "sur T0" in head and "K 0.0520" in head
+    assert "sur T0" in pg.inner_text("#fil-nav .fil-item[data-name=ABS]")
+    # its values
+    pg.click("#fil-detail .tab[data-tab=results]")
+    pg.wait_for_selector("#fil-detail .kv")
+    assert "0.0520 · saisi à la main" in pg.inner_text("#fil-detail .kv")
+    assert pg.evaluate("location.hash") == "#filaments/ABS/results"
+    # the free measurement form now knows it
+    _free(pg, "pa")
+    pg.fill("#dlg input[name=FILAMENT]", "abs")
+    assert "Profil ABS : K 0.0520" in pg.inner_text("#dlg [data-hint=pa]")
+    pg.click("#dlg button[value=cancel]")
+    assert not errors, errors
+
+
+def test_printer_page(server, browser):
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.click("#nav-printer")
     pg.wait_for_selector("#cal-list .cal-row", timeout=10000)
     txt = pg.inner_text("#cal-list")
     # INDX setup state
@@ -152,55 +218,43 @@ def test_calibrations_tab(server, browser):
     assert "facultatif" in soak.inner_text()              # optional INDX step
     # the scanner: drive current and height done, twist map missing
     assert "reg_drive_current 14" in txt and "101 points de 0.30 à 4.30 mm" in txt
-    assert "Carte de torsion" in txt
     twist = pg.locator(".cal-row", has_text="Carte de torsion")
     assert "à faire" in twist.inner_text()
     assert twist.locator("button").get_attribute("title") == "INDX_CAL_SCANNER_TWIST CONFIRM=1"
-    assert "Utiliser le scanner" in txt                    # print start meshes with the load cell
+    assert pg.locator("#cal-list button", has_text="Utiliser le scanner").count() == 1   # load cell mesh
     # motion
     assert "mzv 54.2 Hz" in txt and "scanner_110" in txt
-    # resonance_tester has no status object: found in the config
     shaper = pg.locator(".cal-row", has_text="Input shaper")
     assert "fait" in shaper.inner_text()
-    # phase correction: calibrated, not enabled
     pc = pg.locator(".cal-row", has_text="Correction de phase")
     assert "pas activée" in pc.inner_text()
     assert pc.locator("button").get_attribute("title") == "PHASE_CORRECTION_ENABLE"
-    # SAVE_CONFIG pending
-    assert "attendent SAVE_CONFIG" in txt
-    # filaments: the loaded ABS first
-    rows = pg.locator(".cal-row", has_text="(chargé)")
-    assert "ABS (chargé)" in rows.first.inner_text()
-    assert "à faire" in pg.inner_text("#cal-count") or "à faire" in pg.inner_text("#cal-summary")
-    # retraction and temperature tests: commands behind a confirmation
-    first = rows.first
-    assert "Rétraction pas mesurée" in first.inner_text()
-    assert first.locator("button", has_text="rétraction").get_attribute("title") == \
-        "INDX_RETRACT_TEST FILAMENT=ABS"
-    assert first.locator("button", has_text="températures").get_attribute("title") == \
-        "INDX_FLOW_TEMPS FILAMENT=ABS"
-    # they open their form in the Measure tab, with the filament
-    first.locator("button", has_text="rétraction").click()
-    assert pg.input_value("#form-retract input[name=FILAMENT]") == "ABS"
-    pg.click("#tab-btn-calib")
-    # a missing filament measurement opens the measure form with that filament
-    rows.first.locator("button", has_text="débit").click()
-    assert pg.input_value("#form-flow input[name=FILAMENT]") == "ABS"
+    # chamber and fans
+    env = pg.locator(".cal-card", has_text="Enceinte et ventilateurs").inner_text()
+    assert "temperature_sensor chamber" in env and "min_power 0.2" in env
+    # the filaments are on their own page
+    assert "Filaments (Auto PA)" not in txt
+    # SAVE_CONFIG pending, and the count in the menu
+    assert "attendent SAVE_CONFIG" in pg.inner_text("#cal-pending")
+    assert pg.inner_text("#cal-count").strip() == "2"
     # a command goes through the confirm dialog
-    pg.click("#tab-btn-calib")
-    twist = pg.locator(".cal-row", has_text="Carte de torsion")
     twist.locator("button").click()
     assert "INDX_CAL_SCANNER_TWIST CONFIRM=1" in pg.inner_text("#dlg")
     pg.click("#dlg button[value=cancel]")
     assert not errors, errors
 
 
-def test_profiles_table_shows_retraction(server, browser):
+def test_filament_values_show_retraction(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#prof-list table")
-    assert "Rétraction" in pg.inner_text("#prof-list tr")
+    _nav(pg, "filaments/PETG/results")
+    pg.wait_for_selector("#fil-detail .kv")
+    kv = pg.inner_text("#fil-detail .kv")
+    assert re.search(r"Rétraction\n\d\.\d\d mm à 35 mm/s", kv)
+    assert len(pg.query_selector_all("#fil-detail .row.link")) >= 3     # its measurements
+    pg.click("#fil-detail .row.link >> nth=0")
+    pg.wait_for_selector("#page-results:not([hidden]) .res-item[aria-current=true]")
+    assert "PETG" in pg.inner_text(".res-item[aria-current=true]")
     assert not errors, errors
 
 
@@ -273,12 +327,13 @@ def test_orca_profile_math(server, browser):
 def test_orca_button_downloads_profile(server, browser):
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-calib")                  # loads Klipper's config (the fan)
-    pg.wait_for_selector("#cal-list .cal-row, #cal-list div", timeout=10000)
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#prof-list table", timeout=10000)
-    row = pg.locator("#prof-list tr", has_text="PETG")
-    row.get_by_role("button", name="Orca").click()
+    _nav(pg, "printer")                         # Klipper's config (the fan) is read
+    pg.wait_for_selector("#cal-list .cal-row", timeout=10000)
+    _nav(pg, "filaments/PETG/orca")
+    pg.wait_for_selector("#fil-detail table.orca-rows")
+    assert "Generic PETG @System" in pg.inner_text("#fil-detail")
+    assert "pas encore téléchargé" in pg.inner_text("#fil-detail")
+    pg.click("#fil-detail button:has-text('Télécharger le .json')")
     pg.wait_for_selector("#dlg[open] table.orca-rows")
     text = pg.inner_text("#dlg")
     assert "PETG INDX Auto PA" in text and "Generic PETG @System" in text
@@ -288,12 +343,13 @@ def test_orca_button_downloads_profile(server, browser):
         pg.click("#dlg-ok")
     d = dl.value
     assert d.suggested_filename == "PETG INDX Auto PA.json"
-    import json
     data = json.loads(open(d.path(), encoding="utf-8").read())
     assert data["from"] == "User" and data["fan_min_speed"] == ["6"]   # (0.25 - 0.2) / 0.8
     # a user preset as Orca writes it: no system-profile keys, or the import is refused
     for key in ("type", "instantiation", "compatible_printers", "setting_id", "filament_id"):
         assert key not in data, key
+    # the final step knows it was downloaded
+    pg.wait_for_function("document.querySelector('#fil-detail').innerText.includes('à jour (téléchargé le')")
     assert not errors, errors
 
 
@@ -367,8 +423,7 @@ def test_ofd_search_and_brand_helpers(server, browser):
 def test_brand_picked_in_the_dialog(server, browser):
     errors = []
     pg = _page(browser, _ofd_url(server), errors)
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#prof-list table", timeout=10000)
+    _nav(pg, "filaments")
     pg.click("#btn-new-profile")
     pg.fill("#dlg input[name=BRAND_Q]", "sunlu pla")
     pg.wait_for_selector("#dlg .brand-hit", timeout=10000)
@@ -382,12 +437,13 @@ def test_brand_picked_in_the_dialog(server, browser):
     assert pg.input_value("#dlg input[name=TEMP]") == "220"
     pg.fill("#dlg input[name=TEMP]", "245")                        # above the range
     pg.click("#dlg-ok")
-    pg.wait_for_function("document.querySelector('#prof-list').innerText.includes('SUNLU_PLA+_2.0')",
-                         timeout=10000)
-    row = pg.locator("#prof-list tr", has_text="SUNLU_PLA+_2.0")
-    assert "SUNLU PLA+ 2.0" in row.inner_text() and "hors plage" in row.inner_text()
+    pg.wait_for_function("document.querySelector('#fil-detail h1') && "
+                         "document.querySelector('#fil-detail h1').innerText === 'SUNLU_PLA+_2.0'", timeout=10000)
+    head = pg.inner_text("#fil-detail .fil-head")
+    assert "SUNLU PLA+ 2.0" in head and "hors plage" in head
     # the Orca export inherits the brand's profile and keeps the manufacturer's values
-    row.get_by_role("button", name="Orca").click()
+    pg.click("#fil-detail .tab[data-tab=orca]")
+    pg.click("#fil-detail button:has-text('Télécharger le .json')")
     pg.wait_for_selector("#dlg[open] table.orca-rows")
     text = pg.inner_text("#dlg")
     assert "SUNLU PLA+ 2.0 @System (marque)" in pg.inner_html("#dlg select[name=PARENT]")
@@ -395,7 +451,6 @@ def test_brand_picked_in_the_dialog(server, browser):
     pg.select_option("#dlg select[name=PARENT]", "Generic PLA @System")
     with pg.expect_download() as dl:
         pg.click("#dlg-ok")
-    import json
     data = json.loads(open(dl.value.path(), encoding="utf-8").read())
     assert data["inherits"] == "Generic PLA @System" and data["filament_vendor"] == ["SUNLU"]
     assert data["nozzle_temperature"] == ["245"] and data["filament_density"] == ["1.23"]
@@ -405,7 +460,7 @@ def test_brand_picked_in_the_dialog(server, browser):
 def test_orca_check_gcode_and_dropped_preset(server, browser, tmp_path):
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
+    _nav(pg, "orca")
     pg.wait_for_selector("#chk-files .chk-file", timeout=10000)
     assert "benchy_SUNLU_PLA.gcode" in pg.inner_text("#chk-files")
     pg.locator("#chk-files .chk-file", has_text="benchy").get_by_role("button", name="Comparer").click()
@@ -448,34 +503,31 @@ def test_english_page_and_language_button(server, browser):
     messages; a browser without a choice follows the printer."""
     errors = []
     pg = _page(browser, server, errors)
-    assert pg.inner_text("#tab-btn-measure").strip() == "Mesurer"
+    assert pg.inner_text("#nav-results").strip().startswith("Mesures")
     assert pg.inner_text("#btn-lang").strip() == "EN"
     assert pg.evaluate("document.documentElement.lang") == "fr"
     pg.click("#btn-lang")
     pg.wait_for_selector("#st-conn.on", timeout=10000)
     pg.wait_for_function("document.documentElement.lang === 'en'", timeout=10000)
-    assert pg.inner_text("#tab-btn-measure").strip() == "Measure"
-    assert pg.inner_text("#tab-btn-profiles").startswith("Profiles")
+    assert pg.inner_text("#nav-results").strip().startswith("Measurements")
+    assert pg.inner_text("#nav-printer").strip().startswith("Printer")
     assert pg.inner_text("#btn-lang").strip() == "FR"
-    assert "Start the measurement" in pg.inner_text("#form-flow")
+    assert "Klipper ready" in pg.inner_text("#st-conn")
     # text built by the script
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#tab-profiles:not([hidden])")
-    assert "Nozzle" in pg.inner_text("#tab-profiles")
-    pg.click("#tab-btn-results")
+    _nav(pg, "filaments/PETG")
+    pg.wait_for_selector("#fil-detail .step")
+    detail = pg.inner_text("#fil-detail")
+    assert "Nozzle" in detail and "Load the filament" in detail and "Final Orca profile" in detail
+    assert "Check a print" in detail and "Why this order" in detail
+    _nav(pg, "results")
     pg.wait_for_selector(".res-item", timeout=10000)
     pa = [it for it in pg.query_selector_all(".res-item") if "PA" in it.inner_text()]
     pa[0].click()
     pg.wait_for_selector("text=Median cycle")
-    assert "Recommended K" in pg.inner_text("#tab-results")
-    # the guided path in English
-    pg.click("#tab-btn-profiles")
-    pg.click("#btn-wizard")
-    pg.wait_for_selector("#wizard:not([hidden])")
-    assert "New filament path" in pg.inner_text("#wizard")
-    assert "Identify the filament" in pg.inner_text("#wizard .wiz-step.current")
-    assert "Final Orca profile" in pg.inner_text("#wizard")
-    pg.click("#wiz-close")
+    assert "methods agree" in pg.inner_text("#res-detail") and "technical details" in pg.inner_text("#res-detail").lower()
+    _nav(pg, "settings")
+    assert pg.get_attribute("#set-lang .seg-btn[data-lang=en]", "aria-pressed") == "true"
+    pg.close()             # or it would set the printer back to English below
 
     # a new browser, no choice yet: it follows the printer (English)
     pg2 = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -483,12 +535,13 @@ def test_english_page_and_language_button(server, browser):
     pg2.goto(server)
     pg2.wait_for_function("document.documentElement.lang === 'en'", timeout=15000)
     pg2.wait_for_selector("#st-conn.on", timeout=10000)
-    assert pg2.inner_text("#tab-btn-measure").strip() == "Measure"
-    # back to French, for the page and the printer
-    pg2.click("#btn-lang")
+    assert pg2.inner_text("#nav-home").strip() == "Home"
+    # back to French from Réglages, for the page and the printer
+    _nav(pg2, "settings")
+    pg2.click("#set-lang .seg-btn[data-lang=fr]")
     pg2.wait_for_function("document.documentElement.lang === 'fr'", timeout=10000)
     pg2.wait_for_selector("#st-conn.on", timeout=10000)
-    assert pg2.inner_text("#tab-btn-measure").strip() == "Mesurer"
+    assert pg2.inner_text("#nav-home").strip() == "Accueil"
     pg2.wait_for_timeout(1500)
     pg3 = _page(browser, server, errors)
     pg3.wait_for_timeout(1500)
@@ -496,14 +549,73 @@ def test_english_page_and_language_button(server, browser):
     assert not errors, errors
 
 
+def test_theme_light_dark_and_mainsail(server, browser):
+    """Dark like Mainsail by default; the app bar button picks light or dark
+    for this browser; "like Mainsail" follows its mode and primary colour."""
+    errors = []
+    pg = _page(browser, server, errors)
+    assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
+    bg = pg.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert bg == "rgb(18, 18, 18)"                                  # Mainsail's background
+    pg.click("#btn-theme")
+    assert pg.evaluate("document.documentElement.dataset.theme") == "light"
+    pg.reload()
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    assert pg.evaluate("document.documentElement.dataset.theme") == "light"
+    _nav(pg, "settings")
+    assert pg.get_attribute("#set-theme .seg-btn[data-theme=light]", "aria-pressed") == "true"
+    # Mainsail set to light with a pink primary colour, in Moonraker's database
+    pg.evaluate("""() => new Promise(res => { const ws = new WebSocket('ws://' + location.host + '/websocket');
+        ws.onopen = () => ws.send(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'server.database.post_item',
+            params: {namespace: 'mainsail', key: 'uiSettings', value: {mode: 'light', primary: '#e91e63'}}}));
+        ws.onmessage = () => { ws.close(); res(); }; })""")
+    pg.click("#set-theme .seg-btn[data-theme=dark]")
+    assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
+    pg.click("#set-theme .seg-btn[data-theme=mainsail]")
+    pg.reload()
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.wait_for_function("document.documentElement.dataset.theme === 'light'", timeout=5000)
+    css = pg.evaluate("""() => { const s = getComputedStyle(document.documentElement);
+        return [s.getPropertyValue('--primary').trim(), s.getPropertyValue('--primary-fill').trim(),
+                s.getPropertyValue('--primary-ink').trim()]; }""")
+    assert css[0] == "#e91e63"
+    # white on the filled buttons, links on white: readable
+    assert pg.evaluate("c => IapTheme.contrast(c, '#ffffff')", css[1]) >= 4.5
+    assert pg.evaluate("c => IapTheme.contrast(c, '#ffffff')", css[2]) >= 4.5
+    _nav(pg, "settings")
+    assert "#e91e63" in pg.inner_text("#set-theme-hint")
+    # back to Mainsail's defaults for the other tests
+    pg.evaluate("""() => new Promise(res => { const ws = new WebSocket('ws://' + location.host + '/websocket');
+        ws.onopen = () => ws.send(JSON.stringify({jsonrpc: '2.0', id: 1, method: 'server.database.post_item',
+            params: {namespace: 'mainsail', key: 'uiSettings', value: {}}}));
+        ws.onmessage = () => { ws.close(); res(); }; })""")
+    assert not errors, errors
+
+
+def test_phone_layout(server, browser):
+    errors = []
+    pg = browser.new_page(viewport={"width": 390, "height": 844})
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(server + "#filaments/PETG")
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.wait_for_selector("#fil-detail .step")
+    nav = pg.locator(".sidenav").bounding_box()
+    assert nav["y"] > 700 and nav["width"] >= 380                 # a bar at the bottom
+    assert not pg.is_visible(".fil-side") and pg.is_visible("#fil-detail .back")
+    pg.click("#fil-detail .back")
+    pg.wait_for_selector(".fil-side", state="visible")
+    assert pg.evaluate("document.documentElement.scrollWidth") <= 390
+    assert not errors, errors
+
+
 def test_wizard_step_states(server, browser):
-    """The guided path: each step's state from the profile alone."""
+    """The steps of a filament: each one's state from the profile alone."""
     errors = []
     pg = _page(browser, server, errors)
     r = pg.evaluate("""() => {
       const W = window.IAP;
-      const st = (p, mem, loaded) => W.wizardSteps('X', p, {loaded: loaded || {}, temp: p && p.temp ? [p.temp, 'profil'] : null,
-                                                             mem: mem || {skip: {}}});
+      const st = (p, mem, loaded, check) => W.wizardSteps('X', p, {loaded: loaded || {}, temp: p && p.temp ? [p.temp, 'profil'] : null,
+                                                             mem: mem || {skip: {}}, check: check || null});
       const ids = s => s.map(x => x.id + ':' + x.state).join(' ');
       const none = st(null);
       const fresh = {material: 'PLA', temp: 210, nozzle: 0.4};
@@ -511,66 +623,77 @@ def test_wizard_step_states(server, browser):
                     flow: {max_flow: 20, temp: 215}, pa: {k: 0.04, temp: 215}, retract: {length: 0.6},
                     flow_ratio: {value: 0.98}};
       const sig = W.orcaSig(full);
+      const L = {material: 'PLA', tool: 0};
       return {
         none: ids(none), nonePreview: none.slice(1).every(x => x.preview),
-        fresh: ids(st(fresh)), freshCur: W.wizardCurrent(st(fresh, null, {material: 'PLA', tool: 0})),
+        fresh: ids(st(fresh)), freshCur: W.wizardCurrent(st(fresh, null, L)),
         skipped: ids(st(fresh, {skip: {temps: true, load: true}})),
-        full: ids(st(full, {skip: {}, sig: sig, sigDate: '2026-12-15'}, {material: 'PLA', tool: 0})),
-        fullCur: W.wizardCurrent(st(full, {skip: {}, sig: sig}, {material: 'PLA', tool: 0})),
-        hotter: ids(st(Object.assign({}, full, {temp: 225}), {skip: {}, sig: sig}, {material: 'PLA', tool: 0})),
+        full: ids(st(full, {skip: {}, sig: sig, sigDate: '2026-12-15'}, L)),
+        fullCur: W.wizardCurrent(st(full, {skip: {}, sig: sig}, L)),
+        checked: ids(st(full, {skip: {}, sig: sig}, L, {file: 'a.gcode', profile: 'X', differences: 0})),
+        toFix: ids(st(full, {skip: {}, sig: sig}, L, {file: 'a.gcode', profile: 'X', differences: 2})),
+        other: ids(st(full, {skip: {}, sig: sig}, L, {file: 'a.gcode', profile: 'Y', differences: 2})),
+        hotter: ids(st(Object.assign({}, full, {temp: 225}), {skip: {}, sig: sig}, L)),
       };
     }""")
     assert r["none"].startswith("ident:todo") and r["nonePreview"]
     assert r["fresh"] == ("ident:ok load:todo temps:opt flow:todo pa:todo retract:opt "
-                          "ratio:opt final:todo")
+                          "ratio:opt final:todo check:opt")
     assert r["freshCur"] == 2            # loaded: the temperature comes next
     assert "load:ok temps:skip flow:todo" in r["skipped"]
-    assert r["full"] == ("ident:ok load:ok temps:ok flow:ok pa:ok retract:ok ratio:ok final:ok")
-    assert r["fullCur"] == -1
+    assert r["full"] == ("ident:ok load:ok temps:ok flow:ok pa:ok retract:ok ratio:ok final:ok check:opt")
+    assert r["fullCur"] == -1            # ready: the print check is optional
+    assert r["checked"].endswith("check:ok") and r["toFix"].endswith("check:redo")
+    assert r["other"].endswith("check:opt")          # a check of another profile
     # the profile temperature changed: flow and K to redo, Orca profile out of date
-    assert "flow:redo pa:redo" in r["hotter"] and r["hotter"].endswith("final:redo")
+    assert "flow:redo pa:redo" in r["hotter"] and "final:redo" in r["hotter"]
     assert not errors, errors
 
 
 def test_wizard_new_filament(server, browser):
-    """Create a profile from the path, confirm the load, skip a step, run a
-    measurement, and find the path again after a reload."""
+    """Create a profile from the Filaments page, confirm the load, skip a
+    step, run a measurement from its step, and find the steps after a reload."""
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
-    pg.click("#btn-wizard")
-    pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=ident]")
-    assert len(pg.query_selector_all("#wizard .wiz-step.preview")) == 7
-    pg.click("#wizard .wiz-step.current button.primary")
+    _nav(pg, "filaments")
+    pg.wait_for_selector("#fil-detail .step.preview")
+    assert len(pg.query_selector_all("#fil-detail .step.preview")) == 8
+    pg.click("#fil-detail button.primary:has-text('Créer le profil')")
     pg.fill("#dlg-body input[name=NAME]", "wiz pla")
     pg.fill("#dlg-body input[name=MATERIAL]", "PLA")
     pg.fill("#dlg-body input[name=TEMP]", "215")
     pg.click("#dlg-ok")
-    pg.wait_for_selector("#wizard .wiz-step.current[data-step=load]", timeout=10000)
-    assert pg.input_value("#wiz-profile") == "WIZ_PLA"
-    assert "215 °C" in pg.inner_text("#wizard .wiz-step[data-step=ident]")
+    pg.wait_for_selector("#fil-detail .step.current.open[data-step=load]", timeout=10000)
+    assert pg.evaluate("location.hash") == "#filaments/WIZ_PLA"
+    assert "215 °C" in pg.inner_text("#fil-detail .fil-head")
     # the INDX says ABS is loaded: confirm by hand
-    pg.click("#wizard .wiz-step.current button.primary")
-    pg.wait_for_selector("#wizard .wiz-step.current[data-step=temps]")
-    pg.click("#wizard .wiz-step.current button:has-text('Passer')")
-    pg.wait_for_selector("#wizard .wiz-step.current[data-step=flow]")
-    assert "passé" in pg.inner_text("#wizard .wiz-step[data-step=temps]")
-    # run the max flow from the path: the confirmation warns about ABS
-    pg.click("#wizard .wiz-step.current button.primary")
+    pg.click("#fil-detail .step.current .step-body button.primary")
+    pg.wait_for_selector("#fil-detail .step.current.open[data-step=temps]")
+    pg.click("#fil-detail .step.current button:has-text('Passer')")
+    pg.wait_for_selector("#fil-detail .step.current.open[data-step=flow]")
+    assert "passé" in pg.inner_text("#fil-detail .step[data-step=temps]")
+    # the max flow from its step: the form is there, the confirmation warns about ABS
+    assert pg.input_value("#fil-detail .step.current input[name=TEMP]") == "215"
+    assert "paliers" in pg.inner_text("#fil-detail .step.current .estimate")
+    pg.click("#fil-detail .step.current .step-form-go")
     body = pg.inner_text("#dlg-body")
     assert "INDX_MAX_FLOW FILAMENT=WIZ_PLA TEMP=215" in body and "ABS" in body
     pg.click("#dlg-ok")
     pg.wait_for_selector("#run:not([hidden])", timeout=5000)
     assert "Débit max · WIZ_PLA" in pg.inner_text("#run-title")
-    pg.wait_for_selector("#wizard .wiz-step.current[data-step=pa]", timeout=60000)
-    assert "mm³/s à 215 °C" in pg.inner_text("#wizard .wiz-step[data-step=flow]")
-    # kept in the browser
+    pg.wait_for_selector("#fil-detail .step.current[data-step=pa]", timeout=60000)
+    assert "mm³/s à 215 °C" in pg.inner_text("#fil-detail .step[data-step=flow]")
+    pg.wait_for_selector(".toast button:has-text('Voir la mesure')")
+    # a step opens and closes on its title
+    pg.click("#fil-detail .step[data-step=flow] .step-head")
+    pg.wait_for_selector("#fil-detail .step.open[data-step=flow] .mform")
+    pg.click("#fil-detail .step[data-step=flow] .step-head")
+    pg.wait_for_selector("#fil-detail .step.open", state="detached")
+    # the address keeps the page
     pg.reload()
     pg.wait_for_selector("#st-conn.on", timeout=10000)
-    pg.click("#tab-btn-profiles")
-    pg.wait_for_selector("#wizard:not([hidden]) .wiz-step.current[data-step=pa]", timeout=10000)
-    pg.click("#wiz-close")
-    assert pg.is_hidden("#wizard")
+    pg.wait_for_selector("#fil-detail .step.current.open[data-step=pa]", timeout=10000)
+    assert "3/8" in pg.inner_text("#fil-nav .fil-item[data-name=WIZ_PLA]")     # loaded, skipped, flow
     assert not errors, errors
 
 
@@ -579,10 +702,9 @@ def test_flow_ratio_test_from_the_path(server, browser):
     it through Moonraker, pick the smoothest block."""
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
-    pg.click("#btn-wizard")
-    pg.select_option("#wiz-profile", "PLA")
-    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Préparer le test')")
+    _nav(pg, "filaments/PLA")
+    pg.click("#fil-detail .step[data-step=ratio] .step-head")
+    pg.click("#fil-detail .step[data-step=ratio] button:has-text('Préparer le test')")
     pg.wait_for_selector("#dlg[open] .ft-gcode", timeout=8000)
     # found in the newest Orca G-code of the printer
     pg.click("#dlg .ft-gcode summary")
@@ -601,24 +723,24 @@ def test_flow_ratio_test_from_the_path(server, browser):
     pg.click("#dlg-ok")                 # print now
     pg.wait_for_function("window.IAP.state.print_stats.state === 'printing'", timeout=5000)
     assert pg.evaluate("window.IAP.state.print_stats.filename") == "indx_flow_ratio_PLA.gcode"
-    pg.wait_for_selector("#wizard .wiz-step[data-step=ratio] button:has-text('Choisir le meilleur bloc')")
-    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Choisir le meilleur bloc')")
+    btn = "#fil-detail .step[data-step=ratio] button:has-text('Choisir le meilleur bloc')"
+    pg.wait_for_selector(btn)
+    pg.click(btn)
     pg.wait_for_selector("#dlg[open] .ft-block")
     assert pg.is_disabled("#dlg-ok")
     pg.click("#dlg .ft-block[data-n='6']")
     assert "0.985" in pg.inner_text("#dlg .ft-choice")        # 0.96 + 5 x 0.005
     pg.click("#dlg-ok")
     pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PLA.flow_ratio || {}).value === 0.985", timeout=5000)
-    assert "bloc 6" in pg.inner_text("#wizard .wiz-step[data-step=ratio]")
-    # what was pasted is shown the next time
-    pg.click("#wizard .wiz-step[data-step=ratio] button:has-text('Refaire le test')")
-    pg.wait_for_selector("#dlg[open] .ft-gcode[open]", timeout=8000)
-    assert pg.input_value("#dlg textarea[name=FT_END]") == "PRINT_END"
-    pg.check("#dlg input[name=FT_RESET]")
-    pg.click("#dlg-ok")
-    pg.wait_for_selector("#dlg[open] .ft-bed", timeout=10000)
-    assert "INDX_PRINT_START BED=60" in pg.inner_text("#dlg-body")
-    pg.click("#dlg button:has-text('Annuler')")
+    pg.wait_for_function("document.querySelector('#fil-detail .step[data-step=ratio]').innerText.includes('bloc 6')")
+    # the Orca page shows what was pasted, and can go back to Orca's
+    _nav(pg, "orca")
+    pg.wait_for_selector("#ft-end", timeout=8000)
+    assert pg.input_value("#ft-end") == "PRINT_END" and "collé dans cette page" in pg.inner_text("#ft-gcode-box")
+    pg.click("#btn-ft-reset")
+    pg.wait_for_function("document.querySelector('#ft-start') && document.querySelector('#ft-start').value.startsWith('INDX_PRINT_START')",
+                         timeout=8000)
+    assert pg.query_selector("#btn-ft-reset") is None
     assert not errors, errors
 
 
@@ -627,10 +749,10 @@ def test_results_filter_and_retraction(server, browser):
     detail and can go into the profile."""
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-results")
+    pg.click("#nav-results")
     pg.wait_for_selector(".res-filter")
-    assert pg.inner_text(".seg-btn[data-kind=retract]").startswith("Rétraction")
-    pg.click(".seg-btn[data-kind=retract]")
+    assert pg.inner_text(".res-filter .seg-btn[data-kind=retract]").lower().startswith("rétraction")
+    pg.click(".res-filter .seg-btn[data-kind=retract]")
     pg.wait_for_selector(".seg-btn[data-kind=retract][aria-pressed=true]")
     items = pg.query_selector_all(".res-item")
     assert items and all("Rétr." in it.inner_text() for it in items)
@@ -639,66 +761,67 @@ def test_results_filter_and_retraction(server, browser):
     # kept after a reload
     pg.reload()
     pg.wait_for_selector("#st-conn.on", timeout=10000)
-    pg.click("#tab-btn-results")
     pg.wait_for_selector(".seg-btn[data-kind=retract][aria-pressed=true]")
     # the filament filter
-    pg.click(".seg-btn[data-kind=all]")
+    pg.click(".res-filter .seg-btn[data-kind=all]")
     pg.select_option(".res-fil", "PLA")
     names = [it.inner_text() for it in pg.query_selector_all(".res-item")]
     assert names and all("PLA" in n for n in names)
-    pg.click(".seg-btn[data-kind=retract]")
+    pg.click(".res-filter .seg-btn[data-kind=retract]")
     assert "Aucune mesure de ce type" in pg.inner_text("#res-list")
     pg.select_option(".res-fil", "")
-    pg.click(".seg-btn[data-kind=retract]")
+    pg.click(".res-filter .seg-btn[data-kind=retract]")
     pg.click("#res-detail button:has-text('Mettre dans le profil')")
     pg.click("#dlg-ok")
     pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PETG.retract || {}).source === 'manuel'", timeout=5000)
-    pg.click(".seg-btn[data-kind=all]")
+    pg.click(".res-filter .seg-btn[data-kind=all]")
     assert not errors, errors
 
 
-def test_measure_tab_has_every_calibration(server, browser):
-    """Measure: temperatures, max flow, PA, retraction and the printed flow
-    ratio test, in that order; a retraction started from the page."""
+def test_free_measurement_every_kind(server, browser):
+    """Mesure libre: temperatures, max flow, PA, retraction and the printed
+    flow ratio test; a retraction started from it."""
     errors = []
     pg = _page(browser, server, errors)
-    ids = pg.evaluate("Array.from(document.querySelectorAll('#tab-measure form')).map(f => f.id)")
-    assert ids == ["form-temps", "form-flow", "form-pa", "form-retract", "form-ratio"]
-    pg.fill("#form-retract input[name=FILAMENT]", "petg")
-    pg.fill("#form-retract input[name=SPEED]", "40")
-    pg.click("#form-retract button[type=submit]")
-    assert "INDX_RETRACT_TEST SPEED=40 FILAMENT=petg" in pg.inner_text("#dlg-body")
+    _free(pg, "retract")
+    kinds = pg.evaluate("Array.from(document.querySelectorAll('#dlg .seg-btn')).map(b => b.dataset.kind)")
+    assert kinds == ["temps", "flow", "pa", "retract", "ratio"]
+    pg.fill("#dlg input[name=FILAMENT]", "petg")
+    pg.fill("#dlg input[name=SPEED]", "40")
     pg.click("#dlg-ok")
-    pg.wait_for_selector("#tab-results:not([hidden])", timeout=60000)
-    assert "Rétraction · PETG" in pg.inner_text("#res-detail")
-    # the flow ratio card opens the preparation
-    pg.click("#tab-btn-measure")
-    pg.fill("#form-ratio input[name=FILAMENT]", "PLA")
-    pg.click("#form-ratio button[type=submit]")
+    pg.wait_for_selector("#dlg[open] #dlg-body code")
+    assert "INDX_RETRACT_TEST FILAMENT=petg SPEED=40" in pg.inner_text("#dlg-body")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#page-results:not([hidden])", timeout=60000)
+    pg.wait_for_function("document.querySelector('#res-detail').innerText.includes('Rétraction · PETG')", timeout=10000)
+    # the flow ratio opens the preparation
+    _free(pg, "ratio")
+    pg.fill("#dlg input[name=FILAMENT]", "PLA")
+    pg.click("#dlg-ok")
     pg.wait_for_selector("#dlg[open] .ft-gcode", timeout=8000)
     pg.click("#dlg button:has-text('Annuler')")
     assert not errors, errors
 
 
 def test_wizard_nozzle_and_reopen(server, browser):
-    """The path opens from a profile row; the nozzle is chosen in it, and a
-    measurement made with another nozzle is to redo."""
+    """The nozzle is chosen in a filament's header; a measurement made with
+    another nozzle is to redo."""
     errors = []
     pg = _page(browser, server, errors)
-    pg.click("#tab-btn-profiles")
-    pg.click("#prof-list tr:has-text('PETG') button:has-text('Parcours')")
-    pg.wait_for_selector("#wizard:not([hidden])")
-    assert pg.input_value("#wiz-profile") == "PETG"
-    assert "buse 0.40 mm" in pg.inner_text("#wizard .wiz-step[data-step=ident]")
-    pg.select_option("#wizard select[name=WIZ_NOZZLE]", "0.6")
+    pg.click("#nav-filaments")
+    pg.click("#fil-nav .fil-item[data-name=PETG]")
+    pg.wait_for_selector("#fil-detail select[name=WIZ_NOZZLE]")
+    assert pg.input_value("#fil-detail select[name=WIZ_NOZZLE]") == "0.4"
+    pg.select_option("#fil-detail select[name=WIZ_NOZZLE]", "0.6")
     pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.nozzle === 0.6", timeout=5000)
-    pg.wait_for_selector("#wizard .wiz-step[data-step=pa].redo", timeout=5000)
-    assert "buse 0.40 (profil 0.60)" in pg.inner_text("#wizard .wiz-step[data-step=pa]")
-    assert "a une buse de 0.40 mm, le profil est pour 0.60 mm" in pg.inner_text("#wizard .wiz-step[data-step=load]")
-    pg.click("#wizard .wiz-step[data-step=pa] button:has-text('Lancer')")
+    pg.wait_for_selector("#fil-detail .step[data-step=pa].redo", timeout=5000)
+    assert "buse 0.40 (profil 0.60)" in pg.inner_text("#fil-detail .step[data-step=pa]")
+    assert "a une buse de 0.40 mm, le profil est pour 0.60 mm" in pg.inner_text("#fil-detail .step[data-step=load]")
+    pg.click("#fil-detail .step[data-step=pa] .step-head")
+    assert "La mesure ne vaudra pas pour ce profil" in pg.inner_text("#fil-detail .step[data-step=pa] .warn-box")
+    pg.click("#fil-detail .step[data-step=pa] .step-form-go")
     assert "La mesure ne vaudra pas pour ce profil" in pg.inner_text("#dlg-body")
     pg.click("#dlg button:has-text('Annuler')")
-    pg.select_option("#wizard select[name=WIZ_NOZZLE]", "0.4")
+    pg.select_option("#fil-detail select[name=WIZ_NOZZLE]", "0.4")
     pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.nozzle === 0.4", timeout=5000)
-    pg.click("#wiz-close")
     assert not errors, errors
