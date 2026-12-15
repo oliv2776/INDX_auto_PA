@@ -61,6 +61,7 @@
    - [Onglet Résultats](#onglet-résultats)
    - [Onglet Calibrations](#onglet-calibrations)
    - [Comment elle fonctionne](#comment-elle-fonctionne)
+   - [Français ou anglais](#français-ou-anglais)
 9. [Avec l'INDX Suite](#avec-lindx-suite)
 
 **Partie 5 : Outils pour la tête INDX**
@@ -1013,6 +1014,46 @@ Moonraker :
 Aucune bibliothèque externe : elle marche sans accès à Internet, sauf la
 recherche de marque (l'Open Filament Database, lue par le navigateur).
 
+### Français ou anglais
+
+L'interface et les messages de la console sont en français par défaut. Le
+bouton **EN** du bandeau passe la page en anglais (il devient **FR** pour
+revenir) :
+
+* le choix est gardé dans le navigateur ;
+* il est envoyé à l'imprimante (`INDX_AUTO_PA_LANGUAGE`), donc les messages
+  de la console, les rapports HTML et les messages des greffons
+  (`INDX_CHAMBER_SOAK`, `INDX_EDDY_CHECK`, `SET_INDX_HEATSINK_SPEED`)
+  passent aussi en anglais ;
+* un navigateur qui n'a encore rien choisi prend la langue de l'imprimante.
+
+Sans la page :
+
+```
+INDX_AUTO_PA_LANGUAGE LANG=en     # messages en anglais
+INDX_AUTO_PA_LANGUAGE LANG=fr     # retour au français
+INDX_AUTO_PA_LANGUAGE             # langue actuelle
+```
+
+Le choix est enregistré dans `config/indx_auto_pa/settings.json` et tient
+après un redémarrage. Sans ce fichier, c'est l'option `language:` de
+`[indx_auto_pa]` (`fr` par défaut) qui décide :
+
+```ini
+[indx_auto_pa]
+language: en
+```
+
+Les noms des commandes et de leurs paramètres ne changent pas. Une mesure
+faite en français garde ses notes en français dans son rapport HTML ; la
+page traduit celles qu'elle reconnaît.
+
+Les textes anglais sont dans `web/i18n_en.js` : une seule liste « texte
+français → texte anglais », lue par la page et par les greffons. Pour
+corriger une traduction, change la valeur anglaise ; le test
+`tests/test_i18n.py` vérifie que chaque texte du code y est, avec les mêmes
+`%s` / `%d` dans le même ordre.
+
 ## Avec l'INDX Suite
 
 Avec l'installation complète de l'INDX Suite, ajoute
@@ -1363,6 +1404,7 @@ l'attente surveille.
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | attend que l'enceinte atteigne la température du matériau ([détails](#attente-de-lenceinte-indx_chamber_soak)), avec `[indx_chamber_soak]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | ventilateur de l'outil, jusqu'au prochain redémarrage ([détails](#ventilateur-de-loutil-indx_heatsink_speed)) |
+| `INDX_AUTO_PA_LANGUAGE [LANG=fr\|en]` | langue des messages de la console et des rapports ([détails](#français-ou-anglais)) |
 
 Macros de `indx_auto_pa.cfg`, visibles dans le panneau des macros de
 Mainsail : `AUTO_PA` (= `INDX_AUTO_PA`) et `MAX_FLOW` (= `INDX_MAX_FLOW`),
@@ -1413,6 +1455,7 @@ défaut.
 | `park_z` | 50 | hauteur de la mesure (mm) |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
 | `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
+| `language` | fr | langue des messages et des rapports, `fr` ou `en`. Le bouton de la page et `INDX_AUTO_PA_LANGUAGE` passent devant ([détails](#français-ou-anglais)) |
 
 ### Section [indx_heatsink_speed]
 
@@ -1464,6 +1507,7 @@ Pour une valeur de mesure, du plus fort au plus faible :
 | `defaults` | valeurs utilisées quand un paramètre manque |
 | `has_load_cell` | cellule de charge trouvée |
 | `results_path` | dossier des résultats, relatif au dossier de config |
+| `language` | langue des messages : `fr` ou `en` |
 | `last_temps`, `last_retract` | derniers `INDX_FLOW_TEMPS` (températures, débits, choix) et `INDX_RETRACT_TEST` |
 | `last_check` | dernier `INDX_AUTO_PA_CHECK` : `file`, `orca_profile`, `profile`, `rows` (`key`, `orca`, `measured`, `state`, `advice`), `differences` |
 | `profiles` | les profils, par nom : `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
@@ -1706,8 +1750,9 @@ certains ventilateurs ne démarrent pas.
 | `klipper_extras/indx_heatsink_speed.py` | greffon du ventilateur de l'outil |
 | `klipper_extras/indx_eddy_check.py` | diagnostic de la calibration du scanner |
 | `klipper_extras/indx_chamber_soak.py` | attente de l'enceinte sur une sonde |
+| `klipper_extras/indx_i18n.py` | langue des messages, partagée par tous les greffons (`indx_auto_pa/i18n.py` le charge) |
 | `moonraker_extras/indx_auto_pa.py` | composant Moonraker qui sert l'interface |
-| `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css`, `orca_library.json` (profils de marque de la bibliothèque d'Orca) |
+| `web/` | interface : `index.html`, `app.js`, `chart.js` (graphiques SVG), `mr.js` (client websocket Moonraker), `app.css`, `orca_library.json` (profils de marque de la bibliothèque d'Orca), `i18n.js` (bouton FR/EN) et `i18n_en.js` (les textes anglais, aussi lus par les greffons) |
 | `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` |
 | `scripts/replay.py` | réanalyse d'une capture |
 | `scripts/orca_library.py` | refait `web/orca_library.json` depuis un dépôt OrcaSlicer |
@@ -1743,7 +1788,8 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_check.py` | lecture du bloc de réglages d'un G-code Orca et d'un profil Orca, comparaison aux mesures, matériau du fichier différent de celui chargé, `STOP=1` |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, protection de la carte, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : liste, courbes, comparaison, curseur de K, mesure lancée depuis la page, onglets Profils et Calibrations, recherche de marque, export et vérification Orca, attente de l'enceinte, bouton FR/EN |
+| `test_i18n.py` | chaque texte français du code a sa traduction, avec les mêmes `%s` / `%d` ; `INDX_AUTO_PA_LANGUAGE`, option `language:` et messages en anglais |
 | `test_docs.py` | chaque lien des README français et anglais mène à une section ou un fichier qui existe, et chaque section est dans la table des matières |
 
 ### Essayer l'interface sans imprimante

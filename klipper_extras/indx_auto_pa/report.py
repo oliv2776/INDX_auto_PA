@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from . import analysis as an
+from .i18n import I18N, T
 
 W, H = 620, 260
 ML, MR, MT, MB = 64, 16, 46, 44
@@ -54,7 +55,7 @@ def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None, legend="top"
     if hline is not None:
         ys_all.append(hline)
     if not xs_all or not ys_all:
-        return "<p><em>%s : pas de données</em></p>" % html.escape(title)
+        return T("<p><em>%s : pas de données</em></p>") % html.escape(title)
     x0, x1 = _nice(min(xs_all), max(xs_all))
     y0, y1 = _nice(min(ys_all), max(ys_all))
     pw, ph = W - ML - MR, H - MT - MB
@@ -65,8 +66,8 @@ def svg_chart(title, series, xlabel, ylabel, vlines=(), hline=None, legend="top"
     def py(y):
         return MT + (1.0 - (y - y0) / (y1 - y0)) * ph
 
-    out = ['<svg viewBox="0 0 %d %d" width="100%%" style="max-width:%dpx" '
-           'xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="11">'
+    out = [T('<svg viewBox="0 0 %d %d" width="100%%" style="max-width:%dpx" '
+           'xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="11">')
            % (W, H, W)]
     out.append('<text x="%d" y="16" font-size="13" font-weight="bold">%s</text>'
                % (ML, html.escape(title)))
@@ -148,33 +149,33 @@ def build_html(res, meta, t, force, plans):
     ks = [r.k for r in res.per_k]
     kopt = res.k_opt
     title = "INDX auto PA - %s %.0f C" % (meta.get("filament") or "filament", meta.get("temp") or 0)
-    parts = ["<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>",
+    parts = ["<!DOCTYPE html><html lang='%s'><head><meta charset='utf-8'>" % I18N.language(),
              "<title>%s</title>" % html.escape(title),
-             "<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
+             T("<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
              "color:#222}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #ddd}"
              "th{background:#f3f3f3}table{border-collapse:collapse;font-size:13px}"
-             ".k{font-size:28px;font-weight:bold}.warn{color:#b00}</style></head><body>",
+             ".k{font-size:28px;font-weight:bold}.warn{color:#b00}</style></head><body>"),
              "<h1 style='font-size:20px'>%s</h1>" % html.escape(title),
              "<p>%s</p>" % html.escape(meta.get("created", ""))]
     if kopt is not None:
-        parts.append("<p>K recommandé : <span class='k'>%.4f</span><br>%s</p>"
+        parts.append(T("<p>K recommandé : <span class='k'>%.4f</span><br>%s</p>")
                      % (kopt, html.escape(res.k_opt_source)))
         if res.k_spread is not None:
-            parts.append("<p>Écart entre les estimateurs : %.4f%s</p>" % (
-                res.k_spread, " <span class='warn'>(désaccord : à vérifier)</span>"
+            parts.append(T("<p>Écart entre les estimateurs : %.4f%s</p>") % (
+                res.k_spread, T(" <span class='warn'>(désaccord : à vérifier)</span>")
                 if res.k_spread > 3 * meta.get("kstep", 0.005) else ""))
     else:
-        parts.append("<p class='warn'>Pas de K fiable : voir les notes.</p>")
-    parts.append("<table><tr><th>Estimateur</th><th>K</th></tr>")
+        parts.append(T("<p class='warn'>Pas de K fiable : voir les notes.</p>"))
+    parts.append(T("<table><tr><th>Estimateur</th><th>K</th></tr>"))
     for name in an.ESTIMATORS:
         v = res.estimates.get(name)
         parts.append("<tr><td style='text-align:left'>%s</td><td>%s</td></tr>"
-                     % (html.escape(an.ESTIMATOR_LABELS[name]),
+                     % (html.escape(T(an.ESTIMATOR_LABELS[name])),
                         "%.4f" % v if v is not None else "-"))
     parts.append("</table>")
-    parts.append("<p>Signal : %.0f g entre débit lent et rapide, bruit %.1f g, %.0f Hz. "
+    parts.append(T("<p>Signal : %.0f g entre débit lent et rapide, bruit %.1f g, %.0f Hz. "
                  "Débits %.1f / %.1f mm³/s, %d cycles par K, wobble %s %.2f mm, "
-                 "smooth_time %.3f s, délai capteur %.1f ms.</p>" % (
+                 "smooth_time %.3f s, délai capteur %.1f ms.</p>") % (
                      res.force_delta if res.force_delta == res.force_delta else 0,
                      res.noise_std if res.noise_std == res.noise_std else 0,
                      res.sample_rate_hz, meta.get("vfr_low", 0), meta.get("vfr", 0),
@@ -195,32 +196,32 @@ def build_html(res, meta, t, force, plans):
                                 meta.get("tfast", 0.25), res.force_sign)
             if y is not None:
                 series.append(("K=%.4f" % p.k, list(g * 1000.0), list(y), "line"))
-        parts.append(svg_chart("Cycle médian (force recalée sur le débit lent)", series,
-                               "temps depuis le passage au débit rapide (ms)",
-                               "force (g)", vlines=[(0.0, ""), (meta.get("tfast", 0.25) * 1000.0, "")]))
-        parts.append("<p style='font-size:13px'>K trop bas : la force monte et redescend "
-                     "lentement (traîne). K trop haut : pic au départ, creux à l'arrêt.</p>")
+        parts.append(svg_chart(T("Cycle médian (force recalée sur le débit lent)"), series,
+                               T("temps depuis le passage au débit rapide (ms)"),
+                               T("force (g)"), vlines=[(0.0, ""), (meta.get("tfast", 0.25) * 1000.0, "")]))
+        parts.append(T("<p style='font-size:13px'>K trop bas : la force monte et redescend "
+                     "lentement (traîne). K trop haut : pic au départ, creux à l'arrêt.</p>"))
 
     cost = [c if math.isfinite(c) else None for c in res.bd_cost]
-    parts.append(svg_chart("Coût composite bd_pressure (plus bas = mieux)",
-                           [("", ks, cost, "both")], "K", "coût", vlines=vl))
+    parts.append(svg_chart(T("Coût composite bd_pressure (plus bas = mieux)"),
+                           [("", ks, cost, "both")], "K", T("coût"), vlines=vl))
     fall = [b.medians.get("fall_signed_area") for b in res.bd_per_k]
-    parts.append(svg_chart("Aire signée de descente (zéro = bon K)",
+    parts.append(svg_chart(T("Aire signée de descente (zéro = bon K)"),
                            [("", ks, fall, "both")], "K", "g.s", vlines=vl, hline=0.0))
     kest = [b.medians.get("k_estimate") for b in res.bd_per_k]
-    parts.append(svg_chart("Estimation par segment (médiane par K)",
-                           [("estimation", ks, kest, "both"), ("K réglé", ks, ks, "line")],
-                           "K réglé", "K estimé", vlines=vl))
+    parts.append(svg_chart(T("Estimation par segment (médiane par K)"),
+                           [("estimation", ks, kest, "both"), (T("K réglé"), ks, ks, "line")],
+                           T("K réglé"), T("K estimé"), vlines=vl))
     areas = [r.integral_area for r in res.per_k]
-    parts.append(svg_chart("Aire intégrale U1 (zéro = bon K)",
+    parts.append(svg_chart(T("Aire intégrale U1 (zéro = bon K)"),
                            [("", ks, areas, "both")], "K", "g.s", vlines=vl, hline=0.0))
     lags = [r.phase_lag_ms for r in res.per_k]
-    parts.append(svg_chart("Déphasage force / commande (zéro = bon K)",
+    parts.append(svg_chart(T("Déphasage force / commande (zéro = bon K)"),
                            [("", ks, lags, "both")], "K", "ms", vlines=vl, hline=0.0))
 
-    parts.append("<h2 style='font-size:16px'>Par valeur de K</h2><table><tr><th>K</th>"
+    parts.append(T("<h2 style='font-size:16px'>Par valeur de K</h2><table><tr><th>K</th>"
                  "<th>cycles ok</th><th>coût</th><th>aire desc.</th><th>K estimé</th>"
-                 "<th>aire U1</th><th>déphasage ms</th></tr>")
+                 "<th>aire U1</th><th>déphasage ms</th></tr>"))
     for i, (pk, bk) in enumerate(zip(res.per_k, res.bd_per_k)):
         def f(v, fmt="%.3f"):
             return fmt % v if v is not None and math.isfinite(v) else "-"
@@ -235,8 +236,8 @@ def build_html(res, meta, t, force, plans):
     if res.notes:
         parts.append("<h2 style='font-size:16px'>Notes</h2><ul>%s</ul>" % "".join(
             "<li>%s</li>" % html.escape(n) for n in res.notes))
-    parts.append("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après PrusaPATuner "
-                 "(CNC Kitchen), KAPAT et autopa. AGPL-3.0.</p></body></html>")
+    parts.append(T("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après PrusaPATuner "
+                 "(CNC Kitchen), KAPAT et autopa. AGPL-3.0.</p></body></html>"))
     return "\n".join(parts)
 
 
@@ -246,30 +247,30 @@ def build_flow_html(res, meta, t, force):
     t = np.asarray(t, dtype=float) - float(meta.get("sensor_delay", 0.0))
     force = np.asarray(force, dtype=float)
     title = "INDX max flow - %s %.0f C" % (meta.get("filament") or "filament", meta.get("temp") or 0)
-    parts = ["<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>",
+    parts = ["<!DOCTYPE html><html lang='%s'><head><meta charset='utf-8'>" % I18N.language(),
              "<title>%s</title>" % html.escape(title),
-             "<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
+             T("<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
              "color:#222}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #ddd}"
              "th{background:#f3f3f3}table{border-collapse:collapse;font-size:13px}"
-             ".k{font-size:28px;font-weight:bold}.warn{color:#b00}</style></head><body>",
+             ".k{font-size:28px;font-weight:bold}.warn{color:#b00}</style></head><body>"),
              "<h1 style='font-size:20px'>%s</h1>" % html.escape(title),
              "<p>%s%s</p>" % (html.escape(meta.get("created", "")),
-                              ", ventilateur %.0f %%" % meta["fan_pct"] if meta.get("fan_pct") else "")]
+                              T(", ventilateur %.0f %%") % meta["fan_pct"] if meta.get("fan_pct") else "")]
     if res.above_range:
-        parts.append("<p class='warn'>Aucune limite atteinte jusqu'à %.1f mm³/s : le débit "
-                     "max est plus haut, relance avec un MAX plus élevé.</p>"
+        parts.append(T("<p class='warn'>Aucune limite atteinte jusqu'à %.1f mm³/s : le débit "
+                     "max est plus haut, relance avec un MAX plus élevé.</p>")
                      % res.recommended_max_flow)
     elif res.recommended_max_flow is not None:
-        parts.append("<p>Débit max conseillé : <span class='k'>%.1f mm³/s</span><br>"
-                     "limite %.1f mm³/s (%s) moins %.0f %% de marge</p>"
+        parts.append(T("<p>Débit max conseillé : <span class='k'>%.1f mm³/s</span><br>"
+                     "limite %.1f mm³/s (%s) moins %.0f %% de marge</p>")
                      % (res.recommended_max_flow, res.limit_flow,
                         html.escape(res.limit_source), 100 * res.derate))
     else:
-        parts.append("<p class='warn'>Pas de résultat : voir les notes.</p>")
-    parts.append("<table><tr><th>Signe</th><th>débit</th></tr>")
+        parts.append(T("<p class='warn'>Pas de résultat : voir les notes.</p>"))
+    parts.append(T("<table><tr><th>Signe</th><th>débit</th></tr>"))
     for key, val in res.markers().items():
         parts.append("<tr><td style='text-align:left'>%s</td><td>%s</td></tr>"
-                     % (html.escape(fl.MARKER_LABELS[key]),
+                     % (html.escape(T(fl.MARKER_LABELS[key])),
                         "%.1f mm³/s" % val if val is not None else "-"))
     parts.append("</table>")
 
@@ -277,42 +278,42 @@ def build_flow_html(res, meta, t, force):
     q = [x.flow for x in lv]
     vl = []
     if res.limit_flow is not None:
-        vl.append((res.limit_flow, "limite"))
+        vl.append((res.limit_flow, T("limite")))
     if res.recommended_max_flow is not None and not res.above_range:
-        vl.append((res.recommended_max_flow, "conseillé"))
-    series = [("force moyenne", q, [x.force_mean for x in lv], "dots")]
+        vl.append((res.recommended_max_flow, T("conseillé")))
+    series = [(T("force moyenne"), q, [x.force_mean for x in lv], "dots")]
     if res.fit is not None and q:
         qq = list(np.linspace(min(q), max(q), 60))
-        series.append(("courbe de base (bas débits)", qq,
+        series.append((T("courbe de base (bas débits)"), qq,
                        [float(res.fit.eval(v)) for v in qq], "line"))
-    parts.append(svg_chart("Force de poussée selon le débit", series,
-                           "débit (mm³/s)", "force (g)", vlines=vl, legend="bottom"))
-    parts.append("<p style='font-size:13px'>Tant que la hotend suit, la force reste sur "
+    parts.append(svg_chart(T("Force de poussée selon le débit"), series,
+                           T("débit (mm³/s)"), T("force (g)"), vlines=vl, legend="bottom"))
+    parts.append(T("<p style='font-size:13px'>Tant que la hotend suit, la force reste sur "
                  "la courbe. Quand elle ne fond plus assez vite, la force décroche vers "
-                 "le haut ; quand l'extrudeur saute, elle s'effondre.</p>")
-    parts.append(svg_chart("Instabilité de la force (écart-type par palier)",
+                 "le haut ; quand l'extrudeur saute, elle s'effondre.</p>"))
+    parts.append(svg_chart(T("Instabilité de la force (écart-type par palier)"),
                            [("", q, [x.force_std for x in lv], "both")],
-                           "débit (mm³/s)", "g", vlines=vl))
+                           T("débit (mm³/s)"), "g", vlines=vl))
     temps = [x.temp_mean for x in lv]
     if any(v is not None for v in temps):
-        ser = [("température moyenne", q, temps, "both"),
-               ("température mini", q, [x.temp_min for x in lv], "dots")]
-        parts.append(svg_chart("Température de buse pendant chaque palier", ser,
-                               "débit (mm³/s)", "°C", vlines=vl, hline=meta.get("temp")))
+        ser = [(T("température moyenne"), q, temps, "both"),
+               (T("température mini"), q, [x.temp_min for x in lv], "dots")]
+        parts.append(svg_chart(T("Température de buse pendant chaque palier"), ser,
+                               T("débit (mm³/s)"), "°C", vlines=vl, hline=meta.get("temp")))
         pw = [100.0 * x.power_mean if x.power_mean is not None else None for x in lv]
         if any(v is not None and math.isfinite(v) for v in pw):
-            parts.append(svg_chart("Puissance de chauffe", [("", q, pw, "both")],
-                                   "débit (mm³/s)", "%", vlines=vl, hline=100.0))
+            parts.append(svg_chart(T("Puissance de chauffe"), [("", q, pw, "both")],
+                                   T("débit (mm³/s)"), "%", vlines=vl, hline=100.0))
     if len(t):
         stride = max(1, int(len(t) / 2000))
         y = (force[::stride] - res.tare) * res.force_sign
-        parts.append(svg_chart("Capture complète (force recalée)",
+        parts.append(svg_chart(T("Capture complète (force recalée)"),
                                [("", list(t[::stride]), list(y), "line")],
-                               "temps (s)", "force (g)"))
+                               T("temps (s)"), T("force (g)")))
 
-    parts.append("<h2 style='font-size:16px'>Par palier</h2><table><tr><th>débit</th>"
+    parts.append(T("<h2 style='font-size:16px'>Par palier</h2><table><tr><th>débit</th>"
                  "<th>filament mm/s</th><th>force g</th><th>écart-type g</th>"
-                 "<th>courbe g</th><th>°C</th><th>chauffe %</th></tr>")
+                 "<th>courbe g</th><th>°C</th><th>chauffe %</th></tr>"))
 
     def f(v, fmt):
         return fmt % v if v is not None and math.isfinite(v) else "-"
@@ -328,8 +329,8 @@ def build_flow_html(res, meta, t, force):
     if res.notes:
         parts.append("<h2 style='font-size:16px'>Notes</h2><ul>%s</ul>" % "".join(
             "<li>%s</li>" % html.escape(n) for n in res.notes))
-    parts.append("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
-                 "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>")
+    parts.append(T("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
+                 "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>"))
     return "\n".join(parts)
 
 

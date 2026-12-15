@@ -12,6 +12,7 @@
 import json
 import os
 import re
+from .i18n import T
 
 TAIL = 1024 * 1024          # the config block is ~60 kB at the end of the file
 HEAD = 4096
@@ -61,7 +62,7 @@ def read_preset(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
-        raise ValueError("pas un profil Orca (objet JSON attendu)")
+        raise ValueError(T("pas un profil Orca (objet JSON attendu)"))
     settings = {}
     for k, v in data.items():
         if isinstance(v, list):
@@ -140,16 +141,16 @@ def profile_for(settings, profiles, loaded_material=None, idx=0):
     if m:
         p = profiles.get(m.group(1))
         if p:
-            return p, "profil Orca « %s »" % name
+            return p, T("profil Orca « %s »") % name
     ftype = value(settings, "filament_type", idx)
     if loaded_material and same_material(loaded_material, ftype):
         p = profiles.find(material=loaded_material)
         if p:
-            return p, "filament chargé (%s)" % loaded_material
+            return p, T("filament chargé (%s)") % loaded_material
     if ftype:
         p = profiles.find(material=ftype)
         if p:
-            return p, "type de filament du fichier (%s)" % ftype
+            return p, T("type de filament du fichier (%s)") % ftype
     return None, None
 
 
@@ -181,15 +182,15 @@ def compare(settings, profile, idx=0, loaded=None):
     ftype = value(settings, "filament_type", idx)
     if loaded and not same_material(loaded, ftype):
         row("filament_type", "Filament", ftype, loaded, "diff",
-            "le fichier est découpé pour du %s, l'outil a du %s : charge le bon filament ou "
-            "choisis le bon profil filament dans Orca" % (ftype, loaded))
+            T("le fichier est découpé pour du %s, l'outil a du %s : charge le bon filament ou "
+            "choisis le bon profil filament dans Orca") % (ftype, loaded))
     # temperature
     t_orca = number(settings, "nozzle_temperature", idx)
     t_meas = p.get("temp")
     if t_orca is not None and t_meas:
         ok = abs(t_orca - t_meas) <= 2.5
-        row("nozzle_temperature", "Température de buse", t_orca, t_meas, "ok" if ok else "diff",
-            None if ok else "mets %.0f °C (Filament, Température de buse)" % t_meas, "°C")
+        row("nozzle_temperature", T("Température de buse"), t_orca, t_meas, "ok" if ok else "diff",
+            None if ok else T("mets %.0f °C (Filament, Température de buse)") % t_meas, "°C")
     # pressure advance
     pa = p.get("pa") or {}
     k_orca = number(settings, "pressure_advance", idx)
@@ -197,26 +198,26 @@ def compare(settings, profile, idx=0, loaded=None):
     if pa.get("k") is not None:
         k = float(pa["k"])
         if on is not None and str(on) in ("0", "false"):
-            row("enable_pressure_advance", "Pressure advance", "désactivé", round(k, 4), "diff",
-                "active le pressure advance du filament et mets K %.4f (ou appelle "
-                "INDX_AUTO_PA_USE dans le démarrage)" % k)
+            row("enable_pressure_advance", "Pressure advance", T("désactivé"), round(k, 4), "diff",
+                T("active le pressure advance du filament et mets K %.4f (ou appelle "
+                "INDX_AUTO_PA_USE dans le démarrage)") % k)
         elif k_orca is not None:
             ok = abs(k_orca - k) <= max(0.002, 0.08 * k)
             row("pressure_advance", "Pressure advance K", round(k_orca, 4), round(k, 4),
-                "ok" if ok else "diff", None if ok else "mets K %.4f" % k)
+                "ok" if ok else "diff", None if ok else T("mets K %.4f") % k)
     # max volumetric speed
     mv = orca_max_vol(p.get("flow"))
     mv_orca = number(settings, "filament_max_volumetric_speed", idx)
     if mv is not None and mv_orca is not None:
         if mv_orca > mv + 0.5:
-            row("filament_max_volumetric_speed", "Vitesse volumétrique max", mv_orca, mv, "high",
-                "trop haut pour ta buse : mets %d mm³/s (70 %% de la limite de fusion mesurée)" % mv,
+            row("filament_max_volumetric_speed", T("Vitesse volumétrique max"), mv_orca, mv, "high",
+                T("trop haut pour ta buse : mets %d mm³/s (70 %% de la limite de fusion mesurée)") % mv,
                 "mm³/s")
         elif mv_orca < 0.8 * mv:
-            row("filament_max_volumetric_speed", "Vitesse volumétrique max", mv_orca, mv, "low",
-                "tu peux monter à %d mm³/s : la fusion suit" % mv, "mm³/s")
+            row("filament_max_volumetric_speed", T("Vitesse volumétrique max"), mv_orca, mv, "low",
+                T("tu peux monter à %d mm³/s : la fusion suit") % mv, "mm³/s")
         else:
-            row("filament_max_volumetric_speed", "Vitesse volumétrique max", mv_orca, mv, "ok",
+            row("filament_max_volumetric_speed", T("Vitesse volumétrique max"), mv_orca, mv, "ok",
                 None, "mm³/s")
     # retraction: the G-code has the effective value (filament override applied)
     rt = p.get("retract") or {}
@@ -226,9 +227,9 @@ def compare(settings, profile, idx=0, loaded=None):
             r_orca = number(settings, "retraction_length", idx)
         if r_orca is not None:
             ok = abs(r_orca - rt["length"]) <= 0.1
-            row("retraction_length", "Longueur de rétraction", r_orca, rt["length"],
+            row("retraction_length", T("Longueur de rétraction"), r_orca, rt["length"],
                 "ok" if ok else "diff",
-                None if ok else "mets %.2f mm (Filament, Remplacements, Rétraction)" % rt["length"],
+                None if ok else T("mets %.2f mm (Filament, Remplacements, Rétraction)") % rt["length"],
                 "mm")
     # flow ratio (typed in from Orca's flow rate test)
     fr = (p.get("flow_ratio") or {}).get("value")
@@ -236,16 +237,16 @@ def compare(settings, profile, idx=0, loaded=None):
     if fr is not None and fr_orca is not None:
         ok = abs(fr_orca - fr) <= 0.005
         row("filament_flow_ratio", "Flow ratio", round(fr_orca, 4), round(fr, 4), "ok" if ok else "diff",
-            None if ok else "mets %.3f (Filament, Flow ratio)" % fr)
+            None if ok else T("mets %.3f (Filament, Flow ratio)") % fr)
     # the manufacturer's range
     br = p.get("brand") or {}
     if t_orca is not None and (br.get("temp_min") is not None or br.get("temp_max") is not None):
         lo, hi = br.get("temp_min"), br.get("temp_max")
         out = (lo is not None and t_orca < lo - 0.5) or (hi is not None and t_orca > hi + 0.5)
         if out:
-            row("nozzle_temperature_range", "Plage du fabricant",
+            row("nozzle_temperature_range", T("Plage du fabricant"),
                 t_orca, "%s-%s" % ("%.0f" % lo if lo is not None else "?", "%.0f" % hi if hi is not None else "?"),
-                "range", "Orca imprime hors de la plage de %s" % (
+                "range", T("Orca imprime hors de la plage de %s") % (
                     " ".join(x for x in (br.get("brand"), br.get("product")) if x) or "fabricant"), "°C")
     return rows
 

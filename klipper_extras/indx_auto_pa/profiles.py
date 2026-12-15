@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import time
+from .i18n import T
 
 NAME_RE = re.compile(r"^[A-Z0-9_+.\-]{1,40}$")
 FILE_NAME = "profiles.json"
@@ -41,12 +42,12 @@ def range_warning(p, temp):
     lo, hi = b.get("temp_min"), b.get("temp_max")
     if temp is None or (lo is None and hi is None):
         return None
-    who = " ".join(x for x in (b.get("brand"), b.get("product")) if x) or "le fabricant"
+    who = " ".join(x for x in (b.get("brand"), b.get("product")) if x) or T("le fabricant")
     rng = "%s-%s °C" % ("%.0f" % lo if lo is not None else "?", "%.0f" % hi if hi is not None else "?")
     if lo is not None and temp < lo - 0.5:
-        return "%.0f °C est sous la plage de %s (%s)" % (temp, who, rng)
+        return T("%.0f °C est sous la plage de %s (%s)") % (temp, who, rng)
     if hi is not None and temp > hi + 0.5:
-        return "%.0f °C est au-dessus de la plage de %s (%s)" % (temp, who, rng)
+        return T("%.0f °C est au-dessus de la plage de %s (%s)") % (temp, who, rng)
     return None
 
 
@@ -128,8 +129,8 @@ class ProfileStore:
     def _entry(self, name, material=None):
         n = clean_name(name)
         if not n:
-            raise ValueError("nom de profil invalide : un mot, lettres, chiffres, _ - + . "
-                             "(40 au plus)")
+            raise ValueError(T("nom de profil invalide : un mot, lettres, chiffres, _ - + . "
+                             "(40 au plus)"))
         p = self.profiles.get(n)
         if p is None:
             p = {"name": n, "material": clean_name(material) or n, "created": _now()}
@@ -208,7 +209,7 @@ class ProfileStore:
                 b[k] = v
         lo, hi = b.get("temp_min"), b.get("temp_max")
         if lo is not None and hi is not None and lo > hi:
-            raise ValueError("plage de température inversée (%s > %s)" % (lo, hi))
+            raise ValueError(T("plage de température inversée (%s > %s)") % (lo, hi))
         if b:
             b["date"] = _now()
             p["brand"] = b

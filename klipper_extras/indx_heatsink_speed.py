@@ -40,6 +40,25 @@
 #
 # This file may be distributed under the terms of the GNU AGPLv3 (or later).
 import logging
+import os
+
+
+def _i18n():
+    """The shared language module (indx_i18n.py, next to this file's real path)."""
+    import importlib.util
+    import sys
+    mod = sys.modules.get("indx_auto_pa_i18n")
+    if mod is None:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "indx_i18n.py")
+        spec = importlib.util.spec_from_file_location("indx_auto_pa_i18n", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["indx_auto_pa_i18n"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+I18N = _i18n()
+T = I18N.T
 
 KALICO_CLASS = "IndxHeatsinkFan"
 KALICO_ON_TEMP = 40.0
@@ -55,6 +74,7 @@ NEEDED = ("heaters", "steppers", "is_active", "active_stopped_count", "fan", "to
 class IndxHeatsinkSpeed:
     def __init__(self, config):
         self.printer = config.get_printer()
+        I18N.setup(self.printer)
         self.min_speed = config.getfloat("min_speed", 0.4, minval=0.2, maxval=1.0)
         self.speed = config.getfloat("speed", 1.0, minval=self.min_speed, maxval=1.0)
         self.on_temp = config.getfloat("on_temp", None, minval=25.0, maxval=60.0)
@@ -68,7 +88,7 @@ class IndxHeatsinkSpeed:
         self.printer.register_event_handler("klippy:connect", self._handle_connect)
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command("SET_INDX_HEATSINK_SPEED", self.cmd_SET_INDX_HEATSINK_SPEED,
-                               desc=self.cmd_SET_INDX_HEATSINK_SPEED_help)
+                               desc=T(self.cmd_SET_INDX_HEATSINK_SPEED_help))
 
     def _handle_connect(self):
         # Kalico's INDX module registers its fan as "heater_fan <toolboard>_heatsink"
@@ -130,9 +150,9 @@ class IndxHeatsinkSpeed:
             if name not in self.boosted and t >= self.board_temp:
                 self.boosted[name] = t
                 hs.fan.set_speed(1.0)
-                self._respond("INDX : carte de la tête à %.0f °C : ventilateur du radiateur "
+                self._respond(T("INDX : carte de la tête à %.0f °C : ventilateur du radiateur "
                               "à 100 %% jusqu'à %.0f °C (board_temp de [indx_heatsink_speed]). "
-                              "Kalico s'arrête à 100 °C." % (t, self.board_temp - BOARD_HYST))
+                              "Kalico s'arrête à 100 °C.") % (t, self.board_temp - BOARD_HYST))
             elif name in self.boosted and t < self.board_temp - BOARD_HYST:
                 del self.boosted[name]
                 hs.fan.set_speed(1.0 if getattr(hs, "is_active", False) else 0.0)
@@ -217,19 +237,19 @@ class IndxHeatsinkSpeed:
                     bt = float(board.get_status(now)["temperature"])
                 except Exception:
                     bt = None
-            lines.append("%s : plafond %.0f %%, démarre à %.0f °C, %s, %.0f tr/min%s%s" % (
+            lines.append(T("%s : plafond %.0f %%, démarre à %.0f °C, %s, %.0f tr/min%s%s") % (
                 name, 100.0 * self.speed,
                 self.on_temp if self.on_temp is not None else KALICO_ON_TEMP,
                 "en marche" if getattr(hs, "is_active", False) or name in self.boosted
-                else "arrêté",
+                else T("arrêté"),
                 st.get("rpm") or 0.0,
-                (", carte à %.0f °C" % bt) if bt is not None else "",
-                (", PLEIN RÉGIME (carte chaude)" if name in self.boosted else
-                 (", 100 %% dès %.0f °C de carte" % self.board_temp) if self.board_temp and board
+                (T(", carte à %.0f °C") % bt) if bt is not None else "",
+                (T(", PLEIN RÉGIME (carte chaude)") if name in self.boosted else
+                 (T(", 100 %% dès %.0f °C de carte") % self.board_temp) if self.board_temp and board
                  is not None else "")))
         if speed is not None or on_temp is not None:
-            lines.append("Jusqu'au prochain redémarrage. Pour le garder, dans "
-                         "[indx_heatsink_speed] : speed: %.2f%s" % (
+            lines.append(T("Jusqu'au prochain redémarrage. Pour le garder, dans "
+                         "[indx_heatsink_speed] : speed: %.2f%s") % (
                              self.speed, ", on_temp: %.0f" % self.on_temp
                              if self.on_temp is not None else ""))
         gcmd.respond_info("\n".join(lines))

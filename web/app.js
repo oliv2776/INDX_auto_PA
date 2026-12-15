@@ -9,21 +9,21 @@
   var fmt = Chart.fmt;
 
   var ESTIMATORS = [
-    ['bd', 'bd_pressure (coût composite)'],
-    ['fall', 'aire signée de descente'],
-    ['segments', 'estimation par segment'],
-    ['integral', 'aire intégrale U1'],
-    ['phase', 'déphasage']
+    ['bd', tx('bd_pressure (coût composite)')],
+    ['fall', tx('aire signée de descente')],
+    ['segments', tx('estimation par segment')],
+    ['integral', tx('aire intégrale U1')],
+    ['phase', tx('déphasage')]
   ];
   var MARKERS = [
-    ['deviation', 'force au-dessus de la courbe'],
-    ['variance', 'force instable (écart-type)'],
-    ['heater', 'chauffe saturée / buse qui refroidit'],
-    ['collapse', "effondrement (l'extrudeur saute)"]
+    ['deviation', tx('force au-dessus de la courbe')],
+    ['variance', tx('force instable (écart-type)')],
+    ['heater', tx('chauffe saturée / buse qui refroidit')],
+    ['collapse', tx("effondrement (l'extrudeur saute)")]
   ];
   var STATES = {
-    homing: "Prise d'origine", moving: 'Déplacement au-dessus du plateau', heating: 'Chauffe',
-    sweep: 'Balayage du pressure advance', flow: 'Paliers de débit', analysis: 'Analyse des mesures'
+    homing: tx("Prise d'origine"), moving: tx('Déplacement au-dessus du plateau'), heating: tx('Chauffe'),
+    sweep: tx('Balayage du pressure advance'), flow: tx('Paliers de débit'), analysis: tx('Analyse des mesures')
   };
   var COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
 
@@ -83,6 +83,11 @@
     if (name === 'profiles') { renderProfiles(); loadGcodes(); }
     if (name === 'calib') loadCalib(false);
   }
+  // FR/EN: French by default; the button switches the page and the console
+  $('btn-lang').textContent = IapLang.lang === 'en' ? 'FR' : 'EN';
+  $('btn-lang').title = IapLang.lang === 'en' ? 'Afficher en français' : 'Show in English';
+  $('btn-lang').onclick = function () { IapLang.set(IapLang.lang === 'en' ? 'fr' : 'en', mr); };
+
   $('tab-btn-measure').onclick = function () { showTab('measure'); };
   $('tab-btn-results').onclick = function () { showTab('results'); };
   $('tab-btn-profiles').onclick = function () { showTab('profiles'); };
@@ -121,7 +126,7 @@
     subscribe();
   });
   mr.on('close', function () {
-    $('st-conn').textContent = 'déconnecté';
+    $('st-conn').textContent = tx('déconnecté');
     $('st-conn').className = 'pill off';
     updateStatus();
   });
@@ -149,15 +154,16 @@
   function printing() { var s = st.print_stats && st.print_stats.state; return s === 'printing' || s === 'paused'; }
 
   function updateStatus() {
+    if (st.indx_auto_pa && st.indx_auto_pa.language) IapLang.follow(st.indx_auto_pa.language, mr);
     var ex = st.extruder || {};
     $('st-temp').textContent = (typeof ex.temperature === 'number' ? ex.temperature.toFixed(0) : '–') +
       ' °C' + (ex.target ? ' / ' + ex.target.toFixed(0) : '');
 
     var banner = '';
-    if (!mr.connected) banner = 'Pas de connexion à Moonraker : nouvelle tentative…';
-    else if (st.webhooks.state && st.webhooks.state !== 'ready') banner = 'Klipper n\'est pas prêt (' + st.webhooks.state + ')' + (st.webhooks.state_message ? ' : ' + st.webhooks.state_message : '');
-    else if (st.indx_auto_pa === null) banner = 'Klipper ne connaît pas [indx_auto_pa] : ajoute [include indx_auto_pa.cfg] dans printer.cfg puis redémarre Klipper.';
-    else if (printing()) banner = 'Impression en cours : les mesures attendront la fin.';
+    if (!mr.connected) banner = tx('Pas de connexion à Moonraker : nouvelle tentative…');
+    else if (st.webhooks.state && st.webhooks.state !== 'ready') banner = tx('Klipper n\'est pas prêt (') + st.webhooks.state + ')' + (st.webhooks.state_message ? tx(' : ') + st.webhooks.state_message : '');
+    else if (st.indx_auto_pa === null) banner = tx('Klipper ne connaît pas [indx_auto_pa] : ajoute [include indx_auto_pa.cfg] dans printer.cfg puis redémarre Klipper.');
+    else if (printing()) banner = tx('Impression en cours : les mesures attendront la fin.');
     $('banner').hidden = !banner;
     $('banner').textContent = banner;
 
@@ -171,14 +177,14 @@
     $('run').hidden = !show;
     if (show) {
       var a = busy || {};
-      $('run-title').textContent = running ? (running.kind === 'flow' ? 'Mesure du débit max' : 'Mesure du pressure advance') : 'Mesure en cours';
-      var label = STATES[a.state] || (running ? 'Envoi de la commande…' : a.state);
+      $('run-title').textContent = running ? (running.kind === 'flow' ? tx('Mesure du débit max') : tx('Mesure du pressure advance')) : tx('Mesure en cours');
+      var label = STATES[a.state] || (running ? tx('Envoi de la commande…') : a.state);
       var bar = $('run-bar');
       if ((a.state === 'sweep' || a.state === 'flow') && a.eta_s > 0 && typeof a.elapsed_s === 'number') {
         var pct = Math.min(100, 100 * a.elapsed_s / a.eta_s);
         bar.className = '';
         bar.style.width = pct.toFixed(1) + '%';
-        label += ' · ' + Math.round(a.elapsed_s) + ' s sur ~' + Math.round(a.eta_s) + ' s';
+        label += ' · ' + Math.round(a.elapsed_s) + tx(' s sur ~') + Math.round(a.eta_s) + ' s';
       } else {
         bar.className = 'indet';
         bar.style.width = '';
@@ -202,22 +208,22 @@
     var pill = $('st-chamber');
     var t = c && (c.active ? c.temperature : c.temperature_now);
     pill.hidden = !(c && typeof t === 'number');
-    if (!pill.hidden) pill.textContent = 'Enceinte ' + t.toFixed(0) + ' °C' + (c.active ? ' / ' + Math.round(c.target) : '');
+    if (!pill.hidden) pill.textContent = tx('Enceinte ') + t.toFixed(0) + ' °C' + (c.active ? ' / ' + Math.round(c.target) : '');
     var box = $('chamber-wait');
     box.hidden = !(c && c.active);
     if (box.hidden) return;
-    var bits = [Math.round(c.target) + ' °C pour ' + (c.material || 'ce filament'),
-      'maintenant ' + (typeof c.temperature === 'number' ? c.temperature.toFixed(1) : '–') + ' °C'];
+    var bits = [Math.round(c.target) + tx(' °C pour ') + (c.material || tx('ce filament')),
+      tx('maintenant ') + (typeof c.temperature === 'number' ? c.temperature.toFixed(1) : '–') + ' °C'];
     if (typeof c.rate === 'number') bits.push((c.rate >= 0 ? '+' : '') + c.rate.toFixed(1) + ' °C/min');
-    if (typeof c.eta_min === 'number') bits.push('encore ~' + Math.round(c.eta_min) + ' min');
-    if (typeof c.elapsed_min === 'number') bits.push(Math.round(c.elapsed_min) + ' min écoulées' + (c.timeout_min ? ' sur ' + Math.round(c.timeout_min) + ' au plus' : ''));
+    if (typeof c.eta_min === 'number') bits.push(tx('encore ~') + Math.round(c.eta_min) + ' min');
+    if (typeof c.elapsed_min === 'number') bits.push(Math.round(c.elapsed_min) + tx(' min écoulées') + (c.timeout_min ? tx(' sur ') + Math.round(c.timeout_min) + tx(' au plus') : ''));
     $('chamber-text').textContent = bits.join(' · ');
   }
   $('btn-chamber-skip').onclick = function () {
     var b = $('btn-chamber-skip');
     b.disabled = true;
     mr.upload('indx_auto_pa', 'chamber_skip', 'skip').then(function () {
-      toast("Attente de l'enceinte passée : l'impression continue");
+      toast(tx("Attente de l'enceinte passée : l'impression continue"));
     }).catch(function (e) { toast(e.message, true); })
       .then(function () { setTimeout(function () { b.disabled = false; }, 3000); });
   };
@@ -266,7 +272,7 @@
       var n = Math.floor((k1 - k0) / ks + 1e-9) + 1;
       var sec = n * (ts + cyc * (tf + ts)) + (wu - 1) * ts;
       var mm = (n * (vlow * ts + cyc * (vfr * tf + vlow * ts)) + (wu - 1) * vlow * ts) / AREA;
-      return { n: n, sec: sec, mm: mm, what: n + ' valeurs de K' };
+      return { n: n, sec: sec, mm: mm, what: n + tx(' valeurs de K') };
     }
     var g = $('form-flow');
     var q0 = numOr(g, 'MIN', 5), q1 = numOr(g, 'MAX', 35), qs = numOr(g, 'STEP', 1.5), dw = numOr(g, 'DWELL', 2);
@@ -275,12 +281,12 @@
     for (var q = q0; q <= q1 + 1e-9; q += qs) levels.push(q);
     var wu2 = d.flow_warmup != null ? d.flow_warmup : 3;
     var mm2 = levels.reduce(function (s, x) { return s + x * dw; }, 0) / AREA + q0 * wu2 / AREA;
-    return { n: levels.length, sec: levels.length * dw + wu2 + 2, mm: mm2, what: levels.length + ' paliers' };
+    return { n: levels.length, sec: levels.length * dw + wu2 + 2, mm: mm2, what: levels.length + tx(' paliers') };
   }
   function estText(e) {
     if (!e) return '';
     var t = e.sec >= 90 ? Math.round(e.sec / 60) + ' min' : Math.round(e.sec) + ' s';
-    return e.what + ' · ~' + t + ' · ~' + Math.round(e.mm) + ' mm de filament';
+    return e.what + ' · ~' + t + ' · ~' + Math.round(e.mm) + tx(' mm de filament');
   }
   function updateEstimates() {
     document.querySelectorAll('[data-est]').forEach(function (s) { s.textContent = estText(estimate(s.getAttribute('data-est'))); });
@@ -314,20 +320,20 @@
     if (!f.reportValidity()) return;
     var e = estimate(kind);
     var script = buildScript(kind);
-    ask(kind === 'pa' ? 'Lancer la mesure du pressure advance ?' : 'Lancer la mesure du débit max ?', [
-      "La tête prend l'origine si besoin, monte à Z 50 au centre du plateau, chauffe, puis extrude dans le vide" +
+    ask(kind === 'pa' ? tx('Lancer la mesure du pressure advance ?') : tx('Lancer la mesure du débit max ?'), [
+      tx("La tête prend l'origine si besoin, monte à Z 50 au centre du plateau, chauffe, puis extrude dans le vide") +
         (e ? ' (' + estText(e) + ').' : '.'),
-      'Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.' +
-        (kind === 'flow' ? " Les derniers paliers peuvent faire sauter l'extrudeur : c'est voulu." : ''),
-      'Commande : ' + script
-    ], 'Lancer').then(function (ok) {
+      tx('Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.') +
+        (kind === 'flow' ? tx(" Les derniers paliers peuvent faire sauter l'extrudeur : c'est voulu.") : ''),
+      tx('Commande : ') + script
+    ], tx('Lancer')).then(function (ok) {
       if (!ok) return;
       running = { kind: kind, started: Date.now() };
       $('run-log').innerHTML = '';
       logLine('> ' + script);
       updateStatus();
       mr.gcode(script).then(function () {
-        logLine('Terminé.');
+        logLine(tx('Terminé.'));
         running = null;
         updateStatus();
         return loadResults().then(function () {
@@ -346,8 +352,8 @@
   $('form-flow').addEventListener('submit', function (e) { e.preventDefault(); launch('flow'); });
 
   $('btn-estop').onclick = function () {
-    ask("Arrêt d'urgence ?", ["Klipper s'arrête immédiatement (M112) : moteurs et chauffes coupés. Il faudra un FIRMWARE_RESTART ensuite."],
-      "Arrêt d'urgence", true).then(function (ok) {
+    ask(tx("Arrêt d'urgence ?"), [tx("Klipper s'arrête immédiatement (M112) : moteurs et chauffes coupés. Il faudra un FIRMWARE_RESTART ensuite.")],
+      tx("Arrêt d'urgence"), true).then(function (ok) {
       if (ok) mr.call('printer.emergency_stop').catch(function () {});
     });
   };
@@ -405,7 +411,7 @@
   }
 
   function label(r) {
-    return (r.filament || 'sans nom') + ' ' + Math.round(r.temp || 0) + ' °C';
+    return (r.filament || tx('sans nom')) + ' ' + Math.round(r.temp || 0) + ' °C';
   }
   function dateOf(r) {
     var c = String(r.created || '');
@@ -414,14 +420,14 @@
   }
   function mainValue(r) {
     if (kindOf(r) === 'max_flow') return r.above_range ? '> ' + num(r.max_flow, 1) : num(r.max_flow, 1) + ' mm³/s';
-    return r.k_opt != null ? 'K ' + num(r.k_opt, 4) : 'pas de K';
+    return r.k_opt != null ? 'K ' + num(r.k_opt, 4) : tx('pas de K');
   }
 
   function renderList() {
     var list = $('res-list');
     list.innerHTML = '';
     if (!results.length) {
-      list.appendChild(h('div', { 'class': 'empty', text: 'Aucune mesure enregistrée pour l\'instant.' }));
+      list.appendChild(h('div', { 'class': 'empty', text: tx('Aucune mesure enregistrée pour l\'instant.') }));
       return;
     }
     var selR = results.filter(function (r) { return r.id === selected; })[0];
@@ -433,18 +439,18 @@
         var nCmp = Object.keys(compare).length;
         var box = h('input', { type: 'checkbox', checked: compare[r.id] ? 'checked' : null,
           disabled: (!compare[r.id] && nCmp >= 2) ? 'disabled' : null,
-          'aria-label': 'Comparer avec ' + label(r) });
+          'aria-label': tx('Comparer avec ') + label(r) });
         box.addEventListener('click', function (ev) { ev.stopPropagation(); });
         box.addEventListener('change', function () {
           if (box.checked) compare[r.id] = true; else delete compare[r.id];
           renderList(); renderDetail();
         });
-        cmp = h('label', { 'class': 'cmp' }, [box, 'comparer']);
+        cmp = h('label', { 'class': 'cmp' }, [box, tx('comparer')]);
       }
       var item = h('div', { 'class': 'res-item', role: 'button', tabindex: '0', 'aria-current': isSel ? 'true' : 'false',
         onclick: function () { selectResult(r.id); },
         onkeydown: function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectResult(r.id); } } }, [
-        h('div', { 'class': 'name' }, [h('span', { 'class': 'badge', text: kindOf(r) === 'max_flow' ? 'Débit' : 'PA' }), label(r)]),
+        h('div', { 'class': 'name' }, [h('span', { 'class': 'badge', text: kindOf(r) === 'max_flow' ? tx('Débit') : 'PA' }), label(r)]),
         h('div', { 'class': 'val', text: mainValue(r) }),
         h('div', { 'class': 'meta' }, [
           h('span', { text: dateOf(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') }), cmp
@@ -484,8 +490,8 @@
   }
 
   function deleteResult(r) {
-    ask('Supprimer cette mesure ?', [label(r) + ', ' + dateOf(r) + '. Les fichiers json, csv, html et npz sont supprimés.'],
-      'Supprimer', true).then(function (ok) {
+    ask(tx('Supprimer cette mesure ?'), [label(r) + ', ' + dateOf(r) + tx('. Les fichiers json, csv, html et npz sont supprimés.')],
+      tx('Supprimer'), true).then(function (ok) {
       if (!ok) return;
       Promise.all(['json', 'csv', 'html', 'npz'].map(function (ext) {
         return mr.call('server.files.delete_file', { path: 'config/' + resultsPath() + '/' + r.id + '.' + ext }).catch(function () {});
@@ -503,8 +509,8 @@
     box.innerHTML = '';
     var r = results.filter(function (x) { return x.id === selected; })[0];
     if (!r) {
-      box.appendChild(h('div', { 'class': 'card empty', text: results.length ? 'Choisis une mesure à gauche.' :
-        'Lance une mesure dans l\'onglet Mesurer : les résultats apparaîtront ici.' }));
+      box.appendChild(h('div', { 'class': 'card empty', text: results.length ? tx('Choisis une mesure à gauche.') :
+        tx('Lance une mesure dans l\'onglet Mesurer : les résultats apparaîtront ici.') }));
       return;
     }
     var others = results.filter(function (x) { return compare[x.id]; });
@@ -513,7 +519,7 @@
 
   function notesList(r) {
     var ul = h('ul', { 'class': 'notes' });
-    (r.notes || []).forEach(function (n) { ul.appendChild(h('li', { text: n })); });
+    (r.notes || []).forEach(function (n) { ul.appendChild(h('li', { text: tx(n) })); });
     return (r.notes || []).length ? ul : null;
   }
 
@@ -525,24 +531,24 @@
     var ks = c.ks || r.ks || [];
     var head = h('div', { 'class': 'card' });
     var applyBtn = h('button', { type: 'button', 'class': 'primary', 'data-needs-idle': '1',
-      text: 'Appliquer K ' + num(r.k_opt, 4),
+      text: tx('Appliquer K ') + num(r.k_opt, 4),
       onclick: function () { applyK(r.k_opt); } });
     if (r.k_opt == null) applyBtn.disabled = true;
     var warnings = [];
     if (r.k_opt != null && ks.length) {
       var edge = 0.5 * (r.kstep || 0.005);
-      if (r.k_opt <= ks[0] + edge) warnings.push('K au bord bas de la plage : relance avec un K de départ plus petit.');
-      if (r.k_opt >= ks[ks.length - 1] - edge) warnings.push('K au bord haut de la plage : relance avec un K max plus haut.');
+      if (r.k_opt <= ks[0] + edge) warnings.push(tx('K au bord bas de la plage : relance avec un K de départ plus petit.'));
+      if (r.k_opt >= ks[ks.length - 1] - edge) warnings.push(tx('K au bord haut de la plage : relance avec un K max plus haut.'));
     }
-    if (r.k_spread != null && r.k_spread > 3 * (r.kstep || 0.005)) warnings.push('Les estimateurs ne sont pas d\'accord : regarde les courbes avant de faire confiance au résultat.');
+    if (r.k_spread != null && r.k_spread > 3 * (r.kstep || 0.005)) warnings.push(tx('Les estimateurs ne sont pas d\'accord : regarde les courbes avant de faire confiance au résultat.'));
     head.appendChild(h('div', { 'class': 'detail-head' }, [
       h('div', {}, [
         h('div', { 'class': 'muted', text: 'Pressure advance · ' + seriesName(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') }),
-        h('div', { 'class': 'hero' }, [r.k_opt != null ? 'K ' + num(r.k_opt, 4) : 'Pas de K fiable']),
-        h('div', { 'class': 'muted small', text: (r.k_opt_source || '') + (r.k_spread != null ? ' · écart ' + num(r.k_spread, 4) : '') })
+        h('div', { 'class': 'hero' }, [r.k_opt != null ? 'K ' + num(r.k_opt, 4) : tx('Pas de K fiable')]),
+        h('div', { 'class': 'muted small', text: tx(r.k_opt_source || '') + (r.k_spread != null ? tx(' · écart ') + num(r.k_spread, 4) : '') })
       ]),
-      h('div', { 'class': 'actions' }, [applyBtn, profileButton(r, 'K', r.k_opt), fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
-        h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
+      h('div', { 'class': 'actions' }, [applyBtn, profileButton(r, 'K', r.k_opt), fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'),
+        h('button', { type: 'button', 'class': 'small danger', text: tx('Supprimer'), onclick: function () { deleteResult(r); } })])
     ]));
     if (warnings.length) {
       var wl = h('ul', { 'class': 'notes' });
@@ -550,18 +556,18 @@
       head.appendChild(wl);
     }
     // estimators
-    var t = h('table', {}, [h('tr', {}, [h('th', { text: 'Estimateur' }), h('th', { text: 'K' }), h('th', { text: '' })])]);
+    var t = h('table', {}, [h('tr', {}, [h('th', { text: tx('Estimateur') }), h('th', { text: 'K' }), h('th', { text: '' })])]);
     ESTIMATORS.forEach(function (e) {
       var v = (r.estimates || {})[e[0]];
-      var b = v != null ? h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'appliquer',
+      var b = v != null ? h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('appliquer'),
         onclick: function () { applyK(v); } }) : null;
       t.appendChild(h('tr', {}, [h('td', { text: e[1] }), h('td', { text: num(v, 4) }), h('td', {}, [b])]));
     });
     head.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:10px' }, [t]));
     head.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text:
-      'Signal ' + num(r.force_delta_g, 0) + ' g entre lent et rapide, bruit ' + num(r.noise_g, 1) + ' g, ' +
-      num(r.sample_rate_hz, 0) + ' Hz · débits ' + num(r.vfr_low, 1) + ' / ' + num(r.vfr, 1) + ' mm³/s · ' +
-      (r.cycles || '–') + ' cycles par K · smooth_time ' + num(r.smooth_time, 3) + ' s · délai capteur ' +
+      tx('Signal ') + num(r.force_delta_g, 0) + tx(' g entre lent et rapide, bruit ') + num(r.noise_g, 1) + ' g, ' +
+      num(r.sample_rate_hz, 0) + tx(' Hz · débits ') + num(r.vfr_low, 1) + ' / ' + num(r.vfr, 1) + ' mm³/s · ' +
+      (r.cycles || '–') + tx(' cycles par K · smooth_time ') + num(r.smooth_time, 3) + tx(' s · délai capteur ') +
       num(1000 * (r.sensor_delay || 0), 1) + ' ms' }));
     var nl = notesList(r);
     if (nl) head.appendChild(nl);
@@ -579,14 +585,14 @@
       var card = h('div', { 'class': 'card', style: 'grid-column: 1 / -1' });
       var host = h('div');
       var range = h('input', { type: 'range', min: 0, max: ks.length - 1, step: 1, value: cycleIndex,
-        'aria-label': 'K affiché' });
+        'aria-label': tx('K affiché') });
       var kLabel = h('span', { style: 'min-width:7em;color:var(--text)' });
       var allBox = h('input', { type: 'checkbox' });
       card.appendChild(host);
-      card.appendChild(h('div', { 'class': 'slider-row' }, ['K affiché', range, kLabel,
-        h('label', { 'class': 'check', style: 'margin:0' }, [allBox, 'tous les K'])]));
+      card.appendChild(h('div', { 'class': 'slider-row' }, [tx('K affiché'), range, kLabel,
+        h('label', { 'class': 'check', style: 'margin:0' }, [allBox, tx('tous les K')])]));
       card.appendChild(h('p', { 'class': 'muted small', style: 'margin:4px 0 0', text:
-        "K trop bas : la force monte et redescend lentement. K trop haut : pic au départ, creux à l'arrêt. Le bon K suit le créneau." }));
+        tx("K trop bas : la force monte et redescend lentement. K trop haut : pic au départ, creux à l'arrêt. Le bon K suit le créneau.") }));
       grid.appendChild(card);
       var ch = null;
       var drawCycle = function () {
@@ -598,9 +604,9 @@
           if (c.cycles[j]) s.push({ name: null, x: c.cycle_t_ms, y: c.cycles[j], color: 'var(--s-faint)', width: 1, opacity: 0.6, noTip: true });
         });
         if (c.cycles[i]) s.push({ name: 'K ' + num(ks[i], 4), x: c.cycle_t_ms, y: c.cycles[i], color: COLORS[0] });
-        if (c.cycles[best] && best !== i) s.push({ name: 'K recommandé ' + num(ks[best], 4), x: c.cycle_t_ms, y: c.cycles[best], color: COLORS[1], dash: true });
-        var opts = { title: 'Cycle médian (force recalée sur le débit lent)', xlabel: 'temps depuis le passage au débit rapide (ms)',
-          ylabel: 'force (g)', yunit: ' g', xunit: ' ms', series: s, height: 280,
+        if (c.cycles[best] && best !== i) s.push({ name: tx('K recommandé ') + num(ks[best], 4), x: c.cycle_t_ms, y: c.cycles[best], color: COLORS[1], dash: true });
+        var opts = { title: tx('Cycle médian (force recalée sur le débit lent)'), xlabel: tx('temps depuis le passage au débit rapide (ms)'),
+          ylabel: tx('force (g)'), yunit: ' g', xunit: ' ms', series: s, height: 280,
           vlines: [{ x: 0 }, { x: 1000 * (r.tfast || 0.25) }] };
         if (ch) ch.update(opts); else ch = new Chart(host, opts);
       };
@@ -621,18 +627,18 @@
       o.xtip = function (v) { return v.toFixed(4); };
       return o;
     }
-    chartCard(grid, kOpts({ title: 'Coût composite bd_pressure (plus bas = mieux)', xlabel: 'K', ylabel: 'coût', series: cmpSeries('bd_cost'), vlines: vl }));
-    chartCard(grid, kOpts({ title: 'Aire signée de descente (zéro = bon K)', xlabel: 'K', ylabel: 'g·s', series: cmpSeries('fall_area'), vlines: vl, hline: 0 }));
+    chartCard(grid, kOpts({ title: tx('Coût composite bd_pressure (plus bas = mieux)'), xlabel: 'K', ylabel: tx('coût'), series: cmpSeries('bd_cost'), vlines: vl }));
+    chartCard(grid, kOpts({ title: tx('Aire signée de descente (zéro = bon K)'), xlabel: 'K', ylabel: 'g·s', series: cmpSeries('fall_area'), vlines: vl, hline: 0 }));
     var kest = cmpSeries('k_estimate');
-    kest.push({ name: 'K réglé', x: ks, y: ks, color: 'var(--s-faint)', style: 'line', dash: true, noTip: true });
-    chartCard(grid, kOpts({ title: 'Estimation par segment (croise K réglé au bon K)', xlabel: 'K réglé', ylabel: 'K estimé', series: kest, vlines: vl,
+    kest.push({ name: tx('K réglé'), x: ks, y: ks, color: 'var(--s-faint)', style: 'line', dash: true, noTip: true });
+    chartCard(grid, kOpts({ title: tx('Estimation par segment (croise K réglé au bon K)'), xlabel: tx('K réglé'), ylabel: tx('K estimé'), series: kest, vlines: vl,
       yfmt: function (v) { return v.toFixed(3); } }));
-    chartCard(grid, kOpts({ title: 'Aire intégrale U1 (zéro = bon K)', xlabel: 'K', ylabel: 'g·s', series: cmpSeries('integral_area'), vlines: vl, hline: 0 }));
-    chartCard(grid, kOpts({ title: 'Déphasage force / commande (zéro = bon K)', xlabel: 'K', ylabel: 'ms', yunit: ' ms', series: cmpSeries('phase_lag_ms'), vlines: vl, hline: 0 }));
+    chartCard(grid, kOpts({ title: tx('Aire intégrale U1 (zéro = bon K)'), xlabel: 'K', ylabel: 'g·s', series: cmpSeries('integral_area'), vlines: vl, hline: 0 }));
+    chartCard(grid, kOpts({ title: tx('Déphasage force / commande (zéro = bon K)'), xlabel: 'K', ylabel: 'ms', yunit: ' ms', series: cmpSeries('phase_lag_ms'), vlines: vl, hline: 0 }));
 
     // per K table
     if (ks.length) {
-      var tb = h('table', {}, [h('tr', {}, ['K', 'cycles ok', 'coût', 'aire desc.', 'K estimé', 'aire U1', 'déphasage ms'].map(function (x) { return h('th', { text: x }); }))]);
+      var tb = h('table', {}, [h('tr', {}, ['K', 'cycles ok', tx('coût'), tx('aire desc.'), tx('K estimé'), tx('aire U1'), tx('déphasage ms')].map(function (x) { return h('th', { text: x }); }))]);
       ks.forEach(function (k, i) {
         var row = h('tr', { 'class': (r.k_opt != null && Math.abs(k - r.k_opt) < 0.5 * (r.kstep || 0.005)) ? 'best' : null }, [
           h('td', { text: num(k, 4) }),
@@ -642,7 +648,7 @@
           h('td', { text: num((c.phase_lag_ms || [])[i], 1) })]);
         tb.appendChild(row);
       });
-      var tc = h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: 'Par valeur de K' }), h('div', { 'class': 'table-wrap' }, [tb])]);
+      var tc = h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: tx('Par valeur de K') }), h('div', { 'class': 'table-wrap' }, [tb])]);
       grid.appendChild(tc);
     }
     updateStatus();
@@ -650,11 +656,11 @@
 
   function applyK(k) {
     if (k == null) return;
-    ask('Appliquer K = ' + num(k, 4) + ' ?', ['SET_PRESSURE_ADVANCE ADVANCE=' + num(k, 4) + '. Avec l\'INDX Suite, il sert aux prochaines impressions, jusqu\'à ce que le slicer en envoie un autre : mets-le aussi dans le profil filament.'],
-      'Appliquer').then(function (ok) {
+    ask(tx('Appliquer K = ') + num(k, 4) + tx(' ?'), ['SET_PRESSURE_ADVANCE ADVANCE=' + num(k, 4) + tx('. Avec l\'INDX Suite, il sert aux prochaines impressions, jusqu\'à ce que le slicer en envoie un autre : mets-le aussi dans le profil filament.')],
+      tx('Appliquer')).then(function (ok) {
       if (!ok) return;
       mr.gcode('INDX_AUTO_PA_APPLY K=' + num(k, 4)).then(function () {
-        toast('K ' + num(k, 4) + ' appliqué');
+        toast('K ' + num(k, 4) + tx(' appliqué'));
       }).catch(function (e) { toast(e.message, true); });
     });
   }
@@ -672,25 +678,25 @@
     var head = h('div', { 'class': 'card' });
     var hero = r.above_range
       ? h('div', { 'class': 'hero' }, ['> ' + num(r.max_flow, 1), h('span', { 'class': 'unit', text: 'mm³/s' })])
-      : h('div', { 'class': 'hero' }, [num(r.max_flow, 1), h('span', { 'class': 'unit', text: 'mm³/s conseillés' })]);
+      : h('div', { 'class': 'hero' }, [num(r.max_flow, 1), h('span', { 'class': 'unit', text: tx('mm³/s conseillés') })]);
     head.appendChild(h('div', { 'class': 'detail-head' }, [
       h('div', {}, [
-        h('div', { 'class': 'muted', text: 'Débit max · ' + seriesName(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') + (r.fan_pct ? ' · ventilateur ' + Math.round(r.fan_pct) + ' %' : '') }),
+        h('div', { 'class': 'muted', text: tx('Débit max · ') + seriesName(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : '') + (r.fan_pct ? tx(' · ventilateur ') + Math.round(r.fan_pct) + ' %' : '') }),
         hero,
         h('div', { 'class': 'muted small', text: r.above_range
-          ? 'Aucune limite atteinte : la hotend suit encore au dernier palier. Relance avec un débit maxi plus haut.'
-          : (r.limit_flow != null ? 'limite ' + num(r.limit_flow, 1) + ' mm³/s (' + (r.limit_source || '') + ') moins ' + Math.round(100 * (r.derate || 0)) + ' % de marge' : '') })
+          ? tx('Aucune limite atteinte : la hotend suit encore au dernier palier. Relance avec un débit maxi plus haut.')
+          : (r.limit_flow != null ? tx('limite ') + num(r.limit_flow, 1) + ' mm³/s (' + tx(r.limit_source || '') + tx(') moins ') + Math.round(100 * (r.derate || 0)) + tx(' % de marge') : '') })
       ]),
-      h('div', { 'class': 'actions' }, [profileButton(r, 'MAX_FLOW', r.above_range ? null : r.max_flow), fileLink(r, 'html', 'Rapport'), fileLink(r, 'csv', 'CSV'),
-        h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteResult(r); } })])
+      h('div', { 'class': 'actions' }, [profileButton(r, 'MAX_FLOW', r.above_range ? null : r.max_flow), fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'),
+        h('button', { type: 'button', 'class': 'small danger', text: tx('Supprimer'), onclick: function () { deleteResult(r); } })])
     ]));
-    var t = h('table', {}, [h('tr', {}, [h('th', { text: 'Signe de limite' }), h('th', { text: 'débit' })])]);
+    var t = h('table', {}, [h('tr', {}, [h('th', { text: tx('Signe de limite') }), h('th', { text: tx('débit') })])]);
     MARKERS.forEach(function (m) {
       var v = (r.markers || {})[m[0]];
       t.appendChild(h('tr', { 'class': (v != null && v === r.limit_flow) ? 'best' : null }, [h('td', { text: m[1] }), h('td', { text: v != null ? num(v, 1) + ' mm³/s' : '–' })]));
     });
     head.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:10px' }, [t]));
-    head.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text: 'À mettre en débit volumique max dans le profil filament du slicer. C\'est une limite de fusion mesurée dans l\'air : la qualité d\'impression peut demander moins.' }));
+    head.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text: tx('À mettre en débit volumique max dans le profil filament du slicer. C\'est une limite de fusion mesurée dans l\'air : la qualité d\'impression peut demander moins.') }));
     var nl = notesList(r);
     if (nl) head.appendChild(nl);
     box.appendChild(head);
@@ -698,41 +704,41 @@
     var grid = h('div', { 'class': 'grid2' });
     box.appendChild(grid);
     var vl = [];
-    if (r.limit_flow != null) vl.push({ x: r.limit_flow, label: 'limite' });
-    if (r.max_flow != null && !r.above_range) vl.push({ x: r.max_flow, label: 'conseillé' });
+    if (r.limit_flow != null) vl.push({ x: r.limit_flow, label: tx('limite') });
+    if (r.max_flow != null && !r.above_range) vl.push({ x: r.max_flow, label: tx('conseillé') });
 
     var all = [r].concat(others);
     var fs = [];
     all.forEach(function (x, i) {
       var cc = x.curves || {};
-      fs.push({ name: all.length > 1 ? seriesName(x) : 'force moyenne', x: cc.flow || [], y: cc.force_mean || [], color: COLORS[i], style: 'dots' });
+      fs.push({ name: all.length > 1 ? seriesName(x) : tx('force moyenne'), x: cc.flow || [], y: cc.force_mean || [], color: COLORS[i], style: 'dots' });
     });
-    if (c.fit) fs.push({ name: 'courbe des bas débits', x: c.flow, y: c.fit, color: 'var(--s-faint)', style: 'line', dash: true });
+    if (c.fit) fs.push({ name: tx('courbe des bas débits'), x: c.flow, y: c.fit, color: 'var(--s-faint)', style: 'line', dash: true });
     var big = h('div', { style: 'grid-column: 1 / -1' });
     grid.appendChild(big);
-    chartCard(big, { title: 'Force de poussée selon le débit', xlabel: 'débit (mm³/s)', ylabel: 'force (g)', yunit: ' g',
+    chartCard(big, { title: tx('Force de poussée selon le débit'), xlabel: tx('débit (mm³/s)'), ylabel: tx('force (g)'), yunit: ' g',
       series: fs, vlines: vl, height: 290 });
     var hasHeater = (c.temp_mean || []).some(function (v) { return v != null; });
     var stdBox = hasHeater ? grid : h('div', { style: 'grid-column: 1 / -1' });
     if (!hasHeater) grid.appendChild(stdBox);
-    chartCard(stdBox, { title: 'Instabilité de la force (écart-type par palier)', xlabel: 'débit (mm³/s)', ylabel: 'g', yunit: ' g',
+    chartCard(stdBox, { title: tx('Instabilité de la force (écart-type par palier)'), xlabel: tx('débit (mm³/s)'), ylabel: 'g', yunit: ' g',
       series: all.map(function (x, i) { return { name: all.length > 1 ? seriesName(x) : null, x: (x.curves || {}).flow || [], y: (x.curves || {}).force_std || [], color: COLORS[i], style: 'both' }; }),
       vlines: vl, yzero: true });
     if (hasHeater) {
-      chartCard(grid, { title: 'Température de buse pendant chaque palier', xlabel: 'débit (mm³/s)', ylabel: '°C', yunit: ' °C',
+      chartCard(grid, { title: tx('Température de buse pendant chaque palier'), xlabel: tx('débit (mm³/s)'), ylabel: '°C', yunit: ' °C',
         series: all.map(function (x, i) { return { name: all.length > 1 ? seriesName(x) : null, x: (x.curves || {}).flow || [], y: (x.curves || {}).temp_mean || [], color: COLORS[i], style: 'both' }; }),
         vlines: vl, hline: r.temp });
-      chartCard(grid, { title: 'Puissance de chauffe', xlabel: 'débit (mm³/s)', ylabel: '%', yunit: ' %',
+      chartCard(grid, { title: tx('Puissance de chauffe'), xlabel: tx('débit (mm³/s)'), ylabel: '%', yunit: ' %',
         series: all.map(function (x, i) { var cc = x.curves || {}; return { name: all.length > 1 ? seriesName(x) : null, x: cc.flow || [], y: (cc.power_mean || []).map(function (v) { return v == null ? null : 100 * v; }), color: COLORS[i], style: 'both' }; }),
         vlines: vl, hline: 100 });
     }
     if (c.capture_t) {
       var cap = h('div', { style: 'grid-column: 1 / -1' });
       grid.appendChild(cap);
-      chartCard(cap, { title: 'Capture complète (force recalée)', xlabel: 'temps (s)', ylabel: 'force (g)', yunit: ' g', xunit: ' s',
+      chartCard(cap, { title: tx('Capture complète (force recalée)'), xlabel: tx('temps (s)'), ylabel: tx('force (g)'), yunit: ' g', xunit: ' s',
         series: [{ name: null, x: c.capture_t, y: c.capture_force, color: COLORS[0], width: 1.2 }] });
     }
-    var tb = h('table', {}, [h('tr', {}, ['débit mm³/s', 'filament mm/s', 'force g', 'écart-type g', 'courbe g', '°C', 'chauffe %'].map(function (x) { return h('th', { text: x }); }))]);
+    var tb = h('table', {}, [h('tr', {}, [tx('débit mm³/s'), tx('filament mm/s'), tx('force g'), tx('écart-type g'), tx('courbe g'), '°C', tx('chauffe %')].map(function (x) { return h('th', { text: x }); }))]);
     (c.flow || []).forEach(function (q, i) {
       tb.appendChild(h('tr', { 'class': (r.limit_flow != null && Math.abs(q - r.limit_flow) < 1e-6) ? 'best' : null }, [
         h('td', { text: num(q, 1) }), h('td', { text: num((c.feed || [])[i], 2) }), h('td', { text: num((c.force_mean || [])[i], 0) }),
@@ -740,7 +746,7 @@
         h('td', { text: num((c.temp_mean || [])[i], 1) }),
         h('td', { text: (c.power_mean || [])[i] != null ? num(100 * c.power_mean[i], 0) : '–' })]));
     });
-    grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: 'Par palier' }), h('div', { 'class': 'table-wrap' }, [tb])]));
+    grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: tx('Par palier') }), h('div', { 'class': 'table-wrap' }, [tb])]));
   }
 
 
@@ -762,9 +768,9 @@
     var p = name ? profiles()[name] : null;
     var mat = (p && p.material) || name;
     var l = loaded();
-    if (p && p.temp) return [p.temp, 'profil'];
-    if (l.temp && l.material && l.material === mat) return [l.temp, 'chargé dans T' + l.tool];
-    if (mat && presets()[mat]) return [presets()[mat], 'préréglage INDX'];
+    if (p && p.temp) return [p.temp, tx('profil')];
+    if (l.temp && l.material && l.material === mat) return [l.temp, tx('chargé dans T') + l.tool];
+    if (mat && presets()[mat]) return [presets()[mat], tx('préréglage INDX')];
     return null;
   }
 
@@ -773,17 +779,17 @@
     var name = raw ? cleanName(raw) : (loaded().material || null);
     var l = loaded();
     var hint = '';
-    if (raw && !name) hint = 'Nom invalide : un mot, lettres, chiffres, _ - + .';
-    else if (!raw && name) hint = 'Sans filament indiqué : celui chargé dans T' + l.tool + ', ' + name + '.';
-    else if (!raw) hint = "Indique le filament : l'INDX ne connaît pas de filament chargé.";
+    if (raw && !name) hint = tx('Nom invalide : un mot, lettres, chiffres, _ - + .');
+    else if (!raw && name) hint = tx('Sans filament indiqué : celui chargé dans T') + l.tool + ', ' + name + '.';
+    else if (!raw) hint = tx("Indique le filament : l'INDX ne connaît pas de filament chargé.");
     var p = name ? profiles()[name] : null;
     if (name && p) {
       var bits = [];
       if (p.pa && p.pa.k != null) bits.push('K ' + num(p.pa.k, 4));
-      if (p.flow && p.flow.max_flow != null) bits.push('débit max ' + num(p.flow.max_flow, 1) + ' mm³/s');
-      hint += (hint ? ' ' : '') + 'Profil ' + name + (bits.length ? ' : ' + bits.join(', ') : '') + '.';
+      if (p.flow && p.flow.max_flow != null) bits.push(tx('débit max ') + num(p.flow.max_flow, 1) + ' mm³/s');
+      hint += (hint ? ' ' : '') + tx('Profil ') + name + (bits.length ? tx(' : ') + bits.join(', ') : '') + '.';
     } else if (name) {
-      hint += (hint ? ' ' : '') + 'Pas encore de profil ' + name + ' : la mesure le crée.';
+      hint += (hint ? ' ' : '') + tx('Pas encore de profil ') + name + tx(' : la mesure le crée.');
     }
     var t = autoTemp(name);
     var temp = form.elements.TEMP;
@@ -793,10 +799,10 @@
       // given: nothing to add
     } else if (tgt > 0) {
       temp.placeholder = String(Math.round(tgt));
-      hint += ' Température : celle de la buse, ' + Math.round(tgt) + ' °C.';
+      hint += tx(' Température : celle de la buse, ') + Math.round(tgt) + ' °C.';
     } else {
-      hint += t ? ' Température : ' + Math.round(t[0]) + ' °C (' + t[1] + ').'
-                : ' Indique la température.';
+      hint += t ? tx(' Température : ') + Math.round(t[0]) + ' °C (' + t[1] + ').'
+                : tx(' Indique la température.');
     }
     return hint;
   }
@@ -814,8 +820,8 @@
     if (key === profilesKey) return;
     profilesKey = key;
     var names = {};
-    Object.keys(profiles()).forEach(function (n) { names[n] = 'profil'; });
-    Object.keys(presets()).forEach(function (n) { if (!names[n]) names[n] = 'préréglage INDX'; });
+    Object.keys(profiles()).forEach(function (n) { names[n] = tx('profil'); });
+    Object.keys(presets()).forEach(function (n) { if (!names[n]) names[n] = tx('préréglage INDX'); });
     var dl = $('fil-list');
     dl.innerHTML = '';
     Object.keys(names).sort().forEach(function (n) { dl.appendChild(h('option', { value: n, label: names[n] })); });
@@ -843,58 +849,58 @@
     var l = loaded();
     var pl = $('prof-loaded');
     pl.textContent = l.material
-      ? 'Chargé dans T' + l.tool + ' : ' + l.material + (l.temp ? ', ' + Math.round(l.temp) + ' °C' : '') +
-        (l.name ? ' (' + l.name + ')' : '') + (profiles()[l.material] ? '' : ' : pas encore de profil.')
-      : (l.tool != null ? "L'INDX ne connaît pas de filament chargé dans T" + l.tool + '.' : '');
+      ? tx('Chargé dans T') + l.tool + tx(' : ') + l.material + (l.temp ? ', ' + Math.round(l.temp) + ' °C' : '') +
+        (l.name ? ' (' + l.name + ')' : '') + (profiles()[l.material] ? '' : tx(' : pas encore de profil.'))
+      : (l.tool != null ? tx("L'INDX ne connaît pas de filament chargé dans T") + l.tool + '.' : '');
     var names = Object.keys(profiles()).sort();
     if (!names.length) {
-      box.appendChild(h('div', { 'class': 'empty', text: "Aucun profil pour l'instant. Chaque mesure en crée ou en met un à jour, au nom du filament." }));
+      box.appendChild(h('div', { 'class': 'empty', text: tx("Aucun profil pour l'instant. Chaque mesure en crée ou en met un à jour, au nom du filament.") }));
       return;
     }
-    var t = h('table', {}, [h('tr', {}, ['Filament', 'Buse', 'Temp.', 'K', 'Débit max', 'Rétraction', 'Flow ratio', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
+    var t = h('table', {}, [h('tr', {}, [tx('Filament'), tx('Buse'), tx('Temp.'), 'K', tx('Débit max'), tx('Rétraction'), 'Flow ratio', 'Note', ''].map(function (x) { return h('th', { text: x }); }))]);
     names.forEach(function (n) {
       var p = profiles()[n];
       var pa = p.pa || {}, fl = p.flow || {};
       var isLoaded = l.material && (l.material === n || l.material === p.material);
       var kCell = pa.k != null
-        ? h('td', { title: (pa.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (pa.temp ? ' à ' + Math.round(pa.temp) + ' °C' : '') + (pa.date ? ', le ' + dateShort(pa.date) : '') },
-            [h('b', { text: num(pa.k, 4) }), h('span', { 'class': 'muted', text: ' ' + dateShort(pa.date) + (pa.source === 'manuel' ? ' (main)' : '') })])
+        ? h('td', { title: (pa.source === 'manuel' ? tx('saisi à la main') : tx('mesuré')) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(', le ') + dateShort(pa.date) : '') },
+            [h('b', { text: num(pa.k, 4) }), h('span', { 'class': 'muted', text: ' ' + dateShort(pa.date) + (pa.source === 'manuel' ? tx(' (main)') : '') })])
         : h('td', { text: '–' });
       var fCell = fl.max_flow != null
-        ? h('td', { title: (fl.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (fl.temp ? ' à ' + Math.round(fl.temp) + ' °C' : '') },
+        ? h('td', { title: (fl.source === 'manuel' ? tx('saisi à la main') : tx('mesuré')) + (fl.temp ? tx(' à ') + Math.round(fl.temp) + ' °C' : '') },
             [h('b', { text: num(fl.max_flow, 1) }), h('span', { 'class': 'muted', text: ' mm³/s ' + dateShort(fl.date) })])
         : h('td', { text: '–' });
       var rr = p.retract || {}, tt = p.temps || {};
       var rCell = rr.length != null
-        ? h('td', { title: 'mesurée' + (rr.temp ? ' à ' + Math.round(rr.temp) + ' °C' : '') + (rr.speed ? ', ' + Math.round(rr.speed) + ' mm/s' : '') },
+        ? h('td', { title: tx('mesurée') + (rr.temp ? tx(' à ') + Math.round(rr.temp) + ' °C' : '') + (rr.speed ? ', ' + Math.round(rr.speed) + ' mm/s' : '') },
             [h('b', { text: num(rr.length, 2) }), h('span', { 'class': 'muted', text: ' mm ' + dateShort(rr.date) })])
         : h('td', { text: '–' });
-      var useBtn = h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'Appliquer K',
+      var useBtn = h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('Appliquer K'),
         onclick: function () { useProfile(n); } });
       if (pa.k == null) useBtn.disabled = true;
       t.appendChild(h('tr', {}, [
         h('td', {}, [h('b', { text: n }), p.material && p.material !== n ? h('span', { 'class': 'muted', text: ' ' + p.material }) : null,
-          isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: 'chargé' }) : null,
+          isLoaded ? h('span', { 'class': 'badge', style: 'margin-left:6px', text: tx('chargé') }) : null,
           p.brand && (p.brand.brand || p.brand.product) ? h('div', { 'class': 'muted small', title: brandSummary(p.brand), text: [p.brand.brand, p.brand.product].filter(Boolean).join(' ') }) : null]),
         h('td', { text: p.nozzle ? String(p.nozzle) : '–' }),
-        p.temp ? h('td', { title: (tt.chosen ? 'testée de ' + tt.rows.map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C le ' + dateShort(tt.date) : '') +
-                                 (p.brand && p.brand.temp_min != null ? ' fabricant ' + p.brand.temp_min + '-' + p.brand.temp_max + ' °C' : ''),
+        p.temp ? h('td', { title: (tt.chosen ? tx('testée de ') + tt.rows.map(function (r) { return Math.round(r.temp); }).join(', ') + tx(' °C le ') + dateShort(tt.date) : '') +
+                                 (p.brand && p.brand.temp_min != null ? tx(' fabricant ') + p.brand.temp_min + '-' + p.brand.temp_max + ' °C' : ''),
                           style: 'white-space:nowrap' },
-            [Math.round(p.temp) + ' °C', rangeWarn(p, p.temp) ? h('span', { 'class': 'badge warn', style: 'margin-left:6px', title: rangeWarn(p, p.temp), text: 'hors plage' }) : null])
+            [Math.round(p.temp) + ' °C', rangeWarn(p, p.temp) ? h('span', { 'class': 'badge warn', style: 'margin-left:6px', title: rangeWarn(p, p.temp), text: tx('hors plage') }) : null])
           : h('td', { 'class': 'muted', text: '–' }),
         kCell, fCell, rCell,
         p.flow_ratio && p.flow_ratio.value != null
-          ? h('td', { title: 'saisi à la main' + (p.flow_ratio.date ? ' le ' + dateShort(p.flow_ratio.date) : '') },
+          ? h('td', { title: tx('saisi à la main') + (p.flow_ratio.date ? tx(' le ') + dateShort(p.flow_ratio.date) : '') },
               [h('b', { text: num(p.flow_ratio.value, 3) }), h('span', { 'class': 'muted', text: ' ' + dateShort(p.flow_ratio.date) })])
-          : h('td', { 'class': 'muted', text: '–', title: 'Pas mesuré : fais le test de flow ratio d\'Orca et saisis le résultat avec Modifier' }),
+          : h('td', { 'class': 'muted', text: '–', title: tx('Pas mesuré : fais le test de flow ratio d\'Orca et saisis le résultat avec Modifier') }),
         h('td', { 'class': 'muted', text: p.note || '' }),
         h('td', {}, [h('div', { 'class': 'actions', style: 'justify-content:flex-end' }, [
           useBtn,
-          h('button', { type: 'button', 'class': 'small', text: 'Mesurer PA', onclick: function () { measureWith('pa', n); } }),
-          h('button', { type: 'button', 'class': 'small', text: 'Mesurer débit', onclick: function () { measureWith('flow', n); } }),
-          h('button', { type: 'button', 'class': 'small', text: 'Orca', title: 'Réglages et profil filament pour OrcaSlicer', onclick: function () { orcaProfile(n); } }),
-          h('button', { type: 'button', 'class': 'small', text: 'Modifier', onclick: function () { editProfile(n); } }),
-          h('button', { type: 'button', 'class': 'small danger', text: 'Supprimer', onclick: function () { deleteProfile(n); } })
+          h('button', { type: 'button', 'class': 'small', text: tx('Mesurer PA'), onclick: function () { measureWith('pa', n); } }),
+          h('button', { type: 'button', 'class': 'small', text: tx('Mesurer débit'), onclick: function () { measureWith('flow', n); } }),
+          h('button', { type: 'button', 'class': 'small', text: 'Orca', title: tx('Réglages et profil filament pour OrcaSlicer'), onclick: function () { orcaProfile(n); } }),
+          h('button', { type: 'button', 'class': 'small', text: tx('Modifier'), onclick: function () { editProfile(n); } }),
+          h('button', { type: 'button', 'class': 'small danger', text: tx('Supprimer'), onclick: function () { deleteProfile(n); } })
         ])])
       ]));
     });
@@ -911,22 +917,22 @@
     var p = name ? profiles()[name] : null;
     var picked = null;                         // a filament picked in the database
     var form = h('div', { 'class': 'fields', style: 'grid-template-columns:1fr 1fr' }, [
-      name ? null : field('Nom', 'NAME', '', { maxlength: 40, list: 'fil-list', required: 'required' }),
-      field('Matériau INDX', 'MATERIAL', p ? p.material : '', { maxlength: 40, list: 'fil-list' }),
-      field('Température (°C)', 'TEMP', p && p.temp ? p.temp : '', { type: 'number', min: 150, max: 350, step: 1 }),
-      field('Buse (mm)', 'NOZZLE', p && p.nozzle ? p.nozzle : '', { type: 'number', min: 0.1, max: 2, step: 0.05 }),
+      name ? null : field(tx('Nom'), 'NAME', '', { maxlength: 40, list: 'fil-list', required: 'required' }),
+      field(tx('Matériau INDX'), 'MATERIAL', p ? p.material : '', { maxlength: 40, list: 'fil-list' }),
+      field(tx('Température (°C)'), 'TEMP', p && p.temp ? p.temp : '', { type: 'number', min: 150, max: 350, step: 1 }),
+      field(tx('Buse (mm)'), 'NOZZLE', p && p.nozzle ? p.nozzle : '', { type: 'number', min: 0.1, max: 2, step: 0.05 }),
       field('K', 'K', p && p.pa ? p.pa.k : '', { type: 'number', min: 0, max: 2, step: 0.0005 }),
-      field('Débit max (mm³/s)', 'MAX_FLOW', p && p.flow ? p.flow.max_flow : '', { type: 'number', min: 0, max: 200, step: 0.1 }),
-      field('Flow ratio (test d\'Orca)', 'FLOW_RATIO', p && p.flow_ratio ? p.flow_ratio.value : '', { type: 'number', min: 0.5, max: 1.5, step: 0.001 }),
+      field(tx('Débit max (mm³/s)'), 'MAX_FLOW', p && p.flow ? p.flow.max_flow : '', { type: 'number', min: 0, max: 200, step: 0.1 }),
+      field(tx('Flow ratio (test d\'Orca)'), 'FLOW_RATIO', p && p.flow_ratio ? p.flow_ratio.value : '', { type: 'number', min: 0.5, max: 1.5, step: 0.001 }),
       field('Note', 'NOTE', p ? p.note : '', { maxlength: 60 })
     ]);
     function input(n) { return form.querySelector('[name=' + n + ']'); }
 
     // brand: search the Open Filament Database
-    var q = h('input', { name: 'BRAND_Q', type: 'search', placeholder: 'ex. sunlu pla+, amazon basics petg', autocomplete: 'off' });
+    var q = h('input', { name: 'BRAND_Q', type: 'search', placeholder: tx('ex. sunlu pla+, amazon basics petg'), autocomplete: 'off' });
     var list = h('div', { 'class': 'brand-results', role: 'listbox' });
-    var info = h('p', { 'class': 'small muted brand-pick', text: p && p.brand ? brandSummary(p.brand) : 'Aucune marque : le profil Orca hérite du profil générique du matériau.' });
-    var drop = p && p.brand ? h('label', { 'class': 'check small' }, [h('input', { type: 'checkbox', name: 'BRAND_CLEAR' }), ' Retirer la marque de ce profil']) : null;
+    var info = h('p', { 'class': 'small muted brand-pick', text: p && p.brand ? brandSummary(p.brand) : tx('Aucune marque : le profil Orca hérite du profil générique du matériau.') });
+    var drop = p && p.brand ? h('label', { 'class': 'check small' }, [h('input', { type: 'checkbox', name: 'BRAND_CLEAR' }), tx(' Retirer la marque de ce profil')]) : null;
     var timer = null;
     q.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ev.preventDefault(); });
     q.addEventListener('input', function () {
@@ -934,24 +940,24 @@
       timer = setTimeout(function () {
         list.innerHTML = '';
         if (q.value.trim().length < 2) return;
-        list.appendChild(h('div', { 'class': 'muted small', text: 'Recherche…' }));
+        list.appendChild(h('div', { 'class': 'muted small', text: tx('Recherche…') }));
         ofdIndex().then(function (idx) {
           var hits = ofdSearch(idx, q.value);
           list.innerHTML = '';
-          if (!hits.length) list.appendChild(h('div', { 'class': 'muted small', text: 'Rien dans la base pour « ' + q.value + ' ».' }));
+          if (!hits.length) list.appendChild(h('div', { 'class': 'muted small', text: tx('Rien dans la base pour « ') + q.value + tx(' ».') }));
           hits.forEach(function (e) {
             list.appendChild(h('button', { type: 'button', 'class': 'brand-hit', role: 'option', onclick: function () { pick(e); } },
               [h('b', { text: e.brand }), ' ' + e.filament + ' ', h('span', { 'class': 'muted', text: e.material })]));
           });
         }).catch(function (err) {
           list.innerHTML = '';
-          list.appendChild(h('div', { 'class': 'small warn', text: 'Open Filament Database injoignable depuis ce navigateur (' + err.message + ').' }));
+          list.appendChild(h('div', { 'class': 'small warn', text: tx('Open Filament Database injoignable depuis ce navigateur (') + err.message + ').' }));
         });
       }, 250);
     });
     function pick(e) {
       list.innerHTML = '';
-      info.textContent = 'Lecture de ' + e.brand + ' ' + e.filament + '…';
+      info.textContent = tx('Lecture de ') + e.brand + ' ' + e.filament + '…';
       Promise.all([ofdPreset(e.path).catch(function () { return null; }),
                    ofdFilament(e.path).catch(function () { return null; }), orcaLibrary()])
         .then(function (got) {
@@ -967,13 +973,13 @@
         });
     }
     var brandBox = h('div', { 'class': 'brand-box' }, [
-      h('label', {}, ['Marque et filament (Open Filament Database)', q]), list, info, drop]);
-    var hint = h('p', { 'class': 'muted small', text: 'Un K ou un débit max changé ici est noté « saisi à la main ». Vider un champ ne l\'efface pas : utilise Supprimer. La marque donne la plage de température du fabricant et le profil parent pour Orca ; tes mesures restent prioritaires.' });
-    ask(name ? 'Profil ' + name : 'Nouveau profil', [brandBox, form, hint], 'Enregistrer').then(function (ok) {
+      h('label', {}, [tx('Marque et filament (Open Filament Database)'), q]), list, info, drop]);
+    var hint = h('p', { 'class': 'muted small', text: tx('Un K ou un débit max changé ici est noté « saisi à la main ». Vider un champ ne l\'efface pas : utilise Supprimer. La marque donne la plage de température du fabricant et le profil parent pour Orca ; tes mesures restent prioritaires.') });
+    ask(name ? tx('Profil ') + name : tx('Nouveau profil'), [brandBox, form, hint], tx('Enregistrer')).then(function (ok) {
       if (!ok) return;
       function v(n) { var e = input(n) || brandBox.querySelector('[name=' + n + ']'); return e ? String(e.value || '').trim() : ''; }
       var nm = name || cleanName(v('NAME'));
-      if (!nm) { toast('Nom de profil invalide : un mot, lettres, chiffres, _ - + .', true); return; }
+      if (!nm) { toast(tx('Nom de profil invalide : un mot, lettres, chiffres, _ - + .'), true); return; }
       var parts = ['INDX_AUTO_PA_PROFILE', 'NAME=' + nm];
       var mat = cleanName(v('MATERIAL'));
       if (mat && (!p || mat !== p.material)) parts.push('MATERIAL=' + mat);
@@ -985,7 +991,7 @@
       if (note !== ((p && p.note) || '') ) parts.push('NOTE="' + note + '"');
       if (drop && drop.querySelector('input').checked) parts.push('CLEAR=BRAND');
       else if (picked) parts = parts.concat(brandParams(picked));
-      mr.gcode(parts.join(' ')).then(function () { toast('Profil ' + nm + ' enregistré'); })
+      mr.gcode(parts.join(' ')).then(function () { toast(tx('Profil ') + nm + tx(' enregistré')); })
         .catch(function (e) { toast(e.message, true); });
     });
   }
@@ -1002,20 +1008,20 @@
   }
 
   function deleteProfile(name) {
-    ask('Supprimer le profil ' + name + ' ?', ['Son K et son débit max sont oubliés. Les mesures enregistrées restent dans Résultats.'], 'Supprimer', true)
+    ask(tx('Supprimer le profil ') + name + tx(' ?'), [tx('Son K et son débit max sont oubliés. Les mesures enregistrées restent dans Résultats.')], tx('Supprimer'), true)
       .then(function (ok) {
         if (!ok) return;
-        mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' DELETE=1').then(function () { toast('Profil ' + name + ' supprimé'); })
+        mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' DELETE=1').then(function () { toast(tx('Profil ') + name + tx(' supprimé')); })
           .catch(function (e) { toast(e.message, true); });
       });
   }
 
   function useProfile(name) {
     var p = profiles()[name];
-    ask('Appliquer le K du profil ' + name + ' ?', ['SET_PRESSURE_ADVANCE ADVANCE=' + num(p.pa.k, 4) + '. Le slicer le remplace par le sien à chaque impression, sauf si tu appelles INDX_AUTO_PA_USE après lui.'], 'Appliquer')
+    ask(tx('Appliquer le K du profil ') + name + tx(' ?'), ['SET_PRESSURE_ADVANCE ADVANCE=' + num(p.pa.k, 4) + tx('. Le slicer le remplace par le sien à chaque impression, sauf si tu appelles INDX_AUTO_PA_USE après lui.')], tx('Appliquer'))
       .then(function (ok) {
         if (!ok) return;
-        mr.gcode('INDX_AUTO_PA_USE NAME=' + name).then(function () { toast('K ' + num(p.pa.k, 4) + ' appliqué'); })
+        mr.gcode('INDX_AUTO_PA_USE NAME=' + name).then(function () { toast('K ' + num(p.pa.k, 4) + tx(' appliqué')); })
           .catch(function (e) { toast(e.message, true); });
       });
   }
@@ -1025,14 +1031,14 @@
     var name = cleanName(r.profile || r.filament);
     if (!name || value == null) return null;
     var label = what === 'K' ? 'K ' + num(value, 4) : num(value, 1) + ' mm³/s';
-    return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'Mettre dans le profil ' + name,
+    return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('Mettre dans le profil ') + name,
       onclick: function () {
-        ask('Mettre ' + label + ' dans le profil ' + name + ' ?', ['Remplace la valeur du profil par celle de cette mesure.'], 'Enregistrer')
+        ask(tx('Mettre ') + label + tx(' dans le profil ') + name + tx(' ?'), [tx('Remplace la valeur du profil par celle de cette mesure.')], tx('Enregistrer'))
           .then(function (ok) {
             if (!ok) return;
             mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' ' + what + '=' + (what === 'K' ? num(value, 5) : num(value, 2)) +
                      (r.temp ? ' TEMP=' + Math.round(r.temp) : ''))
-              .then(function () { toast('Profil ' + name + ' : ' + label); })
+              .then(function () { toast(tx('Profil ') + name + tx(' : ') + label); })
               .catch(function (e) { toast(e.message, true); });
           });
       } });
@@ -1137,7 +1143,7 @@
       });
       json.name = name; json.from = 'User'; json.is_custom_defined = '0';
       json.filament_settings_id = [name]; json.inherits = parent.name;
-      notes.unshift('Ton profil Orca « ' + name + ' » corrigé : même nom, l\'import le remplace (Orca demande confirmation). Ses autres réglages ne changent pas.');
+      notes.unshift(tx('Ton profil Orca « ') + name + tx(' » corrigé : même nom, l\'import le remplace (Orca demande confirmation). Ses autres réglages ne changent pas.'));
     }
     // the manufacturer's values from the Open Filament Database first: what
     // was measured here goes over them
@@ -1146,17 +1152,17 @@
       Object.keys(preset).forEach(function (k) {
         if (OFD_ENVELOPE.indexOf(k) < 0) json[k] = preset[k];
       });
-      if (preset.filament_vendor) rows.push({ group: 'Filament', label: 'Marque', key: 'filament_vendor', value: preset.filament_vendor[0], from: 'Open Filament Database' });
-      if (preset.filament_density) rows.push({ group: 'Filament', label: 'Densité (g/cm³)', key: 'filament_density', value: preset.filament_density[0], from: 'fabricant (Open Filament Database)' });
-      if (preset.hot_plate_temp) rows.push({ group: 'Filament', label: 'Plateau (°C)', key: 'hot_plate_temp, textured_plate_temp, eng_plate_temp', value: preset.hot_plate_temp[0], from: 'fabricant' + (br.bed_min != null ? ', ' + br.bed_min + '-' + br.bed_max + ' °C' : '') });
-      if (preset.chamber_temperature) rows.push({ group: 'Filament', label: 'Enceinte (°C)', key: 'chamber_temperature', value: preset.chamber_temperature[0], from: 'fabricant' });
+      if (preset.filament_vendor) rows.push({ group: tx('Filament'), label: tx('Marque'), key: 'filament_vendor', value: preset.filament_vendor[0], from: tx('Open Filament Database') });
+      if (preset.filament_density) rows.push({ group: tx('Filament'), label: tx('Densité (g/cm³)'), key: 'filament_density', value: preset.filament_density[0], from: tx('fabricant (Open Filament Database)') });
+      if (preset.hot_plate_temp) rows.push({ group: tx('Filament'), label: tx('Plateau (°C)'), key: 'hot_plate_temp, textured_plate_temp, eng_plate_temp', value: preset.hot_plate_temp[0], from: tx('fabricant') + (br.bed_min != null ? ', ' + br.bed_min + '-' + br.bed_max + ' °C' : '') });
+      if (preset.chamber_temperature) rows.push({ group: tx('Filament'), label: tx('Enceinte (°C)'), key: 'chamber_temperature', value: preset.chamber_temperature[0], from: tx('fabricant') });
     } else if (br.brand && !base) {
       json.filament_vendor = [br.brand];
-      if (br.density) set('Filament', 'Densité (g/cm³)', 'filament_density', br.density, 'fabricant (enregistrée dans le profil)');
-      if (ctx.presetError) notes.push('Open Filament Database injoignable (' + ctx.presetError + ') : seules la marque et la densité enregistrées sont reprises.');
+      if (br.density) set(tx('Filament'), tx('Densité (g/cm³)'), 'filament_density', br.density, tx('fabricant (enregistrée dans le profil)'));
+      if (ctx.presetError) notes.push(tx('Open Filament Database injoignable (') + ctx.presetError + tx(') : seules la marque et la densité enregistrées sont reprises.'));
     }
     if (!json.filament_type) json.filament_type = [F ? F.type : (cleanName(p.material) || 'PLA')];
-    if (!F) notes.push('Matériau ' + (p.material || p.name) + ' non reconnu : le ventilateur n\'est pas réglé. Vérifie le profil parent dans Orca.');
+    if (!F) notes.push(tx('Matériau ') + (p.material || p.name) + tx(' non reconnu : le ventilateur n\'est pas réglé. Vérifie le profil parent dans Orca.'));
 
     // temperature
     var pa = p.pa || {}, fl = p.flow || {}, rt = p.retract || {}, tt = p.temps || {};
@@ -1164,28 +1170,28 @@
     if (temp) {
       temp = Math.round(temp);
       var warn = rangeWarn(p, temp);
-      set('Filament', 'Température de buse (et première couche)', ['nozzle_temperature', 'nozzle_temperature_initial_layer'], temp,
-          (tt.chosen ? 'choisie par INDX_FLOW_TEMPS (' + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)' : 'température du profil') +
-          (br.temp_min != null && br.temp_max != null ? (warn ? ' ; HORS de la plage du fabricant ' : ' ; fabricant ') + br.temp_min + '-' + br.temp_max + ' °C' : ''));
+      set(tx('Filament'), tx('Température de buse (et première couche)'), ['nozzle_temperature', 'nozzle_temperature_initial_layer'], temp,
+          (tt.chosen ? tx('choisie par INDX_FLOW_TEMPS (') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)' : tx('température du profil')) +
+          (br.temp_min != null && br.temp_max != null ? (warn ? tx(' ; HORS de la plage du fabricant ') : tx(' ; fabricant ')) + br.temp_min + '-' + br.temp_max + ' °C' : ''));
       json.nozzle_temperature_range_low = [String(br.temp_min != null ? Math.min(br.temp_min, temp) : temp - 15)];
       json.nozzle_temperature_range_high = [String(br.temp_max != null ? Math.max(br.temp_max, temp) : temp + 15)];
-      if (warn) notes.push('Attention : ' + warn + '. La mesure dit que ça fond bien, mais le fabricant ne garantit plus rien (couleur, odeur, tenue). Vérifie sur une pièce.');
+      if (warn) notes.push(tx('Attention : ') + warn + tx('. La mesure dit que ça fond bien, mais le fabricant ne garantit plus rien (couleur, odeur, tenue). Vérifie sur une pièce.'));
     } else if (preset && preset.nozzle_temperature) {
-      notes.push('Pas de température mesurée : celle du fabricant (' + preset.nozzle_temperature[0] + ' °C) est reprise. Lance INDX_FLOW_TEMPS pour la choisir sur ta buse.');
+      notes.push(tx('Pas de température mesurée : celle du fabricant (') + preset.nozzle_temperature[0] + tx(' °C) est reprise. Lance INDX_FLOW_TEMPS pour la choisir sur ta buse.'));
     } else {
-      notes.push('Pas de température dans le profil : Orca garde celle du profil parent.');
+      notes.push(tx('Pas de température dans le profil : Orca garde celle du profil parent.'));
     }
     // pressure advance
     if (pa.k != null) {
-      set('Filament', 'Pressure advance (activé)', 'enable_pressure_advance', 1, '');
-      set('Filament', 'Pressure advance K', 'pressure_advance', +pa.k.toFixed(4),
-          (pa.source === 'manuel' ? 'saisi à la main' : 'mesuré') + (pa.temp ? ' à ' + Math.round(pa.temp) + ' °C' : '') + (pa.date ? ' le ' + dateShort(pa.date) : ''));
+      set(tx('Filament'), tx('Pressure advance (activé)'), 'enable_pressure_advance', 1, '');
+      set(tx('Filament'), 'Pressure advance K', 'pressure_advance', +pa.k.toFixed(4),
+          (pa.source === 'manuel' ? tx('saisi à la main') : tx('mesuré')) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(' le ') + dateShort(pa.date) : ''));
       json.adaptive_pressure_advance = ['0'];
       if (pa.temp && temp && Math.abs(pa.temp - temp) > 2) {
-        notes.push('K mesuré à ' + Math.round(pa.temp) + ' °C, profil à ' + temp + ' °C : le K change avec la température, remesure-le à ' + temp + ' °C (bouton Mesurer PA).');
+        notes.push(tx('K mesuré à ') + Math.round(pa.temp) + tx(' °C, profil à ') + temp + tx(' °C : le K change avec la température, remesure-le à ') + temp + tx(' °C (bouton Mesurer PA).'));
       }
     } else {
-      notes.push('Pas de K mesuré : le pressure advance reste celui du profil parent. Lance Mesurer PA.');
+      notes.push(tx('Pas de K mesuré : le pressure advance reste celui du profil parent. Lance Mesurer PA.'));
     }
     // max volumetric speed: 70 % of the melt limit, a margin for walls
     // printed at a steady flow (the plastic leaves cooler near the limit)
@@ -1193,57 +1199,57 @@
       var mv, from;
       if (fl.limit) {
         mv = Math.min(fl.max_flow, 0.7 * fl.limit);
-        from = '70 % de la limite de fusion ' + num(fl.limit, 1) + ' mm³/s' + (fl.temp ? ' mesurée à ' + Math.round(fl.temp) + ' °C' : '');
+        from = tx('70 % de la limite de fusion ') + num(fl.limit, 1) + ' mm³/s' + (fl.temp ? tx(' mesurée à ') + Math.round(fl.temp) + ' °C' : '');
       } else if (fl.source === 'manuel') {
-        mv = fl.max_flow; from = 'saisi à la main';
+        mv = fl.max_flow; from = tx('saisi à la main');
       } else {
-        mv = 0.82 * fl.max_flow; from = '82 % du débit max conseillé ' + num(fl.max_flow, 1) + ' mm³/s';
+        mv = 0.82 * fl.max_flow; from = tx('82 % du débit max conseillé ') + num(fl.max_flow, 1) + ' mm³/s';
       }
-      set('Filament', 'Vitesse volumétrique max (mm³/s)', 'filament_max_volumetric_speed', Math.round(mv), from);
-      if (fl.temp && temp && fl.temp < temp - 2) notes.push('Débit max mesuré à ' + Math.round(fl.temp) + ' °C, plus froid que le profil : la marge est plus grande à ' + temp + ' °C.');
-      if (fl.temp && temp && fl.temp > temp + 2) notes.push('Débit max mesuré à ' + Math.round(fl.temp) + ' °C, plus chaud que le profil : remesure-le à ' + temp + ' °C, la limite y est plus basse.');
+      set(tx('Filament'), tx('Vitesse volumétrique max (mm³/s)'), 'filament_max_volumetric_speed', Math.round(mv), from);
+      if (fl.temp && temp && fl.temp < temp - 2) notes.push(tx('Débit max mesuré à ') + Math.round(fl.temp) + tx(' °C, plus froid que le profil : la marge est plus grande à ') + temp + ' °C.');
+      if (fl.temp && temp && fl.temp > temp + 2) notes.push(tx('Débit max mesuré à ') + Math.round(fl.temp) + tx(' °C, plus chaud que le profil : remesure-le à ') + temp + tx(' °C, la limite y est plus basse.'));
     } else {
-      notes.push('Pas de débit max mesuré : Orca garde celui du profil parent. Lance Mesurer débit.');
+      notes.push(tx('Pas de débit max mesuré : Orca garde celui du profil parent. Lance Mesurer débit.'));
     }
     // retraction (filament overrides)
     if (rt.length != null) {
-      set('Remplacements', 'Longueur de rétraction (mm)', 'filament_retraction_length', +rt.length.toFixed(2),
-          'INDX_RETRACT_TEST' + (rt.temp ? ' à ' + Math.round(rt.temp) + ' °C' : ''));
+      set('Remplacements', tx('Longueur de rétraction (mm)'), 'filament_retraction_length', +rt.length.toFixed(2),
+          'INDX_RETRACT_TEST' + (rt.temp ? tx(' à ') + Math.round(rt.temp) + ' °C' : ''));
       if (rt.speed) {
-        set('Remplacements', 'Vitesse de rétraction et de réinsertion (mm/s)', ['filament_retraction_speed', 'filament_deretraction_speed'], Math.round(rt.speed), 'vitesse du test');
+        set('Remplacements', tx('Vitesse de rétraction et de réinsertion (mm/s)'), ['filament_retraction_speed', 'filament_deretraction_speed'], Math.round(rt.speed), tx('vitesse du test'));
       }
     }
     // part fan
     var why = null;
     if (F) {
       why = fm.kind === 'kalico'
-        ? (fm.min > 0 ? 'min_power ' + fm.min + ' : réel = ' + fm.min + ' + ' + (fm.max - fm.min).toFixed(2) + ' × Orca' : 'sans min_power')
-        : (fm.off > 0 ? 'off_below ' + fm.off : 'sans off_below');
+        ? (fm.min > 0 ? 'min_power ' + fm.min + tx(' : réel = ') + fm.min + ' + ' + (fm.max - fm.min).toFixed(2) + ' × Orca' : tx('sans min_power'))
+        : (fm.off > 0 ? 'off_below ' + fm.off : tx('sans off_below'));
       function fan(label, key, real) {
         var v = slicerFan(real, fm);
-        set('Refroidissement', label, key, v, real > 0 ? Math.round(100 * realFan(v, fm)) + ' % réels' : 'éteint');
+        set('Refroidissement', label, key, v, real > 0 ? Math.round(100 * realFan(v, fm)) + tx(' % réels') : tx('éteint'));
       }
-      fan('Ventilateur min', 'fan_min_speed', F.min);
-      fan('Ventilateur max', 'fan_max_speed', F.max);
-      set('Refroidissement', 'Ventilateur actif sous ce temps de couche (s)', 'fan_cooling_layer_time', F.layer_time,
-          F.hot ? 'seulement les couches courtes' : '');
-      set('Refroidissement', 'Garder le ventilateur allumé', 'reduce_fan_stop_start_freq', F.always,
-          F.always ? '' : 'non : il soufflerait au minimum sur toutes les parois');
-      set('Refroidissement', 'Pas de ventilateur pour les premières couches', 'close_fan_the_first_x_layers', F.first_off, '');
-      fan('Ventilateur des surplombs et ponts', 'overhang_fan_speed', F.overhang);
-      fan('Ventilateur des interfaces de support', 'support_material_interface_fan_speed', F.iface);
-      if (!fm.known) notes.push('Section [fan] introuvable dans la config de Klipper (onglet Calibrations pas encore chargé ?) : ventilateur calculé sans min_power.');
-      if (F.hot) notes.push(F.type + ' : l\'adhésion entre couches demande une enceinte chaude (45 °C et plus). Fais-la attendre par l\'imprimante avec une sonde d\'enceinte (INDX_CHAMBER_SOAK) et garde les portes fermées.');
+      fan(tx('Ventilateur min'), 'fan_min_speed', F.min);
+      fan(tx('Ventilateur max'), 'fan_max_speed', F.max);
+      set('Refroidissement', tx('Ventilateur actif sous ce temps de couche (s)'), 'fan_cooling_layer_time', F.layer_time,
+          F.hot ? tx('seulement les couches courtes') : '');
+      set('Refroidissement', tx('Garder le ventilateur allumé'), 'reduce_fan_stop_start_freq', F.always,
+          F.always ? '' : tx('non : il soufflerait au minimum sur toutes les parois'));
+      set('Refroidissement', tx('Pas de ventilateur pour les premières couches'), 'close_fan_the_first_x_layers', F.first_off, '');
+      fan(tx('Ventilateur des surplombs et ponts'), 'overhang_fan_speed', F.overhang);
+      fan(tx('Ventilateur des interfaces de support'), 'support_material_interface_fan_speed', F.iface);
+      if (!fm.known) notes.push(tx('Section [fan] introuvable dans la config de Klipper (onglet Calibrations pas encore chargé ?) : ventilateur calculé sans min_power.'));
+      if (F.hot) notes.push(F.type + tx(' : l\'adhésion entre couches demande une enceinte chaude (45 °C et plus). Fais-la attendre par l\'imprimante avec une sonde d\'enceinte (INDX_CHAMBER_SOAK) et garde les portes fermées.'));
     }
     var fr = p.flow_ratio || {};
     if (fr.value != null) {
-      set('Filament', 'Flow ratio', 'filament_flow_ratio', +Number(fr.value).toFixed(4), 'test d\'Orca, saisi' + (fr.date ? ' le ' + dateShort(fr.date) : ''));
+      set(tx('Filament'), 'Flow ratio', 'filament_flow_ratio', +Number(fr.value).toFixed(4), tx('test d\'Orca, saisi') + (fr.date ? tx(' le ') + dateShort(fr.date) : ''));
     } else {
-      notes.push('Flow ratio pas renseigné : fais le test de débit d\'Orca (Calibration, Flow rate) et saisis le résultat avec Modifier.');
+      notes.push(tx('Flow ratio pas renseigné : fais le test de débit d\'Orca (Calibration, Flow rate) et saisis le résultat avec Modifier.'));
     }
-    json.filament_notes = ['Profil généré par INDX Auto PA le ' + new Date().toISOString().slice(0, 10) + ' depuis le profil ' + p.name + '. ' +
-      rows.filter(function (r) { return r.from; }).map(function (r) { return r.label + ' ' + r.value + ' : ' + r.from; }).join(' ; ') + '.'];
-    if (parent.why) notes.unshift('Profil parent : ' + parent.name + ' (' + parent.why + ').');
+    json.filament_notes = [tx('Profil généré par INDX Auto PA le ') + new Date().toISOString().slice(0, 10) + tx(' depuis le profil ') + p.name + '. ' +
+      rows.filter(function (r) { return r.from; }).map(function (r) { return r.label + ' ' + r.value + tx(' : ') + r.from; }).join(tx(' ; ')) + '.'];
+    if (parent.why) notes.unshift(tx('Profil parent : ') + parent.name + ' (' + parent.why + ').');
     return { name: name, file: orcaFileName(name), json: json, rows: rows, notes: notes, family: fam,
              fan: F ? why : null, parent: parent, parents: parents };
   }
@@ -1259,11 +1265,11 @@
     var fam = orcaFamily(p.material || p.name);
     var F = fam ? ORCA_FAMILIES[fam] : null;
     var out = [];
-    if (ctx.base && ctx.base.inherits) out.push({ name: String(ctx.base.inherits), kind: 'base', why: 'celui de ton profil Orca' });
+    if (ctx.base && ctx.base.inherits) out.push({ name: String(ctx.base.inherits), kind: 'base', why: tx('celui de ton profil Orca') });
     if (br.orca && (!lib || lib.indexOf(br.orca) >= 0) && !out.some(function (x) { return x.name === br.orca; })) {
-      out.push({ name: br.orca, kind: 'brand', why: 'le profil de la marque dans Orca' + (ctx.lib && ctx.lib.orcaslicer ? ' ' + ctx.lib.orcaslicer.replace(/^v/, '') : '') + ' ; si l\'import échoue, mets Orca à jour ou choisis le parent générique' });
+      out.push({ name: br.orca, kind: 'brand', why: tx('le profil de la marque dans Orca') + (ctx.lib && ctx.lib.orcaslicer ? ' ' + ctx.lib.orcaslicer.replace(/^v/, '') : '') + tx(' ; si l\'import échoue, mets Orca à jour ou choisis le parent générique') });
     }
-    if (preset && preset.inherits && !out.some(function (x) { return x.name === preset.inherits; })) out.push({ name: preset.inherits, kind: 'ofd', why: 'choisi par l\'Open Filament Database pour ce filament' });
+    if (preset && preset.inherits && !out.some(function (x) { return x.name === preset.inherits; })) out.push({ name: preset.inherits, kind: 'ofd', why: tx('choisi par l\'Open Filament Database pour ce filament') });
     var gen = F ? F.inherits : 'Generic PLA @System';
     if (!out.some(function (x) { return x.name === gen; })) out.push({ name: gen, kind: 'generic', why: '' });
     return out;
@@ -1273,10 +1279,10 @@
   function rangeWarn(p, temp) {
     var b = (p && p.brand) || {};
     if (temp == null || (b.temp_min == null && b.temp_max == null)) return null;
-    var who = [b.brand, b.product].filter(Boolean).join(' ') || 'le fabricant';
+    var who = [b.brand, b.product].filter(Boolean).join(' ') || tx('le fabricant');
     var rng = (b.temp_min != null ? Math.round(b.temp_min) : '?') + '-' + (b.temp_max != null ? Math.round(b.temp_max) : '?') + ' °C';
-    if (b.temp_min != null && temp < b.temp_min - 0.5) return Math.round(temp) + ' °C est sous la plage de ' + who + ' (' + rng + ')';
-    if (b.temp_max != null && temp > b.temp_max + 0.5) return Math.round(temp) + ' °C est au-dessus de la plage de ' + who + ' (' + rng + ')';
+    if (b.temp_min != null && temp < b.temp_min - 0.5) return Math.round(temp) + tx(' °C est sous la plage de ') + who + ' (' + rng + ')';
+    if (b.temp_max != null && temp > b.temp_max + 0.5) return Math.round(temp) + tx(' °C est au-dessus de la plage de ') + who + ' (' + rng + ')';
     return null;
   }
 
@@ -1308,7 +1314,7 @@
   function ofdFilament(path) { return getJson(OFD_BASE + 'api/v1/' + path.replace(/\.json$/, '/index.json')); }
   function norm(v) {
     return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/\+/g, ' plus ').replace(/[^a-z0-9]+/g, ' ').trim();
+      .replace(/\+/g, tx(' plus ')).replace(/[^a-z0-9]+/g, ' ').trim();
   }
   // index entries matching every word of q, the best 12
   function ofdSearch(index, q) {
@@ -1359,10 +1365,10 @@
   function brandSummary(b) {
     if (!b) return '';
     var bits = [[b.brand, b.product].filter(Boolean).join(' ')];
-    if (b.temp_min != null || b.temp_max != null) bits.push('buse ' + (b.temp_min != null ? b.temp_min : '?') + '-' + (b.temp_max != null ? b.temp_max : '?') + ' °C');
-    if (b.bed_min != null || b.bed_max != null) bits.push('plateau ' + (b.bed_min != null ? b.bed_min : '?') + '-' + (b.bed_max != null ? b.bed_max : '?') + ' °C');
-    if (b.density) bits.push('densité ' + b.density);
-    bits.push(b.orca ? 'profil Orca de la marque : ' + b.orca : 'pas de profil de la marque dans Orca');
+    if (b.temp_min != null || b.temp_max != null) bits.push(tx('buse ') + (b.temp_min != null ? b.temp_min : '?') + '-' + (b.temp_max != null ? b.temp_max : '?') + ' °C');
+    if (b.bed_min != null || b.bed_max != null) bits.push(tx('plateau ') + (b.bed_min != null ? b.bed_min : '?') + '-' + (b.bed_max != null ? b.bed_max : '?') + ' °C');
+    if (b.density) bits.push(tx('densité ') + b.density);
+    bits.push(b.orca ? tx('profil Orca de la marque : ') + b.orca : tx('pas de profil de la marque dans Orca'));
     return bits.join(' · ');
   }
 
@@ -1394,29 +1400,29 @@
       function render() {
         o = buildOrca(p, ctx);
         box.innerHTML = '';
-        var heads = ['Onglet', 'Réglage'].concat(base ? ['Avant'] : []).concat(['Valeur', 'D\'où vient la valeur']);
+        var heads = [tx('Onglet'), tx('Réglage')].concat(base ? [tx('Avant')] : []).concat([tx('Valeur'), tx('D\'où vient la valeur')]);
         var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, heads.map(function (x) { return h('th', { text: x }); }))]);
         o.rows.forEach(function (r) {
           var changed = base && r.before != null && String(r.before) !== String(r.value);
-          t.appendChild(h('tr', {}, [h('td', { text: r.group }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
+          t.appendChild(h('tr', {}, [h('td', { text: tx(r.group) }), h('td', { title: r.key }, [r.label, h('div', { 'class': 'muted small' }, [h('code', { text: r.key })])]),
             base ? h('td', { 'class': changed ? 'before' : 'muted', text: r.before == null ? '–' : String(r.before) }) : null,
             h('td', {}, [h('b', { text: String(r.value) })]), h('td', { 'class': 'muted small', text: r.from || '' })]));
         });
         var sel = h('select', { name: 'PARENT', onchange: function () { ctx.parent = sel.value; render(); } },
-          o.parents.map(function (x) { return h('option', { value: x.name, selected: x.name === o.parent.name ? 'selected' : null, text: x.name + ({ base: ' (ton profil)', brand: ' (marque)', ofd: ' (Open Filament Database)' }[x.kind] || ' (générique)') }); }));
-        [h('p', { 'class': 'small', text: 'Profil filament « ' + o.name + ' »' + (br.brand ? ', ' + [br.brand, br.product].filter(Boolean).join(' ') : '') + '. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.' }),
-         o.parents.length > 1 ? h('label', { 'class': 'small orca-parent' }, ['Profil parent ', sel]) : h('p', { 'class': 'small', text: 'Profil parent : ' + o.parent.name }),
-         o.fan ? h('p', { 'class': 'small muted', text: 'Ventilateur de pièce ([fan] de Klipper) : ' + o.fan + '. Les valeurs Orca ci-dessous donnent les % réels indiqués.' }) : null,
+          o.parents.map(function (x) { return h('option', { value: x.name, selected: x.name === o.parent.name ? 'selected' : null, text: x.name + ({ base: tx(' (ton profil)'), brand: tx(' (marque)'), ofd: tx(' (Open Filament Database)') }[x.kind] || tx(' (générique)')) }); }));
+        [h('p', { 'class': 'small', text: tx('Profil filament « ') + o.name + tx(' »') + (br.brand ? ', ' + [br.brand, br.product].filter(Boolean).join(' ') : '') + tx('. Télécharge-le puis, dans Orca : Fichier, Importer, Importer des configurations. Ou recopie ces réglages à la main dans ton profil.') }),
+         o.parents.length > 1 ? h('label', { 'class': 'small orca-parent' }, [tx('Profil parent '), sel]) : h('p', { 'class': 'small', text: tx('Profil parent : ') + o.parent.name }),
+         o.fan ? h('p', { 'class': 'small muted', text: tx('Ventilateur de pièce ([fan] de Klipper) : ') + o.fan + tx('. Les valeurs Orca ci-dessous donnent les % réels indiqués.') }) : null,
          h('div', { 'class': 'table-wrap' }, [t]),
          o.notes.length ? h('ul', { 'class': 'small orca-notes' }, o.notes.map(function (x) { return h('li', { text: x }); })) : null,
-         br.ofd ? h('p', { 'class': 'small muted' }, ['Données du fabricant : ', h('a', { href: 'https://openfilamentdatabase.org', target: '_blank', rel: 'noopener', text: 'Open Filament Database' }), ' (MIT).']) : null
+         br.ofd ? h('p', { 'class': 'small muted' }, [tx('Données du fabricant : '), h('a', { href: 'https://openfilamentdatabase.org', target: '_blank', rel: 'noopener', text: tx('Open Filament Database') }), ' (MIT).']) : null
         ].forEach(function (x) { if (x) box.appendChild(x); });
       }
       render();
       $('dlg').classList.add('wide');
-      return ask(base ? 'Corriger « ' + base.name + ' »' : 'Profil Orca : ' + n, [box], 'Télécharger le .json').then(function (ok) {
+      return ask(base ? tx('Corriger « ') + base.name + tx(' »') : tx('Profil Orca : ') + n, [box], tx('Télécharger le .json')).then(function (ok) {
         $('dlg').classList.remove('wide');
-        if (ok) { downloadJson(o.file, o.json); toast(o.file + ' téléchargé'); }
+        if (ok) { downloadJson(o.file, o.json); toast(o.file + tx(' téléchargé')); }
       });
     }).catch(function (e) { toast(e.message, true); });
   }
@@ -1432,7 +1438,7 @@
   function runCheck(file) {
     var prof = $('chk-profile').value;
     $('chk-result').innerHTML = '';
-    $('chk-result').appendChild(h('p', { 'class': 'muted small', text: 'Lecture de ' + file + '…' }));
+    $('chk-result').appendChild(h('p', { 'class': 'muted small', text: tx('Lecture de ') + file + '…' }));
     checkWanted = file;
     return mr.gcode('INDX_AUTO_PA_CHECK FILE="' + file.replace(/"/g, '') + '"' + (prof ? ' FILAMENT=' + prof : ''))
       .catch(function (e) { $('chk-result').innerHTML = ''; toast(e.message, true); });
@@ -1445,12 +1451,12 @@
       files = (files || []).filter(function (f) { return /\.(gcode|g|gco)$/i.test(f.path); })
         .sort(function (a, b) { return b.modified - a.modified; }).slice(0, 8);
       box.innerHTML = '';
-      if (!files.length) box.appendChild(h('p', { 'class': 'muted small', text: 'Aucun G-code sur l\'imprimante.' }));
+      if (!files.length) box.appendChild(h('p', { 'class': 'muted small', text: tx('Aucun G-code sur l\'imprimante.') }));
       files.forEach(function (f) {
         box.appendChild(h('div', { 'class': 'chk-file' }, [
           h('span', { 'class': 'name', title: f.path, text: f.path }),
-          h('span', { 'class': 'muted small', text: new Date(f.modified * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }),
-          h('button', { type: 'button', 'class': 'small', text: 'Comparer', onclick: function () { runCheck(f.path); } })]));
+          h('span', { 'class': 'muted small', text: new Date(f.modified * 1000).toLocaleString(IapLang.locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }),
+          h('button', { type: 'button', 'class': 'small', text: tx('Comparer'), onclick: function () { runCheck(f.path); } })]));
       });
     }).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { 'class': 'small warn', text: e.message })); });
   }
@@ -1458,8 +1464,8 @@
     Array.prototype.forEach.call(fileList || [], function (file) {
       file.text().then(function (text) {
         var obj;
-        try { obj = JSON.parse(text); } catch (e) { throw new Error(file.name + ' : pas du JSON'); }
-        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || (!obj.name && !obj.filament_settings_id)) throw new Error(file.name + ' : pas un profil filament Orca');
+        try { obj = JSON.parse(text); } catch (e) { throw new Error(file.name + tx(' : pas du JSON')); }
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj) || (!obj.name && !obj.filament_settings_id)) throw new Error(file.name + tx(' : pas un profil filament Orca'));
         if (!obj.name) obj.name = [].concat(obj.filament_settings_id)[0];
         var safe = orcaSafeName(obj.name) + '.json';
         dropped[safe] = obj;
@@ -1477,10 +1483,10 @@
       box.appendChild(h('div', { 'class': 'chk-file' }, [
         h('span', { 'class': 'name', text: dropped[safe].name }),
         h('span', { 'class': 'muted small', text: [].concat(dropped[safe].inherits || [])[0] || '' }),
-        h('button', { type: 'button', 'class': 'small', text: 'Comparer', onclick: function () { runCheck('orca/' + safe); } })]));
+        h('button', { type: 'button', 'class': 'small', text: tx('Comparer'), onclick: function () { runCheck('orca/' + safe); } })]));
     });
   }
-  var STATE_TXT = { ok: 'ok', low: 'marge', diff: 'à changer', high: 'à changer', range: 'attention' };
+  var STATE_TXT = { ok: 'ok', low: tx('marge'), diff: tx('à changer'), high: tx('à changer'), range: tx('attention') };
   function renderCheck() {
     var c = st.indx_auto_pa && st.indx_auto_pa.last_check;
     var key = JSON.stringify(c || null);
@@ -1491,13 +1497,13 @@
     if (!c || !c.file) return;
     if (c.error) { box.appendChild(h('p', { 'class': 'small warn', text: c.error })); return; }
     var head = h('p', { 'class': 'small' }, [
-      h('b', { text: c.file }), ' : ', c.orca_profile ? 'profil filament Orca « ' + c.orca_profile + ' »' : 'profil Orca inconnu',
-      c.slicer ? ' (' + c.slicer + ')' : '', c.printer_profile ? ', imprimante « ' + c.printer_profile + ' »' : '',
-      h('br'), c.profile ? 'Comparé au profil Auto PA ' + c.profile + ' (' + c.why + ').' : 'Pas de profil Auto PA pour ce filament (' + (c.filament_type || 'type inconnu') + ') : choisis-en un dans la liste ou mesure-le.']);
+      h('b', { text: c.file }), tx(' : '), c.orca_profile ? tx('profil filament Orca « ') + c.orca_profile + tx(' »') : tx('profil Orca inconnu'),
+      c.slicer ? ' (' + c.slicer + ')' : '', c.printer_profile ? tx(', imprimante « ') + c.printer_profile + tx(' »') : '',
+      h('br'), c.profile ? tx('Comparé au profil Auto PA ') + c.profile + ' (' + c.why + ').' : tx('Pas de profil Auto PA pour ce filament (') + (c.filament_type || tx('type inconnu')) + tx(') : choisis-en un dans la liste ou mesure-le.')]);
     box.appendChild(head);
     if (!c.profile) return;
-    if (!c.rows || !c.rows.length) { box.appendChild(h('p', { 'class': 'muted small', text: 'Rien de mesuré à comparer dans ce profil.' })); return; }
-    var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, ['Réglage', 'Orca', 'Mesuré', 'État', 'À faire dans Orca'].map(function (x) { return h('th', { text: x }); }))]);
+    if (!c.rows || !c.rows.length) { box.appendChild(h('p', { 'class': 'muted small', text: tx('Rien de mesuré à comparer dans ce profil.') })); return; }
+    var t = h('table', { 'class': 'orca-rows' }, [h('tr', {}, [tx('Réglage'), 'Orca', tx('Mesuré'), tx('État'), tx('À faire dans Orca')].map(function (x) { return h('th', { text: x }); }))]);
     c.rows.forEach(function (r) {
       var u = r.unit ? ' ' + r.unit : '';
       t.appendChild(h('tr', {}, [h('td', { text: r.label }), h('td', { text: r.orca + u }), h('td', {}, [h('b', { text: r.measured + u })]),
@@ -1508,16 +1514,16 @@
     var safe = c.kind === 'preset' ? c.file : null;
     var actions = [];
     if (safe && dropped[safe] && profiles()[c.profile]) {
-      actions.push(h('button', { type: 'button', 'class': 'primary', text: 'Corriger « ' + dropped[safe].name + ' »',
+      actions.push(h('button', { type: 'button', 'class': 'primary', text: tx('Corriger « ') + dropped[safe].name + tx(' »'),
         onclick: function () { orcaProfile(c.profile, dropped[safe]); } }));
     }
     if (profiles()[c.profile]) {
-      actions.push(h('button', { type: 'button', text: 'Profil Orca ' + c.profile + ' INDX Auto PA',
+      actions.push(h('button', { type: 'button', text: tx('Profil Orca ') + c.profile + ' INDX Auto PA',
         onclick: function () { orcaProfile(c.profile); } }));
     }
     box.appendChild(h('p', { 'class': 'small ' + (c.differences ? 'warn' : 'muted'), text: c.differences
-      ? c.differences + ' réglage' + (c.differences > 1 ? 's' : '') + ' à corriger dans Orca' + (safe && dropped[safe] ? ' : « Corriger » télécharge ton profil avec les valeurs mesurées.' : ' : corrige ton profil Orca à la main, ou importe le profil Auto PA.')
-      : 'Orca imprime avec tes mesures.' }));
+      ? c.differences + tx(' réglage') + (c.differences > 1 ? 's' : '') + tx(' à corriger dans Orca') + (safe && dropped[safe] ? tx(' : « Corriger » télécharge ton profil avec les valeurs mesurées.') : tx(' : corrige ton profil Orca à la main, ou importe le profil Auto PA.'))
+      : tx('Orca imprime avec tes mesures.') }));
     if (actions.length) box.appendChild(h('div', { 'class': 'actions' }, actions));
   }
   function fillCheckProfiles() {
@@ -1527,7 +1533,7 @@
     if (sel.getAttribute('data-k') === key) return;
     sel.setAttribute('data-k', key);
     sel.innerHTML = '';
-    sel.appendChild(h('option', { value: '', text: 'automatique' }));
+    sel.appendChild(h('option', { value: '', text: tx('automatique') }));
     names.forEach(function (n) { sel.appendChild(h('option', { value: n, text: n, selected: n === cur ? 'selected' : null })); });
   }
   (function () {
@@ -1543,7 +1549,7 @@
   // What is calibrated and what is missing, from Klipper's config (configfile
   // settings), INDX Suite's setup state (_INDX_STATE, refreshed by INDX_STATUS
   // QUIET=1) and the Auto PA profiles. buildCalib() is pure: data in, rows out.
-  var STATE_LABEL = { ok: 'fait', todo: 'à faire', redo: 'à refaire', stop: 'bloqué', info: 'info', opt: 'facultatif', none: 'pas mesuré' };
+  var STATE_LABEL = { ok: tx('fait'), todo: tx('à faire'), redo: tx('à refaire'), stop: tx('bloqué'), info: 'info', opt: tx('facultatif'), none: tx('pas mesuré') };
   var calData = null;
 
   function calibPairs(text) {
@@ -1569,7 +1575,7 @@
       var rows = [];
       var gl = ist.groups || [];
       if (!gl.length) {
-        rows.push({ label: 'Setup INDX', state: 'todo', detail: "État pas encore lu : INDX_STATUS le calcule (ne bouge rien).", cmd: 'INDX_STATUS', run: 'Lire' });
+        rows.push({ label: tx('Setup INDX'), state: 'todo', detail: tx("État pas encore lu : INDX_STATUS le calcule (ne bouge rien)."), cmd: 'INDX_STATUS', run: tx('Lire') });
       }
       gl.forEach(function (g) {
         var stt = { ok: 'ok', todo: 'todo', redo: 'redo', stop: 'stop', 'new': 'todo' }[g[1]] || 'info';
@@ -1579,12 +1585,12 @@
         if (stt !== 'ok' && ist.next_group === g[0] && ist.next_cmd) {
           r.detail = ist.next_group_text || ist.next_text || '';
           r.cmd = 'INDX_SETUP';
-          r.run = 'Reprendre le setup';
+          r.run = tx('Reprendre le setup');
         }
         rows.push(r);
       });
-      if (ist.unsaved) rows.push({ label: 'Valeurs mesurées non enregistrées', state: 'todo', detail: String(ist.unsaved), cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true });
-      groups.push({ title: 'Setup INDX' + (ist.total ? ' (' + (ist.done || 0) + ' étapes sur ' + ist.total + ')' : ''), rows: rows });
+      if (ist.unsaved) rows.push({ label: tx('Valeurs mesurées non enregistrées'), state: 'todo', detail: String(ist.unsaved), cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true });
+      groups.push({ title: tx('Setup INDX') + (ist.total ? ' (' + (ist.done || 0) + tx(' étapes sur ') + ist.total + ')' : ''), rows: rows });
     }
 
     // eddy scanners
@@ -1594,28 +1600,28 @@
       var rows = [];
       var drive = parseFloat(s.reg_drive_current);
       rows.push(drive > 0
-        ? { label: 'Courant de la bobine', state: 'ok', detail: 'reg_drive_current ' + drive }
-        : { label: 'Courant de la bobine', state: 'todo', detail: 'pas calibré : le scanner ne lit rien. Après G28, puis SAVE_CONFIG.',
-            cmd: 'LDC_CALIBRATE_DRIVE_CURRENT CHIP=' + chip, run: 'Calibrer' });
+        ? { label: tx('Courant de la bobine'), state: 'ok', detail: 'reg_drive_current ' + drive }
+        : { label: tx('Courant de la bobine'), state: 'todo', detail: tx('pas calibré : le scanner ne lit rien. Après G28, puis SAVE_CONFIG.'),
+            cmd: 'LDC_CALIBRATE_DRIVE_CURRENT CHIP=' + chip, run: tx('Calibrer') });
       var zs = calibPairs(s.calibrate);
       rows.push(zs.length > 2
-        ? { label: 'Calibration de hauteur', state: 'ok', detail: zs.length + ' points de ' + num(Math.min.apply(null, zs), 2) + ' à ' + num(Math.max.apply(null, zs), 2) + ' mm' }
-        : { label: 'Calibration de hauteur', state: 'todo', detail: 'buse froide, plateau à sa température d’impression. Puis SAVE_CONFIG.',
-            cmd: objs.indx_eddy_check ? 'INDX_EDDY_CHECK CHIP=' + chip + ' SAVE=1' : 'PROBE_EDDY_CURRENT_CALIBRATE CHIP=' + chip, run: 'Calibrer' });
+        ? { label: tx('Calibration de hauteur'), state: 'ok', detail: zs.length + tx(' points de ') + num(Math.min.apply(null, zs), 2) + tx(' à ') + num(Math.max.apply(null, zs), 2) + ' mm' }
+        : { label: tx('Calibration de hauteur'), state: 'todo', detail: tx('buse froide, plateau à sa température d’impression. Puis SAVE_CONFIG.'),
+            cmd: objs.indx_eddy_check ? 'INDX_EDDY_CHECK CHIP=' + chip + ' SAVE=1' : 'PROBE_EDDY_CURRENT_CALIBRATE CHIP=' + chip, run: tx('Calibrer') });
       var tw = q['axis_twist_compensation ' + chip];
       if (tw || cfg.axis_twist_compensation) {
         var done = tw && tw.mesh_matrix && tw.mesh_matrix.length;
         rows.push(done
-          ? { label: 'Carte de torsion', state: 'ok', detail: 'mesurée contre ' + (tw.reference_probe || 'la cellule de charge') }
-          : { label: 'Carte de torsion', state: 'todo', detail: 'sans elle, pas de maillage au scanner. Puis SAVE_CONFIG.',
-              cmd: objs['gcode_macro INDX_CAL_SCANNER_TWIST'] ? 'INDX_CAL_SCANNER_TWIST CONFIRM=1' : 'AXIS_TWIST_COMPENSATION_CALIBRATE PROBE=' + chip, run: 'Mesurer' });
+          ? { label: tx('Carte de torsion'), state: 'ok', detail: tx('mesurée contre ') + (tw.reference_probe || tx('la cellule de charge')) }
+          : { label: tx('Carte de torsion'), state: 'todo', detail: tx('sans elle, pas de maillage au scanner. Puis SAVE_CONFIG.'),
+              cmd: objs['gcode_macro INDX_CAL_SCANNER_TWIST'] ? 'INDX_CAL_SCANNER_TWIST CONFIRM=1' : 'AXIS_TWIST_COMPENSATION_CALIBRATE PROBE=' + chip, run: tx('Mesurer') });
       }
       if (objs['gcode_macro INDX_PRINT_SETUP']) {
         var mesh = (svv.indx_print && svv.indx_print.mesh) || 'adaptive';
         rows.push(mesh === 'scanner'
-          ? { label: "Maillage en début d'impression", state: 'ok', detail: 'au scanner' }
-          : { label: "Maillage en début d'impression", state: 'opt', detail: 'à la cellule de charge (' + mesh + ') : le scanner n’est pas utilisé',
-              cmd: 'INDX_PRINT_SETUP MESH=scanner', run: 'Utiliser le scanner' });
+          ? { label: tx("Maillage en début d'impression"), state: 'ok', detail: tx('au scanner') }
+          : { label: tx("Maillage en début d'impression"), state: 'opt', detail: tx('à la cellule de charge (') + mesh + tx(') : le scanner n’est pas utilisé'),
+              cmd: 'INDX_PRINT_SETUP MESH=scanner', run: tx('Utiliser le scanner') });
       }
       groups.push({ title: chip === 'scanner' ? 'Scanner' : 'Scanner ' + chip, rows: rows });
     });
@@ -1627,8 +1633,8 @@
       mrows.push({ label: 'Input shaper', state: 'ok', detail: 'X ' + (ish.shaper_type_x || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_x), 1) + ' Hz · Y ' + (ish.shaper_type_y || ish.shaper_type || '') + ' ' + num(parseFloat(ish.shaper_freq_y), 1) + ' Hz' });
     } else {
       var rt = cfg.resonance_tester !== undefined || objs.resonance_tester;
-      mrows.push({ label: 'Input shaper', state: 'todo', detail: rt ? 'mesuré avec l’accéléromètre, après G28. Puis SAVE_CONFIG.' : 'pas de [resonance_tester] dans la config',
-        cmd: rt ? 'SHAPER_CALIBRATE' : null, run: 'Mesurer' });
+      mrows.push({ label: 'Input shaper', state: 'todo', detail: rt ? tx('mesuré avec l’accéléromètre, après G28. Puis SAVE_CONFIG.') : tx('pas de [resonance_tester] dans la config'),
+        cmd: rt ? 'SHAPER_CALIBRATE' : null, run: tx('Mesurer') });
     }
     // klipper-phase-correction (tetsu97): its own status object
     var pc = q.phase_correction;
@@ -1637,20 +1643,20 @@
       var motors = Object.keys(act);
       var on = motors.filter(function (m) { return act[m]; });
       var when = pc.saved == null ? '' : (typeof pc.saved === 'number' ? new Date(pc.saved * 1000).toLocaleDateString() : String(pc.saved));
-      var pcr = { label: 'Correction de phase (X/Y)' };
-      if (pc.broken) { pcr.state = 'stop'; pcr.detail = 'désactivée : ' + pc.broken; }
-      else if (pc.calibrating || (pc.progress && pc.progress.mode)) { pcr.state = 'info'; pcr.detail = 'mesure en cours'; }
+      var pcr = { label: tx('Correction de phase (X/Y)') };
+      if (pc.broken) { pcr.state = 'stop'; pcr.detail = tx('désactivée : ') + pc.broken; }
+      else if (pc.calibrating || (pc.progress && pc.progress.mode)) { pcr.state = 'info'; pcr.detail = tx('mesure en cours'); }
       else if (!pc.saved) {
-        pcr.state = 'todo'; pcr.detail = 'pas de profil' + (pc.profile_error ? ' (' + pc.profile_error + ')' : '') + '. Environ 15 min, plateau dégagé, accéléromètre branché.';
-        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = 'Calibrer';
+        pcr.state = 'todo'; pcr.detail = tx('pas de profil') + (pc.profile_error ? ' (' + pc.profile_error + ')' : '') + tx('. Environ 15 min, plateau dégagé, accéléromètre branché.');
+        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = tx('Calibrer');
       } else if (pc.profile_ok === false) {
         var probs = pc.profile_problems || {};
-        pcr.state = 'redo'; pcr.detail = 'le réglage des pilotes a changé depuis la calibration : ' +
+        pcr.state = 'redo'; pcr.detail = tx('le réglage des pilotes a changé depuis la calibration : ') +
           Object.keys(probs).map(function (m) { return m + ' (' + [].concat(probs[m]).join(', ') + ')'; }).join(', ');
-        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = 'Recalibrer';
+        pcr.cmd = 'PHASE_CORRECTION_CALIBRATE'; pcr.run = tx('Recalibrer');
       } else if (!pc.enabled) {
-        pcr.state = 'todo'; pcr.detail = 'profil du ' + when + ', mais pas activée. auto_enable: True dans [phase_correction] l’active au démarrage.';
-        pcr.cmd = 'PHASE_CORRECTION_ENABLE'; pcr.run = 'Activer';
+        pcr.state = 'todo'; pcr.detail = tx('profil du ') + when + tx(', mais pas activée. auto_enable: True dans [phase_correction] l’active au démarrage.');
+        pcr.cmd = 'PHASE_CORRECTION_ENABLE'; pcr.run = tx('Activer');
       } else if (motors.length && on.length < motors.length) {
         // the plugin attaches a motor at its next step generation: right after
         // ENABLE or a restart, with X/Y at rest, it is not attached yet
@@ -1658,29 +1664,29 @@
         var stuck = pc.stuck || {}, rev = [].concat(pc.reversed || []);
         var bad = off.filter(function (m) { return stuck[m] || rev.indexOf(m) >= 0; });
         if (bad.length) {
-          pcr.state = 'redo'; pcr.detail = 'pas appliquée à ' + bad.map(function (m) {
-            return m + (stuck[m] ? ' (' + stuck[m] + ')' : ' (compteur du pilote à l’envers)'); }).join(', ');
-          pcr.cmd = 'PHASE_CORRECTION_STATUS'; pcr.run = 'Détails';
+          pcr.state = 'redo'; pcr.detail = tx('pas appliquée à ') + bad.map(function (m) {
+            return m + (stuck[m] ? ' (' + stuck[m] + ')' : tx(' (compteur du pilote à l’envers)')); }).join(', ');
+          pcr.cmd = 'PHASE_CORRECTION_STATUS'; pcr.run = tx('Détails');
         } else {
-          pcr.state = 'ok'; pcr.detail = 'activée' + (when ? ', profil du ' + when : '') + ' : s’applique dès le prochain mouvement de X/Y';
+          pcr.state = 'ok'; pcr.detail = tx('activée') + (when ? tx(', profil du ') + when : '') + tx(' : s’applique dès le prochain mouvement de X/Y');
         }
       } else {
-        pcr.state = 'ok'; pcr.detail = 'active sur ' + (on.join(', ') || 'les moteurs') + (when ? ', profil du ' + when : '');
+        pcr.state = 'ok'; pcr.detail = tx('active sur ') + (on.join(', ') || tx('les moteurs')) + (when ? tx(', profil du ') + when : '');
       }
       mrows.push(pcr);
     }
     if (cfg.skew_correction !== undefined || objs.skew_correction) {
       var sk = Object.keys(cfg).filter(function (k) { return k.indexOf('skew_correction ') === 0; }).map(function (k) { return k.slice(16); });
       mrows.push(sk.length
-        ? { label: "Correction d'équerrage", state: 'ok', detail: 'profils : ' + sk.join(', ') }
-        : { label: "Correction d'équerrage", state: 'opt', detail: 'aucun profil (pièce de test à imprimer et mesurer)' });
+        ? { label: tx("Correction d'équerrage"), state: 'ok', detail: tx('profils : ') + sk.join(', ') }
+        : { label: tx("Correction d'équerrage"), state: 'opt', detail: tx('aucun profil (pièce de test à imprimer et mesurer)') });
     }
     var bm = q.bed_mesh;
     if (bm) {
       var pn = Object.keys(bm.profiles || {});
-      mrows.push({ label: 'Maillages enregistrés', state: pn.length ? 'info' : 'opt', detail: pn.length ? pn.sort().join(', ') : "aucun (le début d'impression en fait un)" });
+      mrows.push({ label: tx('Maillages enregistrés'), state: pn.length ? 'info' : 'opt', detail: pn.length ? pn.sort().join(', ') : tx("aucun (le début d'impression en fait un)") });
     }
-    if (mrows.length) groups.push({ title: 'Mouvement', rows: mrows });
+    if (mrows.length) groups.push({ title: tx('Mouvement'), rows: mrows });
 
     // filaments (Auto PA)
     var a = d.autopa || {};
@@ -1700,13 +1706,13 @@
       var k = p.pa && p.pa.k != null, f = p.flow && p.flow.max_flow != null;
       var rl = p.retract && p.retract.length != null, tc = p.temps && p.temps.chosen != null;
       var fr = p.flow_ratio && p.flow_ratio.value != null;
-      frows.push({ label: n + (isLoaded ? ' (chargé)' : ''), filament: n,
+      frows.push({ label: n + (isLoaded ? tx(' (chargé)') : ''), filament: n,
         parts: [
-          { what: 'K', state: k ? 'ok' : miss, text: k ? num(p.pa.k, 4) + (p.pa.date ? ' · ' + dateShort(p.pa.date) : '') : 'pas mesuré', kind: 'pa' },
-          { what: 'Débit max', state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : 'pas mesuré', kind: 'flow' },
-          { what: 'Rétraction', state: rl ? 'ok' : miss, text: rl ? num(p.retract.length, 2) + ' mm' : 'pas mesurée', kind: 'retract' },
-          { what: 'Température', state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + ' °C retenus' : 'pas testée', kind: 'temps' },
-          { what: 'Flow ratio', state: fr ? 'ok' : miss, text: fr ? num(p.flow_ratio.value, 3) : 'pas saisi (test d\'Orca)', kind: 'flow_ratio' }
+          { what: 'K', state: k ? 'ok' : miss, text: k ? num(p.pa.k, 4) + (p.pa.date ? ' · ' + dateShort(p.pa.date) : '') : tx('pas mesuré'), kind: 'pa' },
+          { what: tx('Débit max'), state: f ? 'ok' : miss, text: f ? num(p.flow.max_flow, 1) + ' mm³/s' : tx('pas mesuré'), kind: 'flow' },
+          { what: tx('Rétraction'), state: rl ? 'ok' : miss, text: rl ? num(p.retract.length, 2) + ' mm' : tx('pas mesurée'), kind: 'retract' },
+          { what: tx('Température'), state: tc ? 'ok' : 'opt', text: tc ? Math.round(p.temps.chosen) + tx(' °C retenus') : tx('pas testée'), kind: 'temps' },
+          { what: 'Flow ratio', state: fr ? 'ok' : miss, text: fr ? num(p.flow_ratio.value, 3) : tx('pas saisi (test d\'Orca)'), kind: 'flow_ratio' }
         ] });
     });
     if (frows.length) groups.push({ title: 'Filaments (Auto PA)', rows: frows, filaments: true });
@@ -1753,10 +1759,10 @@
 
   function runCalibCmd(r) {
     var body = [h('p', {}, [h('code', { text: r.cmd })]),
-      r.restart ? 'Klipper enregistre la config et redémarre.' : "La commande part vers Klipper : elle peut faire bouger ou chauffer l'imprimante. Suis-la dans la console de Mainsail. Les plus longues demandent des réponses dans Mainsail."];
-    ask(r.label, body, r.run || 'Lancer', !!r.restart).then(function (ok) {
+      r.restart ? tx('Klipper enregistre la config et redémarre.') : tx("La commande part vers Klipper : elle peut faire bouger ou chauffer l'imprimante. Suis-la dans la console de Mainsail. Les plus longues demandent des réponses dans Mainsail.")];
+    ask(r.label, body, r.run || tx('Lancer'), !!r.restart).then(function (ok) {
       if (!ok) return;
-      mr.gcode(r.cmd).then(function () { toast(r.cmd + ' : terminé'); loadCalib(true); })
+      mr.gcode(r.cmd).then(function () { toast(r.cmd + tx(' : terminé')); loadCalib(true); })
         .catch(function (e) { toast(e.message, true); });
     });
   }
@@ -1766,18 +1772,18 @@
     if (!box) return;
     box.innerHTML = '';
     if (!calData) {
-      box.appendChild(h('div', { 'class': 'empty', text: klippyReady() ? 'Lecture…' : 'Klipper n’est pas prêt.' }));
+      box.appendChild(h('div', { 'class': 'empty', text: klippyReady() ? tx('Lecture…') : tx('Klipper n’est pas prêt.') }));
       return;
     }
     var model = buildCalib({ objects: calData.objects, status: calData.status, autopa: st.indx_auto_pa || {} });
     var c = calCounts(model);
-    $('cal-count').textContent = c.miss ? '(' + c.miss + ' à faire)' : '';
-    $('cal-summary').textContent = c.ok + ' faites, ' + (c.miss ? c.miss + ' à faire ou à refaire.' : 'rien à faire.');
+    $('cal-count').textContent = c.miss ? '(' + c.miss + tx(' à faire)') : '';
+    $('cal-summary').textContent = c.ok + tx(' faites, ') + (c.miss ? c.miss + tx(' à faire ou à refaire.') : tx('rien à faire.'));
     if (model.pending) {
       box.appendChild(h('div', { 'class': 'banner' }, [
-        'Des valeurs calibrées attendent SAVE_CONFIG : elles sont perdues au prochain redémarrage. ',
+        tx('Des valeurs calibrées attendent SAVE_CONFIG : elles sont perdues au prochain redémarrage. '),
         h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: 'SAVE_CONFIG',
-          onclick: function () { runCalibCmd({ label: 'Enregistrer la config', cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true }); } })
+          onclick: function () { runCalibCmd({ label: tx('Enregistrer la config'), cmd: 'SAVE_CONFIG', run: 'SAVE_CONFIG', restart: true }); } })
       ]));
     }
     model.groups.forEach(function (g) {
@@ -1791,32 +1797,32 @@
               var todo = r.parts.some(function (x) { return x.state === 'todo'; });
               var some = r.parts.some(function (x) { return x.state === 'ok'; });
               return h('span', { 'class': 'state ' + (done ? 'ok' : todo ? 'todo' : some ? 'info' : 'none'),
-                text: done ? 'fait' : todo ? 'à faire' : some ? 'en partie' : 'pas mesuré' });
+                text: done ? tx('fait') : todo ? tx('à faire') : some ? tx('en partie') : tx('pas mesuré') });
             })(),
             h('div', {}, [h('div', { 'class': 'what', text: r.label }),
               h('div', { 'class': 'detail', text: r.parts.map(function (x) { return x.what + ' ' + x.text; }).join(' · ') })]),
             h('div', { 'class': 'actions' }, r.parts.map(function (x) {
-              var what = { pa: 'PA', flow: 'débit', retract: 'rétraction', temps: 'températures', flow_ratio: 'flow ratio' }[x.kind];
+              var what = { pa: 'PA', flow: tx('débit'), retract: tx('rétraction'), temps: tx('températures'), flow_ratio: tx('flow ratio') }[x.kind];
               if (x.kind === 'flow_ratio') {
-                return h('button', { type: 'button', 'class': 'small', title: 'Le résultat du test de flow ratio d\'Orca, dans le profil',
-                  text: (x.state === 'ok' ? 'Changer ' : 'Saisir ') + what, onclick: function () { editProfile(r.filament); } });
+                return h('button', { type: 'button', 'class': 'small', title: tx('Le résultat du test de flow ratio d\'Orca, dans le profil'),
+                  text: (x.state === 'ok' ? tx('Changer ') : tx('Saisir ')) + what, onclick: function () { editProfile(r.filament); } });
               }
               return h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1',
-                text: (x.state === 'ok' ? 'Refaire ' : (x.kind === 'temps' ? 'Tester ' : 'Mesurer ')) + what,
+                text: (x.state === 'ok' ? tx('Refaire ') : (x.kind === 'temps' ? tx('Tester ') : tx('Mesurer '))) + what,
                 title: x.kind === 'retract' ? 'INDX_RETRACT_TEST FILAMENT=' + r.filament
                   : x.kind === 'temps' ? 'INDX_FLOW_TEMPS FILAMENT=' + r.filament : '',
                 onclick: function () {
                   if (x.kind === 'pa' || x.kind === 'flow') { measureWith(x.kind, r.filament); return; }
                   runCalibCmd(x.kind === 'retract'
-                    ? { label: 'Mesurer la rétraction de ' + r.filament, cmd: 'INDX_RETRACT_TEST FILAMENT=' + r.filament, run: 'Mesurer' }
-                    : { label: 'Tester les températures de ' + r.filament, cmd: 'INDX_FLOW_TEMPS FILAMENT=' + r.filament, run: 'Tester' });
+                    ? { label: tx('Mesurer la rétraction de ') + r.filament, cmd: 'INDX_RETRACT_TEST FILAMENT=' + r.filament, run: tx('Mesurer') }
+                    : { label: tx('Tester les températures de ') + r.filament, cmd: 'INDX_FLOW_TEMPS FILAMENT=' + r.filament, run: tx('Tester') });
                 } });
             }))
           ]));
           return;
         }
         var btn = r.cmd ? h('button', { type: 'button', 'class': 'small' + (r.state === 'ok' || r.state === 'opt' ? '' : ' primary'), 'data-needs-idle': '1',
-          text: r.run || 'Lancer', title: r.cmd, onclick: function () { runCalibCmd(r); } }) : null;
+          text: r.run || tx('Lancer'), title: r.cmd, onclick: function () { runCalibCmd(r); } }) : null;
         box.appendChild(h('div', { 'class': 'cal-row' }, [
           h('span', { 'class': 'state ' + r.state, text: STATE_LABEL[r.state] || r.state }),
           h('div', {}, [h('div', { 'class': 'what', text: r.label }), r.detail ? h('div', { 'class': 'detail', text: r.detail }) : null]),
@@ -1824,7 +1830,7 @@
         ]));
       });
     });
-    if (!model.groups.length) box.appendChild(h('div', { 'class': 'empty', text: 'Rien à afficher.' }));
+    if (!model.groups.length) box.appendChild(h('div', { 'class': 'empty', text: tx('Rien à afficher.') }));
     updateStatus();
   }
   $('btn-cal-refresh').onclick = function () { loadCalib(true); };

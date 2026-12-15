@@ -61,6 +61,7 @@
    - [Results tab](#results-tab)
    - [Calibrations tab](#calibrations-tab)
    - [How it works](#how-it-works)
+   - [French or English](#french-or-english)
 9. [With the INDX Suite](#with-the-indx-suite)
 
 **Part 5: Tools for the INDX head**
@@ -203,8 +204,9 @@ filament profile into Orca. As the first line of Orca's start G-code,
 `INDX_AUTO_PA_CHECK QUIET=1` flags every print whose settings do not follow
 the measurements.
 
-The interface is in French for now; the commands and this documentation
-are enough to use everything.
+The interface and the console messages are in French by default: the
+**EN** button at the top of the page switches both to English (see
+[French or English](#french-or-english)).
 
 ---
 
@@ -393,7 +395,7 @@ before trusting the result.
 
 1. Load the filament. The tool is on the head, and nothing lies on the bed
    under the nozzle.
-2. Start the measurement from the **Mesurer** (Measure) tab of the
+2. Start the measurement from the **Measure** tab of the
    [web interface](#web-interface), or in the console:
 
    ```
@@ -704,8 +706,8 @@ this order:
 2. the tool's load temperature, if this filament is the one loaded;
 3. the temperature of the material's **INDX preset**.
 
-The console says what was taken, in French: "filament chargé dans T0 : ABS"
-(filament loaded in T0), "TEMP=245 (préréglage INDX ABS)" (INDX preset). With a nozzle already heating, the
+The console says what was taken: "filament loaded in T0: ABS",
+"TEMP=245 (INDX preset ABS)". With a nozzle already heating, the
 measurement keeps its target. Otherwise, with none of these, `TEMP=` is
 required. A temperature outside the range of the profile's brand is
 flagged.
@@ -755,8 +757,7 @@ flow ratio cannot be measured with the load cell (it sees a pressure, not
 the volume laid down): run Orca's flow ratio test (Calibration, Flow rate)
 and type in the result (`FLOW_RATIO=`, or the field of the edit dialog).
 The Orca export uses it and `INDX_AUTO_PA_CHECK` flags a difference of more
-than 0.005. In the Results tab, **Mettre dans le profil** (put into the
-profile) replaces the profile's value with that of an older measurement.
+than 0.005. In the Results tab, **Put into the profile** replaces the profile's value with that of an older measurement.
 
 In a macro: `printer.indx_auto_pa.profiles["PLA"].pa.k`,
 `printer.indx_auto_pa.profiles["PLA"].flow.max_flow`,
@@ -764,8 +765,8 @@ In a macro: `printer.indx_auto_pa.profiles["PLA"].pa.k`,
 
 ### Filament brand (Open Filament Database)
 
-In the **Nouveau profil** (new profile) or **Modifier** (edit) dialog, the
-**Marque et filament** (brand and filament) field searches the
+In the **New profile** or **Edit** dialog, the
+**Brand and filament** field searches the
 [Open Filament Database](https://openfilamentdatabase.org) (an open
 database of filaments by brand, MIT licence): type for example
 `sunlu pla+` or `amazon basics petg` and pick the line. The profile keeps:
@@ -858,14 +859,14 @@ As the first line of Orca's start G-code, `INDX_AUTO_PA_CHECK QUIET=1`
 warns in the console at each print whose Orca profile does not follow the
 measurements.
 
-In the **Profils** tab, the **Réglages d'Orca** (Orca settings) card lists
-the latest G-code files on the printer (**Comparer** button) and accepts
+In the **Profiles** tab, the **Orca settings** card lists
+the latest G-code files on the printer (**Compare** button) and accepts
 Orca filament profiles dropped from the computer (on a Mac:
 `~/Library/Application Support/OrcaSlicer/user/default/filament/`, reached
 with Cmd+Shift+G in the Finder; on Windows:
 `%APPDATA%\OrcaSlicer\user\default\filament`; on Linux:
 `~/.config/OrcaSlicer/user/default/filament`). A dropped profile is copied
-to `config/indx_auto_pa/orca/` for the comparison; **Corriger** (correct)
+to `config/indx_auto_pa/orca/` for the comparison; **Correct**
 downloads that same profile, under its own name, with the measured values
 and the fan converted for your printer: imported again into Orca, it
 replaces the old one and keeps all its other settings.
@@ -878,9 +879,6 @@ replaces the old one and keeps all its other settings.
 
 ## Web interface
 
-The interface is in French. Its labels are given here in French, with their
-meaning.
-
 ### Opening the interface
 
 * **Auto PA** in the Mainsail sidebar, next to "INDX";
@@ -889,13 +887,14 @@ meaning.
 
 The top band shows the nozzle temperature, the chamber temperature (with
 `[indx_chamber_soak]`) and the connection to Moonraker. During the chamber
-soak, a card shows its progress with the **Passer l'attente** (skip the
-wait) button. A yellow message shows when Klipper is not ready, when
+soak, a card shows its progress with the **Skip the wait** button. A yellow message shows when Klipper is not ready, when
 `[indx_auto_pa]` is missing from `printer.cfg` or when a print is running.
+The **EN** / **FR** button switches the language (see
+[French or English](#french-or-english)).
 
 ### Measure tab
 
-**Mesurer**:
+**Measure**:
 
 * **Two forms**, one for pressure advance, one for max flow. Empty fields
   take the default values, shown in grey (those of the INDX Suite or of
@@ -903,8 +902,7 @@ wait) button. A yellow message shows when Klipper is not ready, when
 * **Filament**: the field suggests the profiles and the INDX presets.
   Empty, it is the loaded filament. A line under the form says which
   filament and temperature the measurement will use, and what its profile
-  already holds. The **Enregistrer dans le profil du filament** (save to
-  the filament profile) box is ticked by default.
+  already holds. The **Save to the filament profile** box is ticked by default.
 * **Before starting**: an estimate of the time and filament, then a
   confirmation that shows the exact command.
 * **During the measurement**: the stage (homing, heating, sweep,
@@ -916,37 +914,37 @@ Buttons are greyed out while a measurement or a print is running.
 
 ### Profiles tab
 
-**Profils**:
+**Profiles**:
 
 * the filament loaded in the tool on the head, according to the INDX;
-* a table of the profiles: nozzle, temperature (**hors plage** badge when
+* a table of the profiles: nozzle, temperature (**out of range** badge when
   it is outside the manufacturer's range), K, max flow, retraction and flow
-  ratio with their date ("main" for a typed-in value), brand, note, and the
-  **chargé** (loaded) badge on the profile of the loaded filament;
-* per profile: **Appliquer K** (apply K), **Mesurer PA** and **Mesurer
-  débit** (the form filled in with this filament), **Orca** (the settings
+  ratio with their date ("typed" for a typed-in value), brand, note, and the
+  **loaded** badge on the profile of the loaded filament;
+* per profile: **Apply K**, **Measure PA** and **Measure
+  flow** (the form filled in with this filament), **Orca** (the settings
   and the filament profile to import, see
-  [OrcaSlicer profile](#orcaslicer-profile)), **Modifier** (edit),
-  **Supprimer** (delete);
-* **Nouveau profil** (new profile), for a filament not measured yet; in a
+  [OrcaSlicer profile](#orcaslicer-profile)), **Edit**,
+  **Delete**;
+* **New profile**, for a filament not measured yet; in a
   profile's dialog, the brand search in the Open Filament Database (see
   [Filament brand](#filament-brand-open-filament-database)) and the flow
   ratio field;
-* the **Réglages d'Orca** card: the latest G-code files on the printer and
+* the **Orca settings** card: the latest G-code files on the printer and
   the Orca profiles dropped from the computer, compared with the
   measurements (see [Checking Orca's settings](#checking-orcas-settings)).
 
 ### Results tab
 
-**Résultats**: on the left, all saved measurements, newest at the top. On
+**Results**: on the left, all saved measurements, newest at the top. On
 the right, the chosen measurement.
 
 **Pressure advance:**
 * K, where it comes from and the spread between estimators, with the
   warnings (K at the edge of the range, estimators disagreeing);
-* the five estimators, each with an **appliquer** (apply) button;
+* the five estimators, each with an **apply** button;
 * the **median cycle**, with a slider to step through the K values and a
-  "tous les K" (all K) box to see them all in grey;
+  "all K" box to see them all in grey;
 * the curves of the five estimators, and the table per K.
 
 **Max flow:**
@@ -958,9 +956,9 @@ the right, the chosen measurement.
 **Everywhere:**
 * on hover, a tooltip gives the values;
 * a click on a legend series hides it;
-* **comparer** (compare): tick one or two other measurements of the same
+* **compare**: tick one or two other measurements of the same
   type to overlay their curves (two filaments, two temperatures…);
-* buttons: apply K, **mettre dans le profil** (replace the profile's value
+* buttons: apply K, **Put into the profile** (replace the profile's value
   with this measurement's), download the HTML report or the CSV, delete
   the measurement.
 
@@ -970,13 +968,13 @@ Light or dark theme, following the system.
 
 **Calibrations**: what is calibrated on the printer and what is missing,
 on one page. Nothing is measured to show it: the page reads what Klipper,
-the INDX Suite and Auto PA already know. **Actualiser** (refresh) reads
+the INDX Suite and Auto PA already know. **Refresh** reads
 everything again, and has the INDX Suite recompute the state of its setup
 (`INDX_STATUS QUIET=1`, which moves nothing).
 
 | Part | Where it comes from | What counts as done |
 |---|---|---|
-| INDX setup | `_INDX_STATE` of the INDX Suite | each setup step; **Reprendre le setup** (resume) runs `INDX_SETUP` at the next step. The bed soak time (optional INDX step) is marked optional |
+| INDX setup | `_INDX_STATE` of the INDX Suite | each setup step; **Resume the setup** runs `INDX_SETUP` at the next step. The bed soak time (optional INDX step) is marked optional |
 | Scanner | `[probe_eddy_current]` in the config | coil current (`reg_drive_current` not 0), height calibration (`calibrate`), twist map (`[axis_twist_compensation <scanner>]` measured), scanner mesh at print start (`INDX_PRINT_SETUP MESH=scanner`, optional) |
 | Motion | `[input_shaper]`, `[skew_correction]`, `bed_mesh`, `phase_correction` | input shaper frequencies saved; skew profiles (optional); saved meshes (for information); with [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction): profile measured, up to date with the driver settings, enabled and applied to each motor |
 | Filaments | Auto PA profiles, INDX presets, loaded filament | K, max flow, retraction, tested temperature (optional) and flow ratio of each filament. The loaded one comes first: to do if a measurement is missing; the others are only "not measured" |
@@ -1008,6 +1006,45 @@ The Moonraker component (`moonraker_extras/indx_auto_pa.py`, loaded by the
 
 No external library: it works without Internet access, except the brand
 search (the Open Filament Database, read by the browser).
+
+### French or English
+
+The interface and the console messages are in French by default. The
+**EN** button of the top band switches the page to English (it becomes
+**FR** to switch back):
+
+* the choice is kept in the browser;
+* it is sent to the printer (`INDX_AUTO_PA_LANGUAGE`), so the console
+  messages, the HTML reports and the messages of the plugins
+  (`INDX_CHAMBER_SOAK`, `INDX_EDDY_CHECK`, `SET_INDX_HEATSINK_SPEED`) switch
+  to English too;
+* a browser that has not chosen yet takes the printer's language.
+
+Without the page:
+
+```
+INDX_AUTO_PA_LANGUAGE LANG=en     # messages in English
+INDX_AUTO_PA_LANGUAGE LANG=fr     # back to French
+INDX_AUTO_PA_LANGUAGE             # current language
+```
+
+The choice is saved in `config/indx_auto_pa/settings.json` and kept after
+a restart. Without that file, the `language:` option of `[indx_auto_pa]`
+decides (`fr` by default). To have English from the first start:
+
+```ini
+[indx_auto_pa]
+language: en
+```
+
+The names of the commands and of their parameters do not change. A
+measurement made in French keeps its French notes in its HTML report; the
+page translates those it recognises.
+
+The English texts are in `web/i18n_en.js`: a single list "French text →
+English text", read by the page and by the plugins. To fix a translation,
+change the English value; the `tests/test_i18n.py` test checks that every
+text of the code is there, with the same `%s` / `%d` in the same order.
 
 ## With the INDX Suite
 
@@ -1354,12 +1391,15 @@ a file (`config/indx_auto_pa/chamber_skip`) that the wait watches.
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | says why the scanner calibration fails; with `SAVE=1`, does it, reading spoiled steps again ([details](#checking-the-scanner-indx_eddy_check)), with `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | waits until the chamber reaches the material's temperature ([details](#chamber-soak-indx_chamber_soak)), with `[indx_chamber_soak]` |
 | `SET_INDX_HEATSINK_SPEED [SPEED=] [ON_TEMP=]` | tool fan, until the next restart ([details](#tool-fan-indx_heatsink_speed)) |
+| `INDX_AUTO_PA_LANGUAGE [LANG=fr\|en]` | language of the console messages and reports ([details](#french-or-english)) |
 
 Macros of `indx_auto_pa.cfg`, shown in Mainsail's macro panel: `AUTO_PA`
 (= `INDX_AUTO_PA`) and `MAX_FLOW` (= `INDX_MAX_FLOW`), with the same
 parameters.
 
-The console messages of the commands are in French.
+The console messages are in French by default; `INDX_AUTO_PA_LANGUAGE
+LANG=en`, the `language:` option or the page's **EN** button switch them to
+English.
 
 ### Section [indx_auto_pa]
 
@@ -1405,6 +1445,7 @@ All options are optional. The values shown are the defaults.
 | `park_z` | 50 | height of the measurement (mm) |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | results folder. The interface only sees it inside the config folder |
 | `keep_results` | 10 | number of results kept, PA and max flow together |
+| `language` | fr | language of the messages and reports, `fr` or `en`. The page's button and `INDX_AUTO_PA_LANGUAGE` come first ([details](#french-or-english)) |
 
 ### Section [indx_heatsink_speed]
 
@@ -1458,6 +1499,7 @@ For a measurement value, from strongest to weakest:
 | `defaults` | values used when a parameter is missing |
 | `has_load_cell` | load cell found |
 | `results_path` | results folder, relative to the config folder |
+| `language` | language of the messages: `fr` or `en` |
 | `profiles` | the profiles, by name: `material`, `temp`, `nozzle`, `note`, `pa` (`k`, `temp`, `date`, `source`…), `flow` (`max_flow`, `limit`, `temp`…), `temps`, `retract` (`length`, `speed`…), `flow_ratio` (`value`), `brand` (`brand`, `product`, `temp_min`, `temp_max`, `bed_min`, `bed_max`, `density`, `ofd`, `orca`) |
 | `loaded` | the filament loaded in the tool on the head, according to the INDX: `tool`, `material`, `temp`, `nozzle`, `name` |
 | `presets` | the INDX presets: name and temperature |
@@ -1486,7 +1528,7 @@ Example, in a macro:
 ### Where the results are
 
 In `~/printer_data/config/indx_auto_pa/`, so also visible in Mainsail's
-*Machine* tab. The easiest is to browse them in the **Résultats** tab of the
+*Machine* tab. The easiest is to browse them in the **Results** tab of the
 [web interface](#web-interface).
 
 The last 10 results are kept, PA and max flow together (`keep_results`).
@@ -1534,7 +1576,7 @@ profiles start from scratch.
   sign.
 * **Temperature and heater**: a nozzle falling under its target, or a
   heater at 100 %, means the heater no longer keeps up.
-* **"Chauffe coupée" (heater cut)**: the power drops to 0 while the nozzle
+* **"heater cut out"**: the power drops to 0 while the nozzle
   is under its target. The heater is not at its limit, it stopped: a head
   protection, a macro that set the target back to 0... Look in
   `klippy.log` at the time of the measurement. The following steps do not
@@ -1624,24 +1666,24 @@ not registered with it:
 
 | message | what to do |
 |---|---|
-| aucun outil sur la tête (no tool on the head) | pick up a tool, or `INDX_SEAT_TOOL_BY_HAND TOOL=0` in single-tool mode |
-| buse trop froide (nozzle too cold) | add `TEMP=`, or a `FILAMENT=` that has a profile or an INDX preset |
-| FILAMENT=… : un mot, lettres, chiffres… | a single word: `PLA_SILK` rather than `PLA silk` |
-| impossible pendant une impression (not during a print) | wait for the print to end |
-| aucune cellule de charge trouvée (no load cell found) | check `[load_cell_probe]` |
-| extruderait … mm de filament (> MAXFILAMENT) | narrow the range, the cycles or the flow, or raise `MAXFILAMENT=` |
-| plus que max_extrude_only_velocity | raise `max_extrude_only_velocity` in `[extruder]`, or lower `MAX=` |
-| max_extrude_cross_section trop bas (too low) | lower `VFR` or `WARMUP`, or raise `max_extrude_cross_section` |
-| presque aucun échantillon de la cellule de charge (almost no load cell samples) | the load cell sends nothing during the measurement: check that a `PROBE` works |
+| no tool on the head | pick up a tool, or `INDX_SEAT_TOOL_BY_HAND TOOL=0` in single-tool mode |
+| nozzle too cold | add `TEMP=`, or a `FILAMENT=` that has a profile or an INDX preset |
+| FILAMENT=…: one word, letters, digits… | a single word: `PLA_SILK` rather than `PLA silk` |
+| not possible during a print | wait for the print to end |
+| no load cell found | check `[load_cell_probe]` |
+| would extrude … mm of filament (> MAXFILAMENT) | narrow the range, the cycles or the flow, or raise `MAXFILAMENT=` |
+| more than max_extrude_only_velocity | raise `max_extrude_only_velocity` in `[extruder]`, or lower `MAX=` |
+| max_extrude_cross_section too low | lower `VFR` or `WARMUP`, or raise `max_extrude_cross_section` |
+| almost no load cell samples | the load cell sends nothing during the measurement: check that a `PROBE` works |
 
 ### Orca and the brand search
 
 | symptom | what to do |
 |---|---|
-| "Open Filament Database injoignable" (unreachable) | the computer (not the printer) needs Internet; a content blocker may also refuse `api.openfilamentdatabase.org` |
+| "Open Filament Database unreachable" | the computer (not the printer) needs Internet; a content blocker may also refuse `api.openfilamentdatabase.org` |
 | Orca: "0 imported" | the profile inherits from a brand profile your Orca does not have: update Orca, or pick the generic parent in the Orca dialog |
-| `INDX_AUTO_PA_CHECK`: aucun réglage de slicer trouvé (no slicer settings found) | the G-code has no settings block: binary G-code (turn off binary G-code in Orca), or another slicer |
-| `INDX_AUTO_PA_CHECK`: pas de profil Auto PA pour ce filament (no Auto PA profile for this filament) | measure the filament, or choose the profile to compare with (`FILAMENT=`, or the card's list) |
+| `INDX_AUTO_PA_CHECK`: no slicer settings found | the G-code has no settings block: binary G-code (turn off binary G-code in Orca), or another slicer |
+| `INDX_AUTO_PA_CHECK`: no Auto PA profile for this filament | measure the filament, or choose the profile to compare with (`FILAMENT=`, or the card's list) |
 
 ### INDX Heatsink fan block detected
 
@@ -1662,7 +1704,9 @@ start.
   pressure, not the volume laid down): it is typed in after Orca's test.
 * The brand search reads the Open Filament Database **from the browser**:
   without Internet on the computer, it does not answer.
-* The **interface and the console messages are in French**.
+* The English translation is new: a message may still appear in French
+  (an old result's note, for example). Results measured in French keep
+  their French notes in the HTML report.
 * The load cell **filter delay** (`sensor_delay: 0.003`) is estimated, not
   measured. An uncompensated delay overestimates K, by about 0.005 for
   4 ms.
@@ -1700,8 +1744,9 @@ start.
 | `klipper_extras/indx_heatsink_speed.py` | tool fan plugin |
 | `klipper_extras/indx_eddy_check.py` | scanner calibration diagnosis |
 | `klipper_extras/indx_chamber_soak.py` | chamber soak on a sensor |
+| `klipper_extras/indx_i18n.py` | language of the messages, shared by all the plugins (loaded by `indx_auto_pa/i18n.py`) |
 | `moonraker_extras/indx_auto_pa.py` | Moonraker component that serves the interface |
-| `web/` | interface: `index.html`, `app.js`, `chart.js` (SVG charts), `mr.js` (Moonraker websocket client), `app.css`, `orca_library.json` (brand profiles of Orca's library) |
+| `web/` | interface: `index.html`, `app.js`, `chart.js` (SVG charts), `mr.js` (Moonraker websocket client), `app.css`, `orca_library.json` (brand profiles of Orca's library), `i18n.js` (FR/EN button) and `i18n_en.js` (the English texts, also read by the plugins) |
 | `config/` | `indx_auto_pa.cfg`, `indx_auto_pa_suite.cfg`, `indx_heatsink_speed.cfg`, `indx_chamber_soak.cfg` |
 | `scripts/replay.py` | re-analysis of a capture |
 | `scripts/orca_library.py` | rebuilds `web/orca_library.json` from an OrcaSlicer checkout |
@@ -1737,7 +1782,8 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_eddy_check.py` | scanner diagnosis: clean signal, touching nozzle, passing jump, weak signal far from the bed, noise, missing data; `SAVE=1`: steps read again, table in Kalico's format |
 | `test_heatsink.py` | speed cap, `on_temp` threshold, Kalico's rules kept, stuck detection, board protection, against a copy of Kalico's fan |
 | `test_config.py` | documented options known to the module, extension declaration following the INDX Suite's rules, no value cut by a `;` or a `#`, macros that compile as in Klipper |
-| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak |
+| `test_web.py` | the interface in a real browser against the fake Moonraker: list, curves, comparison, K slider, measurement started from the page, Profiles and Calibrations tabs, brand search, Orca export and check, chamber soak, FR/EN button |
+| `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
 | `test_docs.py` | every link of the French and English READMEs leads to a section or a file that exists, and every section is in the table of contents |
 
 ### Trying the interface without a printer

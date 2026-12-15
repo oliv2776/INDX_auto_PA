@@ -138,7 +138,8 @@ class Sim:
               "INDX_AUTO_PA_APPLY": self.mod.cmd_INDX_AUTO_PA_APPLY,
               "INDX_AUTO_PA_PROFILE": self.mod.cmd_INDX_AUTO_PA_PROFILE,
               "INDX_AUTO_PA_USE": self.mod.cmd_INDX_AUTO_PA_USE,
-              "INDX_AUTO_PA_CHECK": self.mod.cmd_INDX_AUTO_PA_CHECK}.get(cmd)
+              "INDX_AUTO_PA_CHECK": self.mod.cmd_INDX_AUTO_PA_CHECK,
+              "INDX_AUTO_PA_LANGUAGE": self.mod.cmd_INDX_AUTO_PA_LANGUAGE}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return

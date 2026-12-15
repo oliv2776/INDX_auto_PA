@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 import numpy as np
+from .i18n import T
 
 EARLY = (0.05, 0.35)     # residual window after the retraction ends (s)
 STEADY_LAST = 1.0        # steady window: the last second of extrusion
@@ -64,7 +65,7 @@ def analyse_retract(t, force, tare_window, cycles, hold, threshold_pct=5.0,
     f = np.asarray(force, dtype=float)
     tw = _win(t, f, *tare_window)
     if len(tw) < 5:
-        raise ValueError("pas assez d'échantillons dans la fenêtre de tare")
+        raise ValueError(T("pas assez d'échantillons dans la fenêtre de tare"))
     tare = float(np.median(tw))
     noise = float(np.std(tw))
     # the sign of the extrusion force on this load cell (negative on the INDX)
@@ -74,7 +75,7 @@ def analyse_retract(t, force, tare_window, cycles, hold, threshold_pct=5.0,
         if len(s):
             deltas.append(float(np.median(s)) - tare)
     if not deltas:
-        raise ValueError("aucune fenêtre d'extrusion mesurée")
+        raise ValueError(T("aucune fenêtre d'extrusion mesurée"))
     sign = 1.0 if np.median(deltas) >= 0 else -1.0
     p = sign * (f - tare)
     notes = []
@@ -99,7 +100,7 @@ def analyse_retract(t, force, tare_window, cycles, hold, threshold_pct=5.0,
                     c.rise_ms = round(1000.0 * float(tt[hit[0]] - nxt.ext_start), 0)
     steadies = [c.steady for c in cycles if np.isfinite(c.steady)]
     if not steadies or np.median(steadies) < max(5.0, 5.0 * noise):
-        notes.append("force d'extrusion trop faible devant le bruit (%.1f g) : monte FLOW"
+        notes.append(T("force d'extrusion trop faible devant le bruit (%.1f g) : monte FLOW")
                      % noise)
     # shortest length under the threshold that stays under it for the longer ones
     rec = None
@@ -112,13 +113,13 @@ def analyse_retract(t, force, tare_window, cycles, hold, threshold_pct=5.0,
                         threshold_pct=threshold_pct, recommended=rec, notes=notes)
     if rec is None:
         res.above_range = True
-        notes.append("la pression reste au-dessus de %.0f %% même à %.2f mm : "
-                     "relance avec des longueurs plus grandes" % (threshold_pct, cycles[-1].length))
+        notes.append(T("la pression reste au-dessus de %.0f %% même à %.2f mm : "
+                     "relance avec des longueurs plus grandes") % (threshold_pct, cycles[-1].length))
     elif rec == cycles[0].length and cycles[0].length == 0.0:
-        notes.append("sans rétraction, la pression retombe déjà : ce filament suinte peu")
+        notes.append(T("sans rétraction, la pression retombe déjà : ce filament suinte peu"))
     zero = [c for c in cycles if c.length == 0.0 and np.isfinite(c.residual_pct)]
     if zero:
-        notes.append("sans rétraction, il reste %.0f %% de la pression juste après l'arrêt "
-                     "(%.0f %% une seconde plus tard) : c'est ce qui suinte"
+        notes.append(T("sans rétraction, il reste %.0f %% de la pression juste après l'arrêt "
+                     "(%.0f %% une seconde plus tard) : c'est ce qui suinte")
                      % (zero[0].residual_pct, zero[0].residual_late_pct))
     return res

@@ -34,6 +34,24 @@ import logging
 import os
 import re
 
+
+def _i18n():
+    """The shared language module (indx_i18n.py, next to this file's real path)."""
+    import importlib.util
+    import sys
+    mod = sys.modules.get("indx_auto_pa_i18n")
+    if mod is None:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "indx_i18n.py")
+        spec = importlib.util.spec_from_file_location("indx_auto_pa_i18n", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["indx_auto_pa_i18n"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+I18N = _i18n()
+T = I18N.T
+
 DEFAULT_TARGETS = "ABS:45, ASA:45, PC:50, PA:45, HIPS:45"
 SKIP_FILE = "chamber_skip"
 
@@ -50,7 +68,7 @@ def parse_targets(text):
             raise ValueError("cible invalide '%s' (forme MATERIAU:temp)" % part)
         t = float(m.group(2))
         if not 0.0 <= t <= 90.0:
-            raise ValueError("cible %s hors de 0-90 C" % part)
+            raise ValueError(T("cible %s hors de 0-90 C") % part)
         out[m.group(1).upper()] = t
     return out
 
@@ -135,7 +153,7 @@ class IndxChamberSoak:
         self.timeout = config.getfloat("timeout", 30.0, minval=0.0, maxval=240.0)
         self.on_timeout = config.get("on_timeout", "continue").strip().lower()
         if self.on_timeout not in ("continue", "stop"):
-            raise config.error("[%s] on_timeout: continue ou stop" % self.name)
+            raise config.error(T("[%s] on_timeout: continue ou stop") % self.name)
         self.plateau = config.getfloat("plateau", 0.3, minval=0.0, maxval=5.0)
         self.plateau_time = config.getfloat("plateau_time", 5.0, minval=0.0, maxval=60.0)
         self.fan = config.getfloat("fan", 0.0, minval=0.0, maxval=100.0)
@@ -146,9 +164,10 @@ class IndxChamberSoak:
         self.state = {"active": False}
         self.last = None
         self.printer.register_event_handler("klippy:connect", self._connect)
+        I18N.setup(self.printer)
         gcode = self.printer.lookup_object("gcode")
         gcode.register_command("INDX_CHAMBER_SOAK", self.cmd_SOAK,
-                               desc="Attend que l'enceinte atteigne la température du matériau")
+                               desc=T("Attend que l'enceinte atteigne la température du matériau"))
 
     def _connect(self):
         self.sensor = self.printer.lookup_object(self.sensor_name, None)
@@ -205,27 +224,27 @@ class IndxChamberSoak:
         timeout = gcmd.get_float("TIMEOUT", self.timeout, minval=0.0, maxval=240.0)
         fan = gcmd.get_float("FAN", self.fan, minval=0.0, maxval=100.0)
         if not target:
-            gcmd.respond_info("INDX > Enceinte : pas d'attente pour %s"
-                              % (material or "un filament inconnu"))
+            gcmd.respond_info(T("INDX > Enceinte : pas d'attente pour %s")
+                              % (material or T("un filament inconnu")))
             return
         temp = self._chamber(now)
         if temp is None:
-            raise gcmd.error("INDX_CHAMBER_SOAK : capteur [%s] introuvable ou illisible"
+            raise gcmd.error(T("INDX_CHAMBER_SOAK : capteur [%s] introuvable ou illisible")
                              % self.sensor_name)
         if temp >= target:
-            gcmd.respond_info("INDX > Enceinte à %.1f °C, %s demande %.0f °C : pas d'attente"
+            gcmd.respond_info(T("INDX > Enceinte à %.1f °C, %s demande %.0f °C : pas d'attente")
                               % (temp, material or key, target))
             self.last = {"material": material, "target": target, "start": temp, "end": temp,
                          "minutes": 0.0, "result": "reached"}
             return
         bed = self._bed_target(now)
         if bed is not None and bed <= 0:
-            gcmd.respond_info("INDX > Attention : plateau éteint, l'enceinte ne chauffera pas "
-                              "(chauffe le plateau avant INDX_CHAMBER_SOAK)")
+            gcmd.respond_info(T("INDX > Attention : plateau éteint, l'enceinte ne chauffera pas "
+                              "(chauffe le plateau avant INDX_CHAMBER_SOAK)"))
         gcmd.respond_info(
-            "INDX > Enceinte à %.1f °C : attente de %.0f °C pour %s (limite %s, arrêt si elle "
-            "gagne moins de %.1f °C en %.0f min). Passer : bouton dans la page Auto PA."
-            % (temp, target, material or key, "%.0f min" % timeout if timeout else "aucune",
+            T("INDX > Enceinte à %.1f °C : attente de %.0f °C pour %s (limite %s, arrêt si elle "
+            "gagne moins de %.1f °C en %.0f min). Passer : bouton dans la page Auto PA.")
+            % (temp, target, material or key, "%.0f min" % timeout if timeout else T("aucune"),
                self.plateau, self.plateau_time))
         tr = SoakTracker(target, timeout * 60.0, self.plateau, self.plateau_time * 60.0)
         self._clear_skip()
@@ -239,7 +258,7 @@ class IndxChamberSoak:
             eventtime = now
             while True:
                 if self.printer.is_shutdown():
-                    raise gcmd.error("INDX_CHAMBER_SOAK : arrêt de Klipper")
+                    raise gcmd.error(T("INDX_CHAMBER_SOAK : arrêt de Klipper"))
                 if self._cancelled():
                     end = "cancelled"
                     break
@@ -248,7 +267,7 @@ class IndxChamberSoak:
                     break
                 temp = self._chamber(eventtime)
                 if temp is None:
-                    raise gcmd.error("INDX_CHAMBER_SOAK : capteur d'enceinte illisible")
+                    raise gcmd.error(T("INDX_CHAMBER_SOAK : capteur d'enceinte illisible"))
                 end = tr.add(eventtime - start, temp)
                 eta = tr.eta_min()
                 rate = tr.rate()
@@ -263,7 +282,7 @@ class IndxChamberSoak:
                 if eventtime >= next_report:
                     next_report = eventtime + 60.0
                     gcmd.respond_info(
-                        "INDX > Enceinte %.1f / %.0f °C%s%s" % (
+                        T("INDX > Enceinte %.1f / %.0f °C%s%s") % (
                             temp, target,
                             ", %+.1f °C/min" % rate if rate is not None else "",
                             ", encore ~%.0f min" % eta if eta is not None else ""))
@@ -282,20 +301,20 @@ class IndxChamberSoak:
             self.state = {"active": False}
         t_end = self.last["end"]
         msg = {
-            "reached": "Enceinte à %.1f °C après %.0f min : on y va" % (t_end, minutes),
-            "plateau": "L'enceinte ne monte plus (%.1f °C après %.0f min, cible %.0f °C) : "
+            "reached": T("Enceinte à %.1f °C après %.0f min : on y va") % (t_end, minutes),
+            "plateau": T("L'enceinte ne monte plus (%.1f °C après %.0f min, cible %.0f °C) : "
                        "on y va. Plus chaud : portes fermées, ventilation coupée, plateau "
-                       "plus chaud ou un chauffage d'enceinte" % (t_end or 0.0, minutes, target),
-            "timeout": "Limite de %.0f min atteinte, enceinte à %.1f °C (cible %.0f °C)"
+                       "plus chaud ou un chauffage d'enceinte") % (t_end or 0.0, minutes, target),
+            "timeout": T("Limite de %.0f min atteinte, enceinte à %.1f °C (cible %.0f °C)")
                        % (timeout, t_end or 0.0, target),
-            "skipped": "Attente passée à %.1f °C après %.0f min" % (t_end or 0.0, minutes),
-            "cancelled": "Attente arrêtée : impression annulée",
+            "skipped": T("Attente passée à %.1f °C après %.0f min") % (t_end or 0.0, minutes),
+            "cancelled": T("Attente arrêtée : impression annulée"),
         }[end]
         if end == "timeout" and self.on_timeout == "stop":
-            raise gcmd.error("INDX_CHAMBER_SOAK : " + msg)
+            raise gcmd.error(T("INDX_CHAMBER_SOAK : ") + msg)
         gcmd.respond_info("INDX > " + msg)
         if end == "cancelled":
-            raise gcmd.error("INDX_CHAMBER_SOAK : impression annulée")
+            raise gcmd.error(T("INDX_CHAMBER_SOAK : impression annulée"))
 
     def get_status(self, eventtime):
         st = dict(self.state)

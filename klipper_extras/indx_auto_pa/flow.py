@@ -25,6 +25,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+from .i18n import T
 
 DEFAULT_DERATE = 0.15
 N_SIGMA = 4.0
@@ -37,6 +38,7 @@ TEMP_DROP = 3.0         # deg C below target, mean of the measured window
 POWER_SAT = 0.97        # heater PWM that counts as saturated
 POWER_CUT = 0.05        # mean PWM under this with the nozzle cooling: heater cut
 
+# French; T() at use, in the language of the moment
 MARKER_LABELS = {
     "deviation": "force au-dessus de la courbe",
     "variance": "force instable (écart-type)",
@@ -157,7 +159,7 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
         res.tare = float(np.median(force[m]))
     else:
         res.tare = float(np.median(force[: max(1, min(len(force), 20))]))
-        notes.append("fenêtre de tare trop courte : tare sur le début de la capture")
+        notes.append(T("fenêtre de tare trop courte : tare sur le début de la capture"))
 
     raw_means = []
     for lv in res.levels:
@@ -170,8 +172,8 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
     # The INDX reads extrusion as a force drop: orient so it reads positive.
     res.force_sign = -1.0 if finite and np.median(finite) < 0 else 1.0
     if res.force_sign < 0:
-        notes.append("force inversée : sur cette cellule l'extrusion fait baisser "
-                     "la mesure (normal sur l'INDX)")
+        notes.append(T("force inversée : sur cette cellule l'extrusion fait baisser "
+                     "la mesure (normal sur l'INDX)"))
 
     have_heater = heater_t is not None and heater_temp is not None and len(heater_t) > 0
     if have_heater:
@@ -203,8 +205,8 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
     valid = sorted([lv for lv in res.levels if math.isfinite(lv.force_mean)],
                    key=lambda lv: lv.flow)
     if len(valid) < 4:
-        notes.append("seulement %d paliers mesurés : pas de détection (la cellule "
-                     "de charge a-t-elle envoyé des mesures ?)" % len(valid))
+        notes.append(T("seulement %d paliers mesurés : pas de détection (la cellule "
+                     "de charge a-t-elle envoyé des mesures ?)") % len(valid))
         return res
     q = np.array([lv.flow for lv in valid])
     fmean = np.array([lv.force_mean for lv in valid])
@@ -216,7 +218,7 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
     if fr is not None:
         a, b, c, rstd, r2 = fr
         res.fit = FlowFit(a, b, c, n_fit, float(q[n_fit - 1]), rstd, r2)
-        notes.append("courbe de base F = %.3g·Q^%.2f + %.3g sur %d paliers (R² %.3f)"
+        notes.append(T("courbe de base F = %.3g·Q^%.2f + %.3g sur %d paliers (R² %.3f)")
                      % (a, b, c, n_fit, r2))
         prev = False
         for i in range(n_fit, len(valid)):
@@ -228,7 +230,7 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                 break
             prev = exceed
     else:
-        notes.append("ajustement de la courbe de base impossible")
+        notes.append(T("ajustement de la courbe de base impossible"))
 
     # (2) spread rising above the quiet low-flow spread
     quiet = fstd[:n_fit]
@@ -240,7 +242,7 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
             if fstd[i] > thr:
                 res.variance_onset_flow = float(q[i])
                 break
-        notes.append("bruit des bas débits %.1f g ; seuil d'instabilité %.1f g"
+        notes.append(T("bruit des bas débits %.1f g ; seuil d'instabilité %.1f g")
                      % (base_noise, thr))
 
     # (3) heater: full power, or the nozzle below its target
@@ -256,14 +258,14 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                 if cut:
                     res.heater_cut = True
                     notes.append(
-                        "chauffe coupée à %.1f mm³/s : puissance %.0f %% avec la buse "
+                        T("chauffe coupée à %.1f mm³/s : puissance %.0f %% avec la buse "
                         "%.1f °C sous la consigne. La tête a arrêté de chauffer, ce n'est "
-                        "pas un manque de puissance : cherche la cause dans klippy.log"
+                        "pas un manque de puissance : cherche la cause dans klippy.log")
                         % (lv.flow, 100 * lv.power_mean, tgt - lv.temp_mean))
                 else:
-                    notes.append("chauffe : %s à %.1f mm³/s" % (
-                        "buse %.1f °C sous la consigne" % (tgt - lv.temp_mean) if drop
-                        else "puissance %.0f %%" % (100 * lv.power_mean), lv.flow))
+                    notes.append(T("chauffe : %s à %.1f mm³/s") % (
+                        T("buse %.1f °C sous la consigne") % (tgt - lv.temp_mean) if drop
+                        else T("puissance %.0f %%") % (100 * lv.power_mean), lv.flow))
                 break
 
     # (4) collapse after the peak: the extruder skips or grinds
@@ -279,16 +281,16 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                                 ("heater", res.heater_flow)) if v is not None]
     if soft:
         res.limit_flow, src = min(soft)
-        res.limit_source = MARKER_LABELS[src]
+        res.limit_source = T(MARKER_LABELS[src])
     elif res.collapse_flow is not None:
         res.limit_flow = res.collapse_flow
-        res.limit_source = MARKER_LABELS["collapse"]
-        notes.append("aucun signe avant l'effondrement : limite prise à l'effondrement")
+        res.limit_source = T(MARKER_LABELS["collapse"])
+        notes.append(T("aucun signe avant l'effondrement : limite prise à l'effondrement"))
     if res.limit_flow is not None:
         res.recommended_max_flow = round(res.limit_flow * (1.0 - derate), 1)
     else:
         res.above_range = True
         res.recommended_max_flow = float(q[-1])
-        notes.append("aucune limite atteinte : le débit max est au-dessus de %.1f mm³/s, "
-                     "relance avec un MAX plus haut" % q[-1])
+        notes.append(T("aucune limite atteinte : le débit max est au-dessus de %.1f mm³/s, "
+                     "relance avec un MAX plus haut") % q[-1])
     return res

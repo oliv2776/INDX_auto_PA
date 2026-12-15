@@ -440,3 +440,48 @@ def test_orca_check_gcode_and_dropped_preset(server, browser, tmp_path):
     assert data["nozzle_temperature"] == ["215"]                     # the profile's
     assert data["pressure_advance"] != ["0.02"]                      # the measured K
     assert not errors, errors
+
+
+def test_english_page_and_language_button(server, browser):
+    """French by default; the EN button switches the page and the console
+    messages; a browser without a choice follows the printer."""
+    errors = []
+    pg = _page(browser, server, errors)
+    assert pg.inner_text("#tab-btn-measure").strip() == "Mesurer"
+    assert pg.inner_text("#btn-lang").strip() == "EN"
+    assert pg.evaluate("document.documentElement.lang") == "fr"
+    pg.click("#btn-lang")
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.wait_for_function("document.documentElement.lang === 'en'", timeout=10000)
+    assert pg.inner_text("#tab-btn-measure").strip() == "Measure"
+    assert pg.inner_text("#tab-btn-profiles").startswith("Profiles")
+    assert pg.inner_text("#btn-lang").strip() == "FR"
+    assert "Start the measurement" in pg.inner_text("#form-flow")
+    # text built by the script
+    pg.click("#tab-btn-profiles")
+    pg.wait_for_selector("#tab-profiles:not([hidden])")
+    assert "Nozzle" in pg.inner_text("#tab-profiles")
+    pg.click("#tab-btn-results")
+    pg.wait_for_selector(".res-item", timeout=10000)
+    pa = [it for it in pg.query_selector_all(".res-item") if "PA" in it.inner_text()]
+    pa[0].click()
+    pg.wait_for_selector("text=Median cycle")
+    assert "Recommended K" in pg.inner_text("#tab-results")
+
+    # a new browser, no choice yet: it follows the printer (English)
+    pg2 = browser.new_page(viewport={"width": 1280, "height": 900})
+    pg2.on("pageerror", lambda e: errors.append(str(e)))
+    pg2.goto(server)
+    pg2.wait_for_function("document.documentElement.lang === 'en'", timeout=15000)
+    pg2.wait_for_selector("#st-conn.on", timeout=10000)
+    assert pg2.inner_text("#tab-btn-measure").strip() == "Measure"
+    # back to French, for the page and the printer
+    pg2.click("#btn-lang")
+    pg2.wait_for_function("document.documentElement.lang === 'fr'", timeout=10000)
+    pg2.wait_for_selector("#st-conn.on", timeout=10000)
+    assert pg2.inner_text("#tab-btn-measure").strip() == "Mesurer"
+    pg2.wait_for_timeout(1500)
+    pg3 = _page(browser, server, errors)
+    pg3.wait_for_timeout(1500)
+    assert pg3.evaluate("document.documentElement.lang") == "fr"
+    assert not errors, errors

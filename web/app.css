@@ -246,3 +246,4 @@ dialog.wide { max-width: min(880px, 94vw); }
 .chk-state.ok { color: var(--ok); }
 .chk-state.diff, .chk-state.high, .chk-state.range { color: var(--warn-ink); }
 .orca-rows td.before { color: var(--muted); text-decoration: line-through; }
+.pill.lang { cursor: pointer; font: inherit; font-weight: 600; border: 1px solid transparent; }

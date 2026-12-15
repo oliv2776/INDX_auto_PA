@@ -28,6 +28,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+from .i18n import T
 
 _trapz = getattr(np, "trapezoid", None) or getattr(np, "trapz")
 
@@ -71,6 +72,7 @@ BD_DEFAULT_WEIGHTS = {
 }
 
 ESTIMATORS = ("bd", "fall", "segments", "integral", "phase")
+# French; T() at use, in the language of the moment
 ESTIMATOR_LABELS = {
     "bd": "bd_pressure (coût composite)",
     "fall": "aire signée de descente (passage à zéro)",
@@ -807,8 +809,8 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
     sign, delta, noise = orient_force(t, force, plans, slow_half_s, fast_half_s)
     force = force * sign
     if sign < 0:
-        notes.append("force inversée : sur cette cellule l'extrusion fait baisser la "
-                     "mesure (normal sur l'INDX)")
+        notes.append(T("force inversée : sur cette cellule l'extrusion fait baisser la "
+                     "mesure (normal sur l'INDX)"))
     in_rate = (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 0.0
     dt = 1.0 / RESAMPLE_HZ
 
@@ -825,7 +827,7 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
         coverage = min(1.0, len(seg_t) / max(1.0, (t_hi - t_lo) * max(in_rate, 1.0)))
         dropout_t = detect_dropouts(seg_t, seg_y)
         if len(seg_t) < 8:
-            notes.append("K=%.4f : seulement %d échantillons, ignoré" % (p.k, len(seg_t)))
+            notes.append(T("K=%.4f : seulement %d échantillons, ignoré") % (p.k, len(seg_t)))
             per_k.append(KResult(k=p.k, n_samples=len(seg_t), phase_lag_ms=float("nan"),
                                  integral_area=float("nan"),
                                  integral_area_legacy=float("nan"),
@@ -880,7 +882,7 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
                  / np.asarray([max(1, r.n_samples) for r in per_k], dtype=float))
     quality_mask = (cov_arr >= MIN_COVERAGE_FOR_FIT) & (drop_frac <= MAX_DROPOUT_FRAC)
     if int(np.sum(~quality_mask)):
-        notes.append("%d valeur(s) de K écartée(s) (données incomplètes)"
+        notes.append(T("%d valeur(s) de K écartée(s) (données incomplètes)")
                      % int(np.sum(~quality_mask)))
 
     def _masked(arr):
@@ -903,7 +905,7 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
     few = [r.k for i, r in enumerate(bd_per_k)
            if quality_mask[i] and r.n_segments_included < MIN_INCLUDED_SEGS]
     if few:
-        notes.append("bd_pressure : %d K écarté(s), moins de %d cycles valides"
+        notes.append(T("bd_pressure : %d K écarté(s), moins de %d cycles valides")
                      % (len(few), MIN_INCLUDED_SEGS))
     cost = bd_compute_cost(bd_per_k, weights)
     res.bd_cost = [float(c) for c in cost]
@@ -929,13 +931,13 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
                 1.4826 * np.median(np.abs(k_ests - res.bd_k_from_segments)))
             res.bd_k_from_segments_n = int(len(k_ests))
     else:
-        notes.append("bd_pressure : aucun K n'a passé le contrôle qualité")
+        notes.append(T("bd_pressure : aucun K n'a passé le contrôle qualité"))
 
     if res.phase_fit is not None and not res.phase_fit.method.endswith("_quad"):
-        notes.append("déphasage : pas de passage à zéro dans la plage, valeur "
-                     "extrapolée (à prendre avec prudence)")
+        notes.append(T("déphasage : pas de passage à zéro dans la plage, valeur "
+                     "extrapolée (à prendre avec prudence)"))
     if in_rate < 100:
-        notes.append("cellule de charge lue à seulement %.0f Hz : analyse bruitée"
+        notes.append(T("cellule de charge lue à seulement %.0f Hz : analyse bruitée")
                      % in_rate)
     recommend(res, ks_all)
     return res
@@ -967,18 +969,18 @@ def recommend(res, ks, method="median"):
     if method in ESTIMATORS:
         v = res.estimates.get(method)
         res.k_opt = v
-        res.k_opt_source = ESTIMATOR_LABELS[method] if v is not None else ""
+        res.k_opt_source = T(ESTIMATOR_LABELS[method]) if v is not None else ""
         res.k_spread = None
         return res
     if not in_range:
         res.k_opt = None
         res.k_opt_source = ""
         res.k_spread = None
-        res.notes.append("aucun estimateur n'a donné de K dans la plage balayée")
+        res.notes.append(T("aucun estimateur n'a donné de K dans la plage balayée"))
         return res
     vals = np.asarray(list(in_range.values()), dtype=float)
     res.k_opt = float(np.median(vals))
-    res.k_opt_source = "médiane de %d estimateur(s) : %s" % (
+    res.k_opt_source = T("médiane de %d estimateur(s) : %s") % (
         len(vals), ", ".join(sorted(in_range)))
     res.k_spread = float(vals.max() - vals.min()) if len(vals) > 1 else 0.0
     return res

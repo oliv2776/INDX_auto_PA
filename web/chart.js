@@ -89,7 +89,7 @@
         b.type = 'button';
         b.className = 'legend-item';
         b.setAttribute('aria-pressed', self.hidden[s.name] ? 'false' : 'true');
-        b.title = 'Afficher ou masquer';
+        b.title = tx('Afficher ou masquer');
         var sw = document.createElement('span');
         sw.className = 'swatch' + (s.style === 'dots' ? ' dot' : '') + (s.dash ? ' dash' : '');
         sw.style.background = s.color;
@@ -124,10 +124,10 @@
     var old = this.box.querySelector('svg');
     if (old) old.remove();
     var svg = el('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img',
-      'aria-label': (o.title || '') + (o.ylabel ? ', ' + o.ylabel : '') + (o.xlabel ? ' selon ' + o.xlabel : '') });
+      'aria-label': (o.title || '') + (o.ylabel ? ', ' + o.ylabel : '') + (o.xlabel ? tx(' selon ') + o.xlabel : '') });
     this.box.insertBefore(svg, this.tip);
     if (!xs.length) {
-      el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'class': 'axis-label' }, svg).textContent = 'pas de données';
+      el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'class': 'axis-label' }, svg).textContent = tx('pas de données');
       return;
     }
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
@@ -212,7 +212,7 @@
       var html = '<div class="tip-x">' + (o.xlabel ? o.xlabel.replace(/ \(.*\)$/, '') + ' ' : '') + xt(snapX) + (o.xunit || '') + '</div>';
       rows.forEach(function (r_) {
         html += '<div><span class="swatch" style="background:' + r_[0].color + '"></span>' +
-          (r_[0].name ? r_[0].name + ' : ' : '') + '<b>' + yf(r_[2]) + (o.yunit || '') + '</b>' +
+          (r_[0].name ? r_[0].name + tx(' : ') : '') + '<b>' + yf(r_[2]) + (o.yunit || '') + '</b>' +
           (Math.abs(r_[1] - snapX) > 1e-9 ? ' <span class="muted">(' + xt(r_[1]) + ')</span>' : '') + '</div>';
       });
       tip.innerHTML = html;
