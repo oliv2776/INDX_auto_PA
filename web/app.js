@@ -169,6 +169,7 @@
     $('st-conn').className = 'chip on';
     subscribe();
     loadMainsail();
+    loadFtView();
   });
   mr.on('close', function () {
     $('st-conn').textContent = tx('déconnecté');
@@ -1828,33 +1829,54 @@
   // INDX_FLOW_RATIO_TEST writes the test into the G-code folder (profile's
   // flow_test: file, blocks, start line...); the page prints it through
   // Moonraker and shows the bed to pick the smoothest block.
+  // how the bed is drawn: the G-code puts block 1 at the lowest X and Y;
+  // where that is seen from the front depends on the printer. Kept in
+  // Moonraker's database (namespace indx_auto_pa, key ft_view) and here.
+  var FTV_KEY = 'iap.ftView';
+  var ftView = (function () {
+    try { return JSON.parse(window.localStorage.getItem(FTV_KEY)) || { fx: false, fy: false }; } catch (e) { return { fx: false, fy: false }; }
+  })();
+  function setFtView(v, save) {
+    ftView = { fx: !!v.fx, fy: !!v.fy };
+    try { window.localStorage.setItem(FTV_KEY, JSON.stringify(ftView)); } catch (e) { /* this page only */ }
+    if (save) mr.call('server.database.post_item', { namespace: 'indx_auto_pa', key: 'ft_view', value: ftView }).catch(function () {});
+  }
+  function loadFtView() {
+    return mr.call('server.database.get_item', { namespace: 'indx_auto_pa', key: 'ft_view' }).then(function (res) {
+      if (res && res.value && typeof res.value === 'object') setFtView(res.value, false);
+    }, function () { /* never set */ });
+  }
+
   function flowTestDiagram(test, selected, onPick) {
     var NS = 'http://www.w3.org/2000/svg';
     var bl = test.blocks || [];
     if (!bl.length) return h('div');
-    var size = bl[0].size || 28, tab = 6;
-    var x0 = Math.min.apply(null, bl.map(function (b) { return b.x; })) - tab - 8;
-    var y0 = Math.min.apply(null, bl.map(function (b) { return b.y; })) - 14;
-    var x1 = Math.max.apply(null, bl.map(function (b) { return b.x + size; })) + 8;
-    var y1 = Math.max.apply(null, bl.map(function (b) { return b.y + size; })) + 8;
-    var W = x1 - x0, H = y1 - y0;
+    var size = bl[0].size || 28, tab = 6, pad = 8;
+    var xmin = Math.min.apply(null, bl.map(function (b) { return b.x; })) - tab;
+    var xmax = Math.max.apply(null, bl.map(function (b) { return b.x + size; }));
+    var ymin = Math.min.apply(null, bl.map(function (b) { return b.y; }));
+    var ymax = Math.max.apply(null, bl.map(function (b) { return b.y + size; }));
+    var W = xmax - xmin + 2 * pad, H = ymax - ymin + pad + 16;
     function el(tag, attrs, text) {
       var e = document.createElementNS(NS, tag);
       Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
       if (text != null) e.textContent = text;
       return e;
     }
+    // a rectangle of the bed (G-code mm) to the drawing, the front at the bottom
+    function sx(x, w) { return pad + (ftView.fx ? xmax - (x + w) : x - xmin); }
+    function sy(y, hh) { return pad + (ftView.fy ? y - ymin : ymax - (y + hh)); }
     var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'ft-bed', role: 'group', 'aria-label': tx('Plateau vu de dessus') });
-    function fy(y) { return y1 - y; }          // the front of the bed at the bottom
     bl.forEach(function (b, i) {
       var attrs = { 'class': 'ft-block' + (selected === b.n ? ' sel' : ''), 'data-n': String(b.n), role: onPick ? 'button' : 'img',
         'aria-label': tx('Bloc ') + b.n + tx(' : ') + num(b.ratio, 3) };
       if (onPick) attrs.tabindex = '0';
       var g = el('g', attrs);
-      if (i === 0) g.appendChild(el('rect', { x: b.x - tab - x0, y: fy(b.y + tab), width: tab, height: tab, 'class': 'ft-tab' }));
-      g.appendChild(el('rect', { x: b.x - x0, y: fy(b.y + size), width: size, height: size, rx: 1.5 }));
-      g.appendChild(el('text', { x: b.x - x0 + size / 2, y: fy(b.y + size / 2) - 1, 'class': 'ft-n' }, String(b.n)));
-      g.appendChild(el('text', { x: b.x - x0 + size / 2, y: fy(b.y + size / 2) + 7, 'class': 'ft-r' }, num(b.ratio, 3)));
+      if (i === 0) g.appendChild(el('rect', { x: sx(b.x - tab, tab), y: sy(b.y, tab), width: tab, height: tab, 'class': 'ft-tab' }));
+      var bx = sx(b.x, size), by = sy(b.y, size);
+      g.appendChild(el('rect', { x: bx, y: by, width: size, height: size, rx: 1.5 }));
+      g.appendChild(el('text', { x: bx + size / 2, y: by + size / 2 - 1, 'class': 'ft-n' }, String(b.n)));
+      g.appendChild(el('text', { x: bx + size / 2, y: by + size / 2 + 7, 'class': 'ft-r' }, num(b.ratio, 3)));
       if (onPick) {
         g.addEventListener('click', function () { onPick(b); });
         g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onPick(b); } });
@@ -1862,7 +1884,20 @@
       svg.appendChild(g);
     });
     svg.appendChild(el('text', { x: W / 2, y: H - 3, 'class': 'ft-front' }, tx('avant de l\'imprimante')));
-    return h('div', { 'class': 'ft-wrap' }, [svg]);
+    var wrap = h('div', { 'class': 'ft-wrap' }, [svg]);
+    function flip(k) {
+      return function () {
+        var v = { fx: ftView.fx, fy: ftView.fy };
+        v[k] = !v[k];
+        setFtView(v, true);
+        wrap.replaceWith(flowTestDiagram(test, selected, onPick));
+      };
+    }
+    wrap.appendChild(h('div', { 'class': 'ft-orient' }, [
+      h('span', { 'class': 'small muted', text: tx('Le petit carré gris est la languette, collée au bloc 1. Si le plan ne ressemble pas à ton plateau vu de l\'avant :') }),
+      h('button', { type: 'button', 'class': 'small text', 'data-flip': 'fy', text: tx('inverser avant / arrière'), onclick: flip('fy') }),
+      h('button', { type: 'button', 'class': 'small text', 'data-flip': 'fx', text: tx('inverser gauche / droite'), onclick: flip('fx') })]));
+    return wrap;
   }
 
   function waitFor(test, ms) {
@@ -1960,7 +1995,7 @@
         (test.from ? tx(', réglages Orca de ') + test.from : tx(', réglages par défaut (pas de fichier Orca)'))]),
       h('p', { 'class': 'small' }, [tx('Démarrage (') + srcText(test.start_source) + ') : ', h('code', { text: test.start })]),
       flowTestDiagram(test, null, null),
-      h('p', { 'class': 'small muted', text: tx('Le bloc 1 a une languette, devant à gauche. Chaque bloc fait 5 couches ; le dessus est celui à juger.') })];
+      h('p', { 'class': 'small muted', text: tx('Le bloc 1 a une languette (à X et Y les plus petits). Chaque bloc fait 5 couches ; le dessus est celui à juger.') })];
   }
 
   function flowTestReady(name, test) {
@@ -3494,5 +3529,5 @@
                   orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn,
                   wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig,
                   flowTestPick: flowTestPick, chooseTemp: chooseTemp,
-                  results: function () { return results; } };   // for debugging from the console
+                  results: function () { return results; }, flowTestDiagram: flowTestDiagram };   // for debugging from the console
 })();

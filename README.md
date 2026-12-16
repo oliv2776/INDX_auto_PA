@@ -1049,8 +1049,14 @@ Le G-code est écrit dans le dossier des G-code de l'imprimante
   annulé depuis Mainsail.
 
 Chaque bloc a 5 couches : la première, 3 couches pleines, puis le dessus en
-lignes parallèles. Le bloc 1 a une languette, devant à gauche ; les suivants
-vont de gauche à droite, rangée par rangée vers l'arrière.
+lignes parallèles. Le bloc 1 a une languette et se trouve aux X et Y les
+plus petits ; les suivants vont vers les X croissants, rangée par rangée
+vers les Y croissants. Le plan de la page le dessine avec X0 à gauche et Y0
+devant, ce qui est le cas d'un Voron ; si ton plateau, vu de l'avant, ne
+lui ressemble pas (repère : la languette), **inverser avant / arrière** et
+**inverser gauche / droite** sous le plan le retournent. Le choix est gardé
+dans la base de Moonraker (`indx_auto_pa`, `ft_view`), pour tous les
+navigateurs.
 
 **Le G-code de démarrage et de fin** sont ceux d'Orca, avec leurs
 variables (`[bed_temperature_initial_layer_single]`,

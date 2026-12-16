@@ -490,3 +490,4 @@ dialog.wide { max-width: min(900px, 94vw); }
 .choose-row > div { flex: 1; min-width: 0; }
 .choose-row:has(input:checked) { border-color: var(--primary); }
 .choose-row input { margin-top: 3px; }
+.ft-orient { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }

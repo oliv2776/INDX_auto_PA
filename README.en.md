@@ -1031,8 +1031,13 @@ The G-code is written to the printer's G-code folder
   from Mainsail.
 
 Each block has 5 layers: the first, 3 solid layers, then the top in
-parallel lines. Block 1 has a tab, at the front left; the next ones go
-left to right, row by row towards the back.
+parallel lines. Block 1 has a tab and sits at the lowest X and Y; the next
+ones go towards higher X, row by row towards higher Y. The page's plan
+draws it with X0 on the left and Y0 at the front, as on a Voron; if your
+bed, seen from the front, does not look like it (look for the tab), **swap
+front / back** and **swap left / right** under the plan turn it over. The
+choice is kept in Moonraker's database (`indx_auto_pa`, `ft_view`), for
+every browser.
 
 **The start and end G-code** are Orca's, with their variables
 (`[bed_temperature_initial_layer_single]`,

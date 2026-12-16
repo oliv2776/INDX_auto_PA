@@ -969,3 +969,44 @@ def test_temperature_series_and_its_proposals(server, browser):
     pg.wait_for_timeout(500)
     assert not pg.evaluate("document.querySelector('#dlg').open")
     assert not errors, errors
+
+
+def test_flow_ratio_plan_orientation(server, browser):
+    """The plan of the printed blocks: front/back and left/right flips,
+    kept in Moonraker's database."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.evaluate("""() => {
+        const blocks = [];
+        for (let i = 0; i < 11; i++) blocks.push({n: i + 1, ratio: 0.9 + i / 100, size: 25,
+            x: 100 + (i % 6) * 30, y: 150 + Math.floor(i / 6) * 30});
+        const d = document.createElement('div'); d.id = 'ftt';
+        d.appendChild(window.IAP.flowTestDiagram({blocks}, null, null));
+        document.body.appendChild(d);
+        window.__blocks = blocks;
+    }""")
+
+    def pos(n):
+        return pg.evaluate("n => { const r = document.querySelector('#ftt .ft-block[data-n=\"' + n + '\"] rect:not(.ft-tab)');"
+                           " return [parseFloat(r.getAttribute('x')), parseFloat(r.getAttribute('y'))]; }", n)
+    b1, b7, b6 = pos(1), pos(7), pos(6)
+    assert b1[1] > b7[1] and b1[0] < b6[0]              # block 1 front left
+    pg.click("#ftt button[data-flip=fy]")
+    b1, b7 = pos(1), pos(7)
+    assert b1[1] < b7[1]                                  # row 1-6 at the back
+    pg.click("#ftt button[data-flip=fx]")
+    b1, b6 = pos(1), pos(6)
+    assert b1[0] > b6[0]                                  # and on the right
+    pg.wait_for_function("JSON.parse(localStorage.getItem('iap.ftView')).fx === true")
+    saved = pg.evaluate("window.IAP.reload && 1")
+    assert saved
+    # kept for the next page, from Moonraker's database
+    pg2 = _page(browser, server, errors)
+    pg2.evaluate("localStorage.removeItem('iap.ftView')")
+    pg2.reload()
+    pg2.wait_for_selector("#st-conn.on", timeout=10000)
+    pg2.wait_for_function("localStorage.getItem('iap.ftView') && JSON.parse(localStorage.getItem('iap.ftView')).fy === true", timeout=5000)
+    # back to the default for the other tests
+    pg.click("#ftt button[data-flip=fx]")
+    pg.click("#ftt button[data-flip=fy]")
+    assert not errors, errors
