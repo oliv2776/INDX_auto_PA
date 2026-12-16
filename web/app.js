@@ -601,16 +601,21 @@
     var later = laterTemps();
     var w = series.filter(function (x) {
       var p = profiles()[cleanName(x.profile)];
-      return x.applied == null && p && p.temps && p.temps.result === x.id && p.temps.applied === false && later.indexOf(x.id) < 0;
+      return x.applied == null && p && p.temps && p.temps.result === x.id && p.temps.applied === false &&
+        later.indexOf(x.id) < 0 && !askedTemps[x.id];
     })[0];
     if (w) chooseTemp(w, false);
   }
 
+  // series asked in this page already: the status or the file can lag
+  // behind the answer, which must not ask again
+  var askedTemps = {};
   // the end of a temperature series: the user picks one of its proposals,
   // which goes into the profile (INDX_FLOW_TEMPS_USE); then the K, if asked
   function chooseTemp(r, wantPa) {
     var groups = groupProposals(r.proposals).filter(function (g) { return g.temp != null; });
     if (!groups.length) { toast(tx('Aucune température mesurée dans cette série.'), true); return; }
+    askedTemps[r.id] = true;
     var name = cleanName(r.profile);
     var pick = groups.filter(function (g) { return g.keys.indexOf('balance') >= 0; })[0] || groups[0];
     var list = h('div', { 'class': 'choose-temp' });
@@ -3245,6 +3250,76 @@
     return out;
   }
 
+  // the stepper drivers, the motion limits and the vibrations: what is set,
+  // and the existing tools that tune or measure them when installed
+  // (klipper_tmc_autotune, klipper_auto_speed or Ellis' TEST_SPEED,
+  // Shake&Tune); none is installed from here
+  var TOOL_LINKS = {
+    autotune: 'https://github.com/andrewmcgr/klipper_tmc_autotune',
+    auto_speed: 'https://github.com/Anonoei/klipper_auto_speed',
+    test_speed: 'https://ellis3dp.com/Print-Tuning-Guide/articles/determining_max_speeds_accels.html',
+    shaketune: 'https://github.com/Frix-x/klippain-shaketune'
+  };
+  function motionTools(objs, q, cfg) {
+    var rows = [];
+    var tmcs = Object.keys(objs).filter(function (o) { return /^tmc\d+ /.test(o); }).sort(function (a, b) {
+      var ea = / extruder/.test(a), eb = / extruder/.test(b);     // the axes first
+      return ea !== eb ? (ea ? 1 : -1) : (a < b ? -1 : a > b ? 1 : 0);
+    });
+    if (tmcs.length) {
+      var at = {};
+      Object.keys(objs).forEach(function (o) { if (o.indexOf('autotune_tmc ') === 0) at[o.slice(13)] = cfg[o] || {}; });
+      var kinds = [];
+      var list = tmcs.map(function (o) {
+        var kind = o.split(' ')[0].toUpperCase(), name = o.split(' ').slice(1).join(' ');
+        if (kinds.indexOf(kind) < 0) kinds.push(kind);
+        var sx = q[o] || {}, c = cfg[o] || {};
+        var cur = sx.run_current != null ? sx.run_current : c.run_current;
+        var stealth = parseFloat(c.stealthchop_threshold) > 0;
+        return name + (cur != null ? ' ' + num(parseFloat(cur), 2) + ' A' : '') + (stealth ? ' stealthChop' : '');
+      });
+      var xy = ['stepper_x', 'stepper_y'].filter(function (n) { return tmcs.some(function (o) { return o.split(' ')[1] === n; }); });
+      var tuned = xy.length && xy.every(function (n) { return at[n]; });
+      var atl = Object.keys(at).sort().map(function (n) { return n + (at[n].motor ? ' (' + at[n].motor + (at[n].tuning_goal ? ', ' + at[n].tuning_goal : '') + ')' : ''); });
+      rows.push(tuned
+        ? { label: tx('Drivers des moteurs'), state: 'ok', detail: kinds.join(', ') + tx(' réglés par klipper_tmc_autotune : ') + atl.join(' · ') +
+            tx('. Après un changement de réglage, refais la correction de phase X/Y.') }
+        : { label: tx('Drivers des moteurs'), state: 'opt', link: TOOL_LINKS.autotune,
+            detail: kinds.join(', ') + ' : ' + list.join(' · ') + tx('. Réglage de Kalico (courant de la config, spreadCycle sauf stealthChop indiqué). klipper_tmc_autotune (TMC2209, TMC2240, TMC5160) règle le chopper d\'après le moteur ; il s\'installe à part et chauffe davantage les drivers. Refais la correction de phase X/Y après.') });
+      var temps = tmcs.filter(function (o) { return typeof (q[o] || {}).temperature === 'number'; });
+      if (temps.length) {
+        var hot = temps.filter(function (o) { return q[o].temperature >= 100; });
+        rows.push({ label: tx('Température des drivers'), state: hot.length ? 'todo' : 'info',
+          detail: temps.map(function (o) { return o.split(' ').slice(1).join(' ') + ' ' + Math.round(q[o].temperature) + ' °C'; }).join(' · ') +
+            (hot.length ? tx(' : chauds, vérifie leur ventilation (trop chauds, ils se coupent et Kalico s\'arrête)') : '') });
+      }
+    }
+    var th = q.toolhead || {};
+    var pc = cfg.printer || {};
+    var mv = th.max_velocity != null ? th.max_velocity : pc.max_velocity, ma = th.max_accel != null ? th.max_accel : pc.max_accel;
+    if (mv != null || ma != null) {
+      var lim = 'max_velocity ' + (mv != null ? Math.round(mv) + ' mm/s' : '?') + ', max_accel ' + (ma != null ? Math.round(ma) + ' mm/s²' : '?');
+      if (objs.auto_speed) {
+        rows.push({ label: tx('Vitesse et accélération max'), state: 'opt', cmd: 'AUTO_SPEED', run: tx('Mesurer'),
+          detail: lim + tx('. AUTO_SPEED (klipper_auto_speed) cherche le maximum sans pas perdus : prise d\'origine, mouvements de plus en plus rapides, prise d\'origine, et compare. Résultat et valeur conseillée dans la console. Plateau dégagé, imprimante chaude si elle est fermée.') });
+      } else if (objs['gcode_macro TEST_SPEED']) {
+        rows.push({ label: tx('Vitesse et accélération max'), state: 'opt', cmd: 'TEST_SPEED', run: tx('Tester'),
+          detail: lim + tx('. TEST_SPEED (guide d\'Ellis) vérifie ces valeurs : compare dans la console les positions moteur avant et après ; un écart de plus de quelques micro-pas veut dire des pas perdus.') });
+      } else {
+        rows.push({ label: tx('Vitesse et accélération max'), state: 'opt', link: TOOL_LINKS.auto_speed,
+          detail: lim + tx('. Pour les mesurer : klipper_auto_speed (AUTO_SPEED, automatique) ou la macro TEST_SPEED du guide d\'Ellis, à installer à part. L\'input shaper limite aussi l\'accélération utile (voir la sortie de SHAPER_CALIBRATE).') });
+      }
+    }
+    if (objs.shaketune) {
+      rows.push({ label: tx('Vibrations selon la vitesse'), state: 'opt', cmd: 'CREATE_VIBRATIONS_PROFILE', run: tx('Mesurer'),
+        detail: tx('Shake&Tune : vibrations selon la direction et la vitesse de la tête, pour repérer les vitesses à éviter. Graphique dans le dossier de Shake&Tune.') });
+    } else if (cfg.resonance_tester) {
+      rows.push({ label: tx('Vibrations selon la vitesse'), state: 'opt', link: TOOL_LINKS.shaketune,
+        detail: tx('Shake&Tune (Klippain) trace les vibrations selon la direction et la vitesse de la tête avec l\'accéléromètre : les vitesses à éviter. À installer à part.') });
+    }
+    return rows;
+  }
+
   function buildCalib(d) {
     var groups = [];
     var objs = {};
@@ -3370,6 +3445,7 @@
       var pn = Object.keys(bm.profiles || {});
       mrows.push({ label: tx('Maillages enregistrés'), state: pn.length ? 'info' : 'opt', detail: pn.length ? pn.sort().join(', ') : tx("aucun (le début d'impression en fait un)") });
     }
+    motionTools(objs, q, cfg).forEach(function (r) { mrows.push(r); });
     if (mrows.length) groups.push({ title: tx('Mouvement'), rows: mrows });
 
     // filaments (Auto PA)
@@ -3432,6 +3508,9 @@
       ['gcode_macro _INDX_STATE', 'bed_mesh', 'save_variables'].forEach(function (o) { if (has[o]) want[o] = null; });
       if (has.phase_correction) want.phase_correction = ['enabled', 'active', 'saved', 'profile_ok', 'profile_problems', 'profile_error', 'broken', 'calibrating', 'progress', 'stuck', 'reversed'];
       objects.forEach(function (o) { if (o.indexOf('axis_twist_compensation ') === 0) want[o] = null; });
+      // the motion limits and the stepper drivers (current, TMC2240/5160 temperature)
+      if (has.toolhead) want.toolhead = ['max_velocity', 'max_accel', 'minimum_cruise_ratio', 'square_corner_velocity'];
+      objects.forEach(function (o) { if (/^tmc\d+ /.test(o)) want[o] = ['run_current', 'hold_current', 'temperature']; });
       return pre.then(function () {
         return mr.call('printer.objects.query', { objects: want });
       }).then(function (q) {
@@ -3491,7 +3570,7 @@
     return h('div', { 'class': 'cal-row' }, [
       h('span', { 'class': 'state ' + r.state, text: STATE_LABEL[r.state] || r.state }),
       h('div', {}, [h('div', { 'class': 'what', text: r.label }), r.detail ? h('div', { 'class': 'detail', text: r.detail }) : null]),
-      h('div', { 'class': 'actions' }, [btn])]);
+      h('div', { 'class': 'actions' }, [btn, r.link ? h('a', { 'class': 'button small text', href: r.link, target: '_blank', rel: 'noopener', text: tx('Voir l\'outil') }) : null])]);
   }
   function renderCalib() {
     var box = $('cal-list');
@@ -3538,5 +3617,6 @@
                   orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn,
                   wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig,
                   flowTestPick: flowTestPick, chooseTemp: chooseTemp,
-                  results: function () { return results; }, flowTestDiagram: flowTestDiagram };   // for debugging from the console
+                  results: function () { return results; }, flowTestDiagram: flowTestDiagram,
+                  gcode: function (script) { return mr.gcode(script); } };   // for debugging from the console
 })();

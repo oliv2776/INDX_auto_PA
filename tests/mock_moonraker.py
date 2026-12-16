@@ -71,6 +71,11 @@ CALIB = {
         "done": 5, "total": 6, "next_group": "soak", "next_cmd": "INDX_CAL_SOAK",
         "next_group_text": "Runs by itself from a cold bed", "unsaved": ""},
     "bed_mesh": {"profile_name": "scanner_110", "profiles": {"scanner_110": {}, "default": {}}},
+    "toolhead": {"max_velocity": 500.0, "max_accel": 12000.0, "minimum_cruise_ratio": 0.5,
+                 "square_corner_velocity": 5.0},
+    "tmc2240 stepper_x": {"run_current": 1.4, "hold_current": 1.4, "temperature": 47.5},
+    "tmc2240 stepper_y": {"run_current": 1.4, "hold_current": 1.4, "temperature": 49.0},
+    "tmc2240 extruder": {"run_current": 0.65, "hold_current": 0.65, "temperature": 56.0},
     "phase_correction": {"enabled": False, "active": {"stepper_x": False, "stepper_y": False},
                          "saved": 1797100000.0, "profile_ok": True, "profile_problems": {},
                          "profile_error": None, "broken": None, "calibrating": None,
@@ -79,7 +84,8 @@ CALIB = {
 CALIB_OBJECTS = ["indx_eddy_check", "phase_correction", "gcode_macro INDX_STATUS",
                  "gcode_macro INDX_CAL_SCANNER_TWIST", "gcode_macro INDX_PRINT_SETUP",
                  "gcode_macro _INDX_STATE", "bed_mesh", "save_variables",
-                 "axis_twist_compensation scanner", "configfile", "indx_auto_pa", "extruder"]
+                 "axis_twist_compensation scanner", "configfile", "indx_auto_pa", "extruder",
+                 "toolhead", "tmc2240 stepper_x", "tmc2240 stepper_y", "tmc2240 extruder"]
 
 
 def gcodes_dir(config_dir):

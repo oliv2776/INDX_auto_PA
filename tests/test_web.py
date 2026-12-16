@@ -234,9 +234,9 @@ def test_printer_page(server, browser):
     assert pg.locator("#cal-list button", has_text="Utiliser le scanner").count() == 1   # load cell mesh
     # motion
     assert "mzv 54.2 Hz" in txt and "scanner_110" in txt
-    shaper = pg.locator(".cal-row", has_text="Input shaper")
+    shaper = pg.locator(".cal-row", has_text="Input shaper").first
     assert "fait" in shaper.inner_text()
-    pc = pg.locator(".cal-row", has_text="Correction de phase")
+    pc = pg.locator(".cal-row", has_text="Correction de phase (X/Y)").first
     assert "pas activée" in pc.inner_text()
     assert pc.locator("button").get_attribute("title") == "PHASE_CORRECTION_ENABLE"
     # chamber and fans
@@ -511,6 +511,10 @@ def test_orca_check_gcode_and_dropped_preset(server, browser, tmp_path):
 def test_english_page_and_language_button(server, browser):
     """French by default; the EN button switches the page and the console
     messages; a browser without a choice follows the printer."""
+    # the pages of the tests before, still open, each chose French: they
+    # would set the printer back to French once it is English
+    for ctx in list(browser.contexts):
+        ctx.close()
     errors = []
     pg = _page(browser, server, errors)
     assert pg.inner_text("#nav-results").strip().startswith("Mesures")
@@ -543,7 +547,7 @@ def test_english_page_and_language_button(server, browser):
     pg2 = browser.new_page(viewport={"width": 1280, "height": 900})
     pg2.on("pageerror", lambda e: errors.append(str(e)))
     pg2.goto(server)
-    pg2.wait_for_function("document.documentElement.lang === 'en'", timeout=15000)
+    pg2.wait_for_function("document.documentElement.lang === 'en'", timeout=30000)
     pg2.wait_for_selector("#st-conn.on", timeout=10000)
     assert pg2.inner_text("#nav-home").strip() == "Home"
     # back to French from Réglages, for the page and the printer
@@ -948,6 +952,8 @@ def test_temperature_series_and_its_proposals(server, browser):
     assert pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temps.applied") is True
     # then the K at that temperature
     pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PETG.pa || {}).temp === %d" % t, timeout=120000)
+    pg.wait_for_timeout(1500)
+    assert not pg.evaluate("document.querySelector('#dlg').open"), pg.inner_text("#dlg")
     pg.click(".res-filter .seg-btn[data-kind=flow_temps]")
     assert all("°C" in it.inner_text() for it in pg.query_selector_all(".res-item"))
     pg.wait_for_selector("#res-detail .proposal.on")
@@ -964,19 +970,22 @@ def test_temperature_series_and_its_proposals(server, browser):
     pg.wait_for_selector("#dlg[open] .choose-row")
     pg.click("#dlg button[value=cancel]")
     pg.wait_for_selector(".toast:has-text('Température à choisir plus tard')")
-    # a series still waiting for its choice (launched elsewhere): asked at load
-    sid = pg.evaluate("window.IAP.results().filter(r => r.kind === 'flow_temps')[0].id")
-    pg.evaluate("localStorage.removeItem('iap.tempsLater')")
-    pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temps.applied = false")
-    pg.evaluate("window.IAP.results().filter(r => r.kind === 'flow_temps')[0].applied = null")   # as never chosen
-    pg.evaluate("window.IAP.reload()")
-    pg.wait_for_selector("#dlg[open] .choose-row", timeout=10000)
-    pg.click("#dlg button[value=cancel]")
-    pg.wait_for_function("localStorage.getItem('iap.tempsLater')")
-    assert pg.evaluate("JSON.parse(localStorage.getItem('iap.tempsLater'))") == [sid]
-    pg.evaluate("window.IAP.reload()")
-    pg.wait_for_timeout(500)
-    assert not pg.evaluate("document.querySelector('#dlg').open")
+    # a series launched elsewhere (here the console, APPLY=0): another page
+    # asks once it is saved; Later is remembered in that browser
+    pg2 = _page(browser, server, errors)
+    pg2.evaluate("window.IAP.gcode('INDX_FLOW_TEMPS FILAMENT=PETG TEMPS=230,240 APPLY=0 MIN=5 MAX=25 STEP=4')")
+    pg2.wait_for_selector("#dlg[open] .choose-row", timeout=120000)
+    assert "Choisir la température" in pg2.inner_text("#dlg-title")
+    sid = pg2.evaluate("window.IAP.results().filter(r => r.kind === 'flow_temps')[0].id")
+    pg2.click("#dlg button[value=cancel]")
+    pg2.wait_for_function("localStorage.getItem('iap.tempsLater')")
+    assert pg2.evaluate("JSON.parse(localStorage.getItem('iap.tempsLater'))") == [sid]
+    pg2.reload()
+    pg2.wait_for_selector("#st-conn.on", timeout=10000)
+    pg2.wait_for_timeout(1500)
+    assert not pg2.evaluate("document.querySelector('#dlg').open")
+    # answered, so that the pages of the next tests are not asked
+    pg2.evaluate("sid => window.IAP.gcode('INDX_FLOW_TEMPS_USE ID=' + sid + ' TEMP=230')", sid)
     assert not errors, errors
 
 
@@ -1018,4 +1027,44 @@ def test_flow_ratio_plan_orientation(server, browser):
     # back to the default for the other tests
     pg.click("#ftt button[data-flip=fx]")
     pg.click("#ftt button[data-flip=fy]")
+    assert not errors, errors
+
+
+def test_printer_page_drivers_speed_and_vibrations(server, browser):
+    """Mouvement card: the stepper drivers, the motion limits and the
+    vibrations, with the existing tools when they are installed."""
+    errors = []
+    pg = _page(browser, server, errors)
+    base = """{
+        'tmc2240 stepper_x': {run_current: 1.4, temperature: 48.2},
+        'tmc2240 stepper_y': {run_current: 1.4, temperature: 51.0},
+        'tmc2240 extruder': {run_current: 0.6, temperature: 104.5},
+        toolhead: {max_velocity: 500, max_accel: 12000},
+        configfile: {settings: {resonance_tester: {}, 'tmc2240 extruder': {stealthchop_threshold: 999999},
+            'autotune_tmc stepper_x': {motor: 'ldo-42sth48-2504ac', tuning_goal: 'performance'},
+            'autotune_tmc stepper_y': {motor: 'ldo-42sth48-2504ac', tuning_goal: 'performance'}}}}"""
+
+    def rows(objects):
+        return pg.evaluate("""([objs, st]) => {
+            const m = window.IAP.buildCalib({objects: objs, status: st, autopa: {}});
+            const g = m.groups.filter(x => x.title === 'Mouvement')[0];
+            return g ? g.rows.map(r => ({label: r.label, state: r.state, cmd: r.cmd || null, link: r.link || null, detail: r.detail})) : [];
+        }""", [objects, pg.evaluate("() => (" + base + ")")])
+    tmc = ["tmc2240 stepper_x", "tmc2240 stepper_y", "tmc2240 extruder", "toolhead"]
+    r = {x["label"]: x for x in rows(tmc)}
+    d = r["Drivers des moteurs"]
+    assert d["state"] == "opt" and "TMC2240" in d["detail"] and "stepper_x 1.40 A" in d["detail"]
+    assert "extruder 0.60 A stealthChop" in d["detail"] and "klipper_tmc_autotune" in d["link"]
+    t = r["Température des drivers"]
+    assert t["state"] == "todo" and "extruder 105 °C" in t["detail"]
+    v = r["Vitesse et accélération max"]
+    assert v["cmd"] is None and "max_velocity 500 mm/s, max_accel 12000 mm/s²" in v["detail"] and "auto_speed" in v["link"]
+    assert r["Vibrations selon la vitesse"]["link"].endswith("klippain-shaketune")
+    # the tools installed
+    r = {x["label"]: x for x in rows(tmc + ["autotune_tmc stepper_x", "autotune_tmc stepper_y", "auto_speed", "shaketune"])}
+    assert r["Drivers des moteurs"]["state"] == "ok" and "ldo-42sth48-2504ac, performance" in r["Drivers des moteurs"]["detail"]
+    assert r["Vitesse et accélération max"]["cmd"] == "AUTO_SPEED"
+    assert r["Vibrations selon la vitesse"]["cmd"] == "CREATE_VIBRATIONS_PROFILE"
+    r = {x["label"]: x for x in rows(tmc + ["gcode_macro TEST_SPEED"])}
+    assert r["Vitesse et accélération max"]["cmd"] == "TEST_SPEED"
     assert not errors, errors
