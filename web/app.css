@@ -27,6 +27,11 @@
   --s1: #338ced;
   --s2: #e76624;
   --s3: #00a888;
+  --s4: #b07ce8;
+  --s5: #e0559a;
+  --s6: #b5a82c;
+  --s7: #4fb3d9;
+  --s8: #a87a54;
   --s-faint: #5b5b5b;
   --primary: #2196f3;
   --primary-fill: #1976d2;
@@ -60,6 +65,11 @@
   --s1: #257de0;
   --s2: #f47230;
   --s3: #00a58a;
+  --s4: #8a54c9;
+  --s5: #c8327c;
+  --s6: #8f8417;
+  --s7: #1f86b4;
+  --s8: #8b5a32;
   --s-faint: #b5bcc1;
 }
 * { box-sizing: border-box; }
@@ -467,3 +477,11 @@ dialog.wide { max-width: min(900px, 94vw); }
 .run-live { margin: 4px 0 8px; }
 .sub-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--grid); }
 .sub-block input[type=number] { width: 110px; }
+
+/* INDX_FLOW_TEMPS series: the proposals */
+.proposals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 8px; }
+.proposal { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.proposal.on { border: 2px solid var(--primary); }
+.proposal .p-title { font-weight: 600; }
+.proposal .p-temp { font-size: 26px; font-weight: 600; line-height: 1.1; }
+.proposal .actions { margin-top: auto; padding-top: 6px; }

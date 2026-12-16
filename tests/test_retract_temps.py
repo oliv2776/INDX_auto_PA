@@ -88,6 +88,63 @@ def test_flow_temps_runs_one_sweep_per_temperature(tmp_path):
     assert prof["temp"] == 245 and prof["temps"]["chosen"] == 245
     assert prof["flow"]["max_flow"] == 25.0 and prof["flow"]["temp"] == 245
     assert len(prof["temps"]["rows"]) == 3
+    # one report for the series
+    sid = prof["temps"]["result"]
+    assert sid.startswith("temps_ABS_") and "Rapport de la série" in out
+    base = os.path.join(mod.results_dir, sid)
+    data = json.load(open(base + ".json"))
+    assert data["kind"] == "flow_temps" and data["temps"] == [240.0, 245.0, 250.0]
+    assert data["chosen"] == 245 and data["applied"] == 245
+    assert [p["key"] for p in data["proposals"]] == ["flow", "balance", "quality"]
+    assert [p["temp"] for p in data["proposals"]] == [250.0, 250.0, 245.0]   # TARGET=24
+    assert all(len(r["levels"]["flow"]) == len(r["levels"]["force_mean"]) > 5 for r in data["rows"])
+    csv = open(base + ".csv").read().splitlines()
+    assert csv[0].startswith("temp_c;flow_mm3s") and len(csv) > 3 * 6
+    page = open(base + ".html", encoding="utf-8").read()
+    assert "Propositions" in page and "Débit max · Compromis" in page and page.count("<svg") >= 3
+    assert "Propositions :" in out and "Débit max : 250 °C" in out
+    # another proposal into the profile
+    mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": sid, "TEMP": 250}))
+    prof = mod.profiles.get("ABS")
+    assert prof["temp"] == 250 and prof["temps"]["chosen"] == 250
+    assert prof["flow"]["max_flow"] == 30.0 and prof["flow"]["temp"] == 250
+    assert json.load(open(base + ".json"))["applied"] == 250
+    with pytest.raises(Exception):
+        mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": sid, "TEMP": 260}))
+    with pytest.raises(Exception):
+        mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": "../x_20260101-000000", "TEMP": 250}))
+
+
+def test_propose_temps():
+    rows = [{"temp": 235, "max_flow": 18.0, "above_range": False},
+            {"temp": 240, "max_flow": 21.0, "above_range": False},
+            {"temp": 245, "max_flow": 24.0, "above_range": False},
+            {"temp": 255, "max_flow": 25.5, "above_range": False},
+            {"temp": 265, "error": "x"}]
+    pr = {p["key"]: p["temp"] for p in indx_auto_pa.propose_temps(rows)}
+    assert pr == {"flow": 255, "balance": 245, "quality": 240}     # 21 >= 0.8 * 25.5
+    pr = {p["key"]: p for p in indx_auto_pa.propose_temps(rows, target=20)}
+    assert pr["quality"]["temp"] == 240
+    pr = {p["key"]: p for p in indx_auto_pa.propose_temps(rows, target=30)}
+    assert pr["quality"]["temp"] is None and "aucune" in pr["quality"]["why"]
+    # a tie on the flow: the coolest; a flow above the range comes first
+    rows[2]["max_flow"] = 25.5
+    assert indx_auto_pa.propose_temps(rows)[0]["temp"] == 245
+    rows[0]["above_range"] = True
+    assert indx_auto_pa.propose_temps(rows)[0]["temp"] == 235
+    assert indx_auto_pa.propose_temps([{"temp": 240, "error": "x"}]) == []
+    from indx_auto_pa import report as rp
+    assert rp.PROPOSAL_LABELS == indx_auto_pa.PROPOSAL_LABELS
+    g = rp.group_proposals([{"key": "flow", "temp": 250, "why": "a"}, {"key": "balance", "temp": 245, "why": "b"},
+                            {"key": "quality", "temp": 245, "why": "c"}])
+    assert [x["keys"] for x in g] == [["flow"], ["balance", "quality"]] and g[1]["why"] == "b ; c"
+
+
+def test_series_drops_the_level_of_a_heater_stop():
+    row = {"stopped": "chauffe coupée", "cut_flow": None,
+           "levels": {"flow": [5, 6.5, 8], "used": [True, True, True]}}
+    indx_auto_pa._mark_stop(row)
+    assert row["levels"]["used"] == [True, True, False] and row["cut_flow"] == 8
 
 
 def test_flow_temps_needs_temperatures(tmp_path):

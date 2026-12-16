@@ -13,9 +13,13 @@ import numpy as np
 from . import analysis as an
 from .i18n import I18N, T
 
+# = __init__.PROPOSAL_LABELS (French; T() at use)
+PROPOSAL_LABELS = {"flow": "Débit max", "balance": "Compromis", "quality": "Qualité"}
+
 W, H = 620, 260
 ML, MR, MT, MB = 64, 16, 46, 44
-COLORS = ["#2a6fdb", "#d1495b", "#2e933c", "#e09f3e", "#7b4fa0"]
+COLORS = ["#2a6fdb", "#d1495b", "#2e933c", "#e09f3e", "#7b4fa0", "#1b9aaa", "#8c5a3c",
+          "#5c6b73"]
 
 
 def _finite(vals):
@@ -332,6 +336,134 @@ def build_flow_html(res, meta, t, force):
     if res.notes:
         parts.append("<h2 style='font-size:16px'>Notes</h2><ul>%s</ul>" % "".join(
             "<li>%s</li>" % html.escape(n) for n in res.notes))
+    parts.append(T("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
+                 "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>"))
+    return "\n".join(parts)
+
+
+def group_proposals(props):
+    """The proposals with the same temperature in one entry ("keys": all of
+    them, "why": each reason), in their order."""
+    out = []
+    for pr in props:
+        same = next((g for g in out if pr.get("temp") is not None and g.get("temp") is not None
+                     and abs(g["temp"] - pr["temp"]) < 0.5), None)
+        if same is None:
+            g = dict(pr)
+            g["keys"] = [pr["key"]]
+            out.append(g)
+        else:
+            same["keys"].append(pr["key"])
+            same["why"] = "%s ; %s" % (same.get("why", ""), pr.get("why", ""))
+    return out
+
+
+def build_temps_html(data):
+    """The report of a whole INDX_FLOW_TEMPS series: the three proposals,
+    the table of temperatures and the curves of all of them together."""
+    rows = data.get("rows") or []
+    title = T("INDX températures - %s") % (data.get("filament") or "filament")
+
+    def f(v, fmt, dash="-"):
+        return fmt % v if isinstance(v, (int, float)) and math.isfinite(v) else dash
+
+    parts = ["<!DOCTYPE html><html lang='%s'><head><meta charset='utf-8'>" % I18N.language(),
+             "<title>%s</title>" % html.escape(title),
+             T("<style>body{font-family:sans-serif;max-width:680px;margin:auto;padding:12px;"
+             "color:#222}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #ddd}"
+             "th{background:#f3f3f3}table{border-collapse:collapse;font-size:13px}"
+             ".k{font-size:24px;font-weight:bold}.warn{color:#b00}.prop{display:flex;gap:10px;"
+             "flex-wrap:wrap}.prop div{flex:1 1 190px;border:1px solid #ccc;border-radius:6px;"
+             "padding:8px}.prop .on{border:2px solid #2a6fdb}.m{color:#666;font-size:12px}"
+             "</style></head><body>"),
+             "<h1 style='font-size:20px'>%s</h1>" % html.escape(title),
+             "<p>%s · %s °C%s</p>" % (
+                 html.escape(data.get("created", "")),
+                 ", ".join("%.0f" % r["temp"] for r in rows),
+                 T(" · débit visé %.1f mm³/s") % data["target"] if data.get("target") else "")]
+    props = group_proposals(data.get("proposals") or [])
+    if props:
+        parts.append(T("<h2 style='font-size:16px'>Propositions</h2><div class='prop'>"))
+        for pr in props:
+            on = pr.get("temp") is not None and data.get("applied") is not None \
+                and abs(pr["temp"] - data["applied"]) < 0.5
+            if pr.get("temp") is None:
+                body = "<p class='m'>%s</p>" % html.escape(pr.get("why", ""))
+            else:
+                body = (T("<span class='k'>%.0f °C</span><br>%s mm³/s, parois extérieures %s "
+                        "mm³/s<br><span class='m'>%s</span>")
+                        % (pr["temp"], ("&gt; %.1f" if pr.get("above_range") else "%.1f") % pr["max_flow"],
+                           f(pr.get("external"), "%.1f"), html.escape(pr.get("why", ""))))
+            parts.append("<div%s><b>%s</b>%s<br>%s</div>" % (
+                " class='on'" if on else "",
+                html.escape(" · ".join(T(PROPOSAL_LABELS.get(k, k)) for k in pr["keys"])),
+                T(" (dans le profil)") if on else "", body))
+        parts.append("</div>")
+        parts.append(T("<p class='m'>Le test ne voit que la fusion. Plus froid : détails plus "
+                     "nets, moins de coulures et de fils. Plus chaud : meilleure adhésion entre "
+                     "couches (important pour l'ABS et l'ASA), que ce test ne mesure pas.</p>"))
+
+    parts.append(T("<h2 style='font-size:16px'>Par température</h2><table><tr><th>°C</th>"
+                 "<th>conseillé</th><th>limite</th><th style='text-align:left'>signe</th><th>parois ext.</th>"
+                 "<th>arrêt</th><th>rapport</th></tr>"))
+    for r in rows:
+        if r.get("error"):
+            parts.append(T("<tr><td>%.0f</td><td colspan='6' style='text-align:left' "
+                         "class='warn'>non mesuré : %s</td></tr>") % (r["temp"], html.escape(r["error"])))
+            continue
+        stop = (T("coupure à %.1f") % r["cut_flow"]) if r.get("cut_flow") is not None \
+            else (T("arrêté") if r.get("stopped") else "")
+        parts.append("<tr><td>%.0f</td><td>%s</td><td>%s</td><td style='text-align:left'>%s</td>"
+                     "<td>%s</td><td class='warn'>%s</td><td>%s</td></tr>" % (
+                         r["temp"],
+                         (("&gt; %.1f" if r.get("above_range") else "%.1f") % r["max_flow"])
+                         if r.get("max_flow") is not None else "-",
+                         f(r.get("limit"), "%.1f"), html.escape(r.get("source") or ""),
+                         f(r.get("external"), "%.1f"), stop,
+                         "<a href='%s.html'>%s</a>" % (html.escape(r["result"]), T("voir"))
+                         if r.get("result") else ""))
+    parts.append("</table>")
+
+    ok = [r for r in rows if not r.get("error") and r.get("levels")]
+
+    def used(r, key, scale=1.0):
+        lv = r["levels"]
+        xs, ys = [], []
+        for i, q in enumerate(lv["flow"]):
+            v = lv[key][i]
+            if lv["used"][i] and v is not None:
+                xs.append(q)
+                ys.append(v * scale)
+        return xs, ys
+
+    if ok:
+        ser = [("%.0f °C" % r["temp"],) + used(r, "force_mean") + ("both",) for r in ok]
+        parts.append(svg_chart(T("Force de poussée selon le débit"), ser, T("débit (mm³/s)"),
+                               T("force (g)"), legend="bottom"))
+        cut = [r for r in ok if r.get("cut_flow") is not None]
+        parts.append(T("<p style='font-size:13px'>Plus la courbe est basse, plus le plastique "
+                     "coule facilement. Elle décroche vers le haut quand la hotend ne fond "
+                     "plus assez vite.%s</p>") % (
+                         T(" Les paliers à partir d'une coupure de chauffe sont retirés.") if cut else ""))
+        temps = [r["temp"] for r in ok]
+        parts.append(svg_chart(T("Débit conseillé selon la température"), [
+            (T("débit max conseillé"), temps, [r.get("max_flow") for r in ok], "both"),
+            (T("parois extérieures"), temps, [r.get("external") for r in ok], "both"),
+            (T("coupure de chauffe"), [r["temp"] for r in cut], [r["cut_flow"] for r in cut], "dots")],
+            "°C", "mm³/s", legend="bottom"))
+        parts.append(svg_chart(T("Instabilité de la force (écart-type par palier)"),
+                               [("%.0f °C" % r["temp"],) + used(r, "force_std") + ("both",) for r in ok],
+                               T("débit (mm³/s)"), "g"))
+        if any(any(v is not None for v in r["levels"]["power_mean"]) for r in ok):
+            parts.append(svg_chart(T("Puissance de chauffe"),
+                                   [("%.0f °C" % r["temp"],) + used(r, "power_mean", 100.0) + ("both",)
+                                    for r in ok], T("débit (mm³/s)"), "%", hline=100.0,
+                                   legend="bottom"))
+    for r in rows:
+        if r.get("notes"):
+            parts.append("<details><summary>%s</summary><ul>%s</ul></details>" % (
+                T("Notes à %.0f °C") % r["temp"],
+                "".join("<li>%s</li>" % html.escape(n) for n in r["notes"])))
     parts.append(T("<p style='font-size:12px;color:#666'>INDX_auto_PA, d'après le module "
                  "Max Flow de PrusaPATuner (CNC Kitchen). AGPL-3.0.</p></body></html>"))
     return "\n".join(parts)

@@ -904,3 +904,34 @@ def test_known_k_and_calibration(server, browser):
 
 def window_k(pg):
     return pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.pa.k")
+
+
+def test_temperature_series_and_its_proposals(server, browser):
+    """INDX_FLOW_TEMPS from Mesure libre: one series in Mesures, its
+    proposals, one of them put into the profile."""
+    errors = []
+    pg = _page(browser, server, errors)
+    before = pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temp")
+    _free(pg, "temps")
+    pg.fill("#dlg input[name=FILAMENT]", "PETG")
+    pg.fill("#dlg input[name=TEMPS]", "225,235")
+    pg.uncheck("#dlg input[name=APPLY]")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector("#dlg[open] #dlg-body code")
+    assert "INDX_FLOW_TEMPS FILAMENT=PETG TEMPS=225,235" in pg.inner_text("#dlg-body")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("document.querySelector('#res-detail').innerText.includes('Températures · PETG')", timeout=120000)
+    detail = pg.inner_text("#res-detail")
+    assert "Force de poussée selon le débit" in detail and "225" in detail and "235" in detail
+    assert pg.query_selector_all("#res-detail .proposal")
+    assert "°C" in pg.inner_text(".res-item[aria-current=true] .badge")
+    assert pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temp") == before
+    # the list's filter has the series
+    pg.click(".res-filter .seg-btn[data-kind=flow_temps]")
+    assert all("°C" in it.inner_text() for it in pg.query_selector_all(".res-item"))
+    pg.click("#res-detail .proposal button:has-text('Mettre dans le profil')")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("[225, 235].indexOf(window.IAP.state.indx_auto_pa.profiles.PETG.temp) >= 0", timeout=8000)
+    pg.wait_for_selector("#res-detail .proposal.on")
+    pg.click(".res-filter .seg-btn[data-kind=all]")
+    assert not errors, errors

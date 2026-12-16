@@ -710,10 +710,24 @@ Plus la buse est chaude, plus le plastique fond vite : le débit max monte,
 mais de moins en moins. Au-delà, la chaleur en plus coûte en détails, en
 surplombs et en suintement. `INDX_FLOW_TEMPS` mesure le débit max à
 plusieurs températures (une mesure `INDX_MAX_FLOW` complète à chacune, de la
-plus froide à la plus chaude) et propose :
+plus froide à la plus chaude) et en retient une :
 
 * avec `TARGET=` (mm³/s) : la plus basse qui donne ce débit ;
 * sans : la plus basse à moins de 10 % du meilleur débit mesuré.
+
+À la fin, il propose aussi trois températures, pour choisir selon ce qui
+compte pour la pièce (le test ne voit que la fusion : plus froid, des
+détails plus nets et moins de fils ; plus chaud, de meilleures liaisons
+entre couches, que la cellule de charge ne mesure pas) :
+
+| Proposition | Température |
+|---|---|
+| **Débit max** | celle qui donne le plus haut débit (la plus froide en cas d'égalité) |
+| **Compromis** | la plus basse à moins de 10 % du meilleur débit |
+| **Qualité** | avec `TARGET=`, la plus basse qui donne ce débit ; sans, la plus basse à moins de 20 % du meilleur débit |
+
+Quand plusieurs propositions tombent sur la même température, elles ne
+font qu'une.
 
 ```
 INDX_FLOW_TEMPS                                   # TEMP-10 à TEMP+10 par 5 °C
@@ -731,8 +745,30 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # puis le K à la température
 
 Les autres paramètres d'`INDX_MAX_FLOW` (`MIN=`, `MAX=`, `STEP=`...) passent
 à chaque mesure. Compte environ une minute par température, plus la chauffe,
-et autant de filament qu'`INDX_MAX_FLOW` à chaque fois. Chaque mesure garde
-son rapport dans la page Mesures.
+et autant de filament qu'`INDX_MAX_FLOW` à chaque fois.
+
+**Un rapport pour toute la série** : `temps_<filament>_<date>` (`.html`,
+`.csv`, `.json`), en plus du rapport de chaque température. Il donne les
+trois propositions, le tableau des températures (débit conseillé, limite et
+signe qui l'a donnée, parois extérieures, coupure de chauffe éventuelle,
+lien vers chaque mesure), la force selon le débit pour toutes les
+températures sur un même graphique, le débit conseillé selon la
+température, l'écart-type, la puissance de chauffe et les notes de chaque
+mesure. Un palier pendant lequel la chauffe s'est coupée (ou à partir
+duquel elle est restée coupée) est retiré des courbes : la force y vient
+de la buse qui refroidit, pas de la fusion. Le `.csv` contient tous les
+paliers de toutes les températures, avec une colonne `used` (0 pour ces
+paliers retirés).
+
+Pour mettre une autre proposition dans le profil, sans refaire le test :
+
+```
+INDX_FLOW_TEMPS_USE ID=temps_ABS_20261216-210931 TEMP=250
+```
+
+La température devient celle du profil, avec le débit max et la limite des
+parois extérieures mesurés à cette température. Dans l'interface, c'est le
+bouton **Mettre dans le profil** de la proposition.
 
 Le K dépend de la température : après un changement, mesure-le à nouveau
 (`PA=1`, ou l'étape **Pressure advance** du filament).
@@ -1303,6 +1339,20 @@ filament. Le navigateur s'en souvient.
 * dans les détails : les signes de limite, l'écart-type, la température et
   la puissance de chauffe, la capture complète et le tableau par palier.
 
+**Températures** (une série `INDX_FLOW_TEMPS`) :
+* les trois propositions (**Débit max**, **Compromis**, **Qualité**), avec
+  leur débit, leurs parois extérieures et la raison du choix. Celle qui est
+  dans le profil est encadrée ; les autres ont un bouton **Mettre dans le
+  profil** ;
+* la force selon le débit, une courbe par température, et le tableau des
+  températures, avec **voir** pour ouvrir la mesure de chacune ;
+* dans les détails : le débit conseillé selon la température (avec les
+  coupures de chauffe), l'écart-type, la puissance de chauffe, l'écart de
+  la buse à sa consigne et les notes de chaque température.
+
+L'étape **Choisir la température** d'un filament a un bouton **Voir la
+série et ses propositions**.
+
 **Rétraction :**
 * la rétraction conseillée, le débit et la vitesse de la mesure, la
   pression restante selon la longueur (juste après l'arrêt et en fin de
@@ -1331,8 +1381,8 @@ pour un essai ou un filament sans profil : **Températures**
 * Les champs vides prennent les valeurs par défaut, affichées en gris
   (celles de l'INDX Suite ou de `[indx_auto_pa]`).
 * **Continuer** montre la commande exacte avant de lancer ; à la fin, la
-  page ouvre la nouvelle mesure (un test des températures : sa dernière
-  mesure de débit max).
+  page ouvre la nouvelle mesure (un test des températures : le rapport de
+  la série).
 
 Les boutons qui lancent quelque chose sont grisés tant qu'une mesure ou une
 impression est en cours.
@@ -1813,7 +1863,8 @@ l'attente surveille.
 | `INDX_PA_MODEL [FLOWS=] ...` | K à plusieurs débits, pour le pressure advance adaptatif d'Orca ([détails](#pa-selon-le-débit-indx_pa_model)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compare les réglages d'Orca d'un G-code ou d'un profil Orca aux mesures ([détails](#vérifier-les-réglages-dorca)) |
-| `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
+| `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, un rapport pour la série et trois propositions ([détails](#tester-les-températures-indx_flow_temps)) |
+| `INDX_FLOW_TEMPS_USE ID= TEMP=` | met dans le profil une température d'une série, avec son débit max |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | attend que l'enceinte atteigne la température du matériau ([détails](#attente-de-lenceinte-indx_chamber_soak)), avec `[indx_chamber_soak]` |
@@ -1977,7 +2028,8 @@ pour un débit max.
 
 Les autres commandes écrivent aussi leurs mesures dans ce dossier :
 `retract_<filament>_<T>C_<date>` (`.json`, `.csv`, `.npz`) pour la
-rétraction, `eddy_check_<date>.csv` pour le scanner. Le sous-dossier
+rétraction, `temps_<filament>_<date>` (`.json`, `.csv`, `.html`) pour une
+série `INDX_FLOW_TEMPS`, `eddy_check_<date>.csv` pour le scanner. Le sous-dossier
 `orca/` garde les profils Orca glissés dans l'interface pour être comparés ;
 `orca_start.gcode` et `orca_end.gcode`, le démarrage et la fin collés pour le
 test de flow ratio. Le test lui-même est dans le dossier des G-code :
@@ -2212,13 +2264,13 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
 | `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, marque et plage du fabricant, flow ratio, conservés après un redémarrage, jamais supprimés avec les anciennes mesures, buse gardée par profil (une mesure avec une autre buse est signalée), rétraction saisie (`RETRACT=`) |
-| `test_retract_temps.py` | rétraction sur une buse simulée (pression, aspiration), choix de la température, une mesure de débit par température, températures gardées dans la plage du fabricant |
+| `test_retract_temps.py` | rétraction sur une buse simulée (pression, aspiration), choix de la température, une mesure de débit par température, rapport de la série et ses trois propositions, `INDX_FLOW_TEMPS_USE`, températures gardées dans la plage du fabricant |
 | `test_eddy_check.py` | diagnostic du scanner : signal propre, buse qui touche, saut passager, signal faible loin du plateau, bruit, données manquantes ; `SAVE=1` : pas relus, table au format de Kalico |
 | `test_chamber_soak.py` | attente de l'enceinte sur une horloge simulée : cible atteinte, plafond, limite de temps, fichier pour passer, impression annulée, ventilateur |
 | `test_check.py` | lecture du bloc de réglages d'un G-code Orca et d'un profil Orca, comparaison aux mesures, matériau du fichier différent de celui chargé, `STOP=1` |
 | `test_heatsink.py` | plafond de vitesse, seuil `on_temp`, règles de Kalico gardées, détection de blocage, protection de la carte, contre une copie du ventilateur de Kalico |
 | `test_config.py` | options documentées connues du module, déclaration d'extension conforme aux règles de l'INDX Suite, aucune valeur coupée par un `;` ou un `#`, macros qui se compilent comme dans Klipper |
-| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : pages et navigation (adresse, retour), accueil (filament sur la tête, à faire, dernières mesures), page d'un filament (liste, recherche, profil créé, valeurs, mesures, buse et mesure à refaire, export Orca), étapes (états, chargement confirmé, étape passée, mesure lancée depuis son formulaire, reprise après rechargement), test de flow ratio (démarrage collé, impression, choix du bloc, G-code de la page Orca), mesures (liste, courbes, détails repliés, comparaison, curseur de K, filtres, rétraction), mesure libre de chaque type, page Imprimante, recherche de marque, vérification Orca, attente de l'enceinte, FR/EN, thème clair, sombre et comme Mainsail (couleur principale lisible), mise en page sur téléphone |
+| `test_web.py` | l'interface dans un vrai navigateur contre le faux Moonraker : pages et navigation (adresse, retour), accueil (filament sur la tête, à faire, dernières mesures), page d'un filament (liste, recherche, profil créé, valeurs, mesures, buse et mesure à refaire, export Orca), étapes (états, chargement confirmé, étape passée, mesure lancée depuis son formulaire, reprise après rechargement), test de flow ratio (démarrage collé, impression, choix du bloc, G-code de la page Orca), mesures (liste, courbes, détails repliés, comparaison, curseur de K, filtres, rétraction, série de températures et ses propositions), mesure libre de chaque type, page Imprimante, recherche de marque, vérification Orca, attente de l'enceinte, FR/EN, thème clair, sombre et comme Mainsail (couleur principale lisible), mise en page sur téléphone |
 | `test_i18n.py` | chaque texte français du code a sa traduction, avec les mêmes `%s` / `%d` ; `INDX_AUTO_PA_LANGUAGE`, option `language:` et messages en anglais |
 | `test_flowtest.py` | test de flow ratio : règle d'extrusion contre une vraie ligne d'Orca, rendu du démarrage d'Orca (`[var]`, `{var[i]}`, `{if}`), plateau, chaque ligne de chaque bloc à son flow ratio, vitesses sous le débit max, objets avant le démarrage, commande (`PRINT=1`, `PICK=`, démarrage collé, `INFO=1`, erreurs) |
 | `test_demo.py` | `tests/demo_server.py` avec `numpy` et `aiohttp` bloqués : fichiers de la page, exemples, websocket, commandes, envoi de fichier (multipart sans `cgi`), message clair pour une mesure sans `numpy`, pas d'accès hors des dossiers servis |

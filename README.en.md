@@ -699,10 +699,23 @@ The hotter the nozzle, the faster the plastic melts: the max flow rises,
 but less and less. Beyond that, the extra heat costs detail, overhangs and
 oozing. `INDX_FLOW_TEMPS` measures the max flow at several temperatures (a
 full `INDX_MAX_FLOW` at each one, from the coldest to the hottest) and
-proposes:
+keeps one:
 
 * with `TARGET=` (mm³/s): the lowest one that gives this flow;
 * without: the lowest one within 10 % of the best measured flow.
+
+At the end it also proposes three temperatures, so you can choose by what
+matters for the part (the test only sees melting: cooler gives sharper
+detail and less stringing; hotter gives stronger bonds between layers,
+which the load cell does not measure):
+
+| Proposal | Temperature |
+|---|---|
+| **Max flow** | the one with the highest flow (the coolest on a tie) |
+| **Balance** | the lowest one within 10 % of the best flow |
+| **Quality** | with `TARGET=`, the lowest one that gives this flow; without, the lowest one within 20 % of the best flow |
+
+When several proposals land on the same temperature, they become one.
 
 ```
 INDX_FLOW_TEMPS                                   # TEMP-10 to TEMP+10 in 5 °C steps
@@ -720,8 +733,28 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # then K at the chosen tempera
 
 The other `INDX_MAX_FLOW` parameters (`MIN=`, `MAX=`, `STEP=`...) are passed
 to each measurement. Count about one minute per temperature, plus heating,
-and as much filament as `INDX_MAX_FLOW` each time. Each measurement keeps
-its report in the Measurements page.
+and as much filament as `INDX_MAX_FLOW` each time.
+
+**One report for the whole series**: `temps_<filament>_<date>` (`.html`,
+`.csv`, `.json`), on top of each temperature's own report. It gives the
+three proposals, the table of temperatures (recommended flow, limit and the
+sign that gave it, outer walls, any heater cut, a link to each measurement),
+the force against flow for every temperature on one chart, the recommended
+flow against temperature, the standard deviation, the heater power and the
+notes of each measurement. A level during which the heater cut out (or from
+which it stayed off) is left out of the curves: the force there comes from
+the nozzle cooling down, not from melting. The `.csv` holds every level of
+every temperature, with a `used` column (0 for those left-out levels).
+
+To put another proposal into the profile without running the test again:
+
+```
+INDX_FLOW_TEMPS_USE ID=temps_ABS_20261216-210931 TEMP=250
+```
+
+That temperature becomes the profile's, with the max flow and the outer
+wall limit measured at it. In the interface, it is the proposal's **Put into
+the profile** button.
 
 K depends on the temperature: after a change, measure it again (`PA=1`,
 or the filament's **Pressure advance** step).
@@ -1286,6 +1319,19 @@ filament. The browser remembers them.
 * in the details: the limit signs, the standard deviation, the temperature
   and the heater power, the full capture and the per-step table.
 
+**Temperatures** (an `INDX_FLOW_TEMPS` series):
+* the three proposals (**Max flow**, **Balance**, **Quality**), with their
+  flow, their outer walls and why they were picked. The one in the profile
+  is outlined; the others have a **Put into the profile** button;
+* the force against flow, one curve per temperature, and the table of
+  temperatures, with **view** to open each one's measurement;
+* in the details: the recommended flow against temperature (with the heater
+  cuts), the standard deviation, the heater power, the nozzle's offset from
+  its target and the notes of each temperature.
+
+A filament's **Choose the temperature** step has a **View the series and its
+proposals** button.
+
 **Retraction:**
 * the recommended retraction, the flow and speed of the measurement, the
   pressure left against the length (right after the stop and at the end of
@@ -1314,8 +1360,8 @@ trial or a filament without a profile: **Temperatures**
 * Empty fields take the defaults, shown in grey (those of the INDX Suite or
   of `[indx_auto_pa]`).
 * **Continue** shows the exact command before starting; at the end, the
-  page opens the new measurement (for a temperature test: its last max flow
-  measurement).
+  page opens the new measurement (for a temperature test: the series
+  report).
 
 The buttons that start something are greyed out while a measurement or a
 print is running.
@@ -1788,7 +1834,8 @@ a file (`config/indx_auto_pa/chamber_skip`) that the wait watches.
 | `INDX_PA_MODEL [FLOWS=] ...` | K at several flows, for Orca's adaptive pressure advance ([details](#pa-against-flow-indx_pa_model)) |
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | lists, creates, edits or deletes a profile ([details](#managing-profiles), [brand](#filament-brand-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compares Orca's settings of a G-code or an Orca profile with the measurements ([details](#checking-orcas-settings)) |
-| `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | max flow at several temperatures, proposes the lowest one that is enough ([details](#testing-temperatures-indx_flow_temps)) |
+| `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | max flow at several temperatures, one report for the series and three proposals ([details](#testing-temperatures-indx_flow_temps)) |
+| `INDX_FLOW_TEMPS_USE ID= TEMP=` | puts a temperature from a series into the profile, with its max flow |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | the retraction that relieves the pressure in the nozzle ([details](#measuring-retraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | says why the scanner calibration fails; with `SAVE=1`, does it, reading spoiled steps again ([details](#checking-the-scanner-indx_eddy_check)), with `[indx_eddy_check]` |
 | `INDX_CHAMBER_SOAK [MATERIAL=] [TARGET=] [TIMEOUT=] [FAN=]` | waits until the chamber reaches the material's temperature ([details](#chamber-soak-indx_chamber_soak)), with `[indx_chamber_soak]` |
@@ -1954,7 +2001,8 @@ a max flow.
 
 The other commands also write their measurements in this folder:
 `retract_<filament>_<T>C_<date>` (`.json`, `.csv`, `.npz`) for retraction,
-`eddy_check_<date>.csv` for the scanner. The `orca/` subfolder keeps the
+`temps_<filament>_<date>` (`.json`, `.csv`, `.html`) for an `INDX_FLOW_TEMPS`
+series, `eddy_check_<date>.csv` for the scanner. The `orca/` subfolder keeps the
 Orca profiles dropped in the interface to be compared; `orca_start.gcode`
 and `orca_end.gcode`, the start and end pasted for the flow ratio test. The
 test itself is in the G-code folder: `indx_flow_ratio_<filament>.gcode`.
@@ -2193,13 +2241,13 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 | `test_module.py` | the whole `INDX_AUTO_PA` on a fake Klippy (`fake_klippy.py`): PA put back as before, K never 0 during the sweep, fan and acceleration restored, files written, INDX Suite settings |
 | `test_flow.py` | melting limit at 15, 22 or 26 mm³/s found within -1.5 and +4.5 mm³/s, heater sign, "no limit", curve fit, the whole `INDX_MAX_FLOW` |
 | `test_profiles.py` | profiles: saved after a measurement, filament and temperature taken from the INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, brand and manufacturer's range, flow ratio, kept after a restart, never deleted with old measurements, nozzle kept per profile (a measurement with another nozzle is flagged), retraction typed in (`RETRACT=`) |
-| `test_retract_temps.py` | retraction on a simulated nozzle (pressure, suck-back), temperature choice, one flow measurement per temperature, temperatures kept inside the manufacturer's range |
+| `test_retract_temps.py` | retraction on a simulated nozzle (pressure, suck-back), temperature choice, one flow measurement per temperature, the series report and its three proposals, `INDX_FLOW_TEMPS_USE`, temperatures kept inside the manufacturer's range |
 | `test_check.py` | reading the settings block of an Orca G-code and an Orca profile, comparison with the measurements, file material different from the loaded one, `STOP=1` |
 | `test_chamber_soak.py` | chamber soak on a simulated clock: target reached, plateau, time limit, skip file, cancelled print, fan |
 | `test_eddy_check.py` | scanner diagnosis: clean signal, touching nozzle, passing jump, weak signal far from the bed, noise, missing data; `SAVE=1`: steps read again, table in Kalico's format |
 | `test_heatsink.py` | speed cap, `on_temp` threshold, Kalico's rules kept, stuck detection, board protection, against a copy of Kalico's fan |
 | `test_config.py` | documented options known to the module, extension declaration following the INDX Suite's rules, no value cut by a `;` or a `#`, macros that compile as in Klipper |
-| `test_web.py` | the interface in a real browser against the fake Moonraker: pages and navigation (address, back), home (filament on the head, to do, latest measurements), a filament's page (list, search, profile created, values, measurements, nozzle and measurement to redo, Orca export), steps (states, load confirmed, step skipped, measurement started from its form, resumed after a reload), flow ratio test (pasted start, print, block picked, G-code of the Orca page), measurements (list, curves, folded details, comparison, K slider, filters, retraction), free measurement of every kind, Printer page, brand search, Orca check, chamber soak, FR/EN, light, dark and like-Mainsail theme (readable primary colour), phone layout |
+| `test_web.py` | the interface in a real browser against the fake Moonraker: pages and navigation (address, back), home (filament on the head, to do, latest measurements), a filament's page (list, search, profile created, values, measurements, nozzle and measurement to redo, Orca export), steps (states, load confirmed, step skipped, measurement started from its form, resumed after a reload), flow ratio test (pasted start, print, block picked, G-code of the Orca page), measurements (list, curves, folded details, comparison, K slider, filters, retraction, temperature series and its proposals), free measurement of every kind, Printer page, brand search, Orca check, chamber soak, FR/EN, light, dark and like-Mainsail theme (readable primary colour), phone layout |
 | `test_i18n.py` | every French text of the code has its translation, with the same `%s` / `%d`; `INDX_AUTO_PA_LANGUAGE`, the `language:` option and messages in English |
 | `test_flowtest.py` | flow ratio test: extrusion rule against a real Orca line, rendering of Orca's start (`[var]`, `{var[i]}`, `{if}`), bed, every line of every block at its flow ratio, speeds under the max flow, objects before the start, command (`PRINT=1`, `PICK=`, pasted start, `INFO=1`, errors) |
 | `test_demo.py` | `tests/demo_server.py` with `numpy` and `aiohttp` blocked: page files, samples, websocket, commands, file upload (multipart without `cgi`), a clear message for a measurement without `numpy`, no access outside the served folders |

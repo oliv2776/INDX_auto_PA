@@ -151,6 +151,7 @@ class Sim:
               "INDX_FLOW_RATIO_TEST": self.mod.cmd_INDX_FLOW_RATIO_TEST,
               "INDX_RETRACT_TEST": self.mod.cmd_INDX_RETRACT_TEST,
               "INDX_FLOW_TEMPS": self.mod.cmd_INDX_FLOW_TEMPS,
+              "INDX_FLOW_TEMPS_USE": self.mod.cmd_INDX_FLOW_TEMPS_USE,
               "INDX_PA_MODEL": self.mod.cmd_INDX_PA_MODEL,
               "INDX_AUTO_PA_CALIBRATE": self.mod.cmd_INDX_AUTO_PA_CALIBRATE,
               "INDX_AUTO_PA_REANALYSE": self.mod.cmd_INDX_AUTO_PA_REANALYSE}.get(cmd)

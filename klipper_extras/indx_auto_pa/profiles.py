@@ -247,6 +247,29 @@ class ProfileStore:
         self.save()
         return p
 
+    def set_temps_result(self, name, result):
+        """The INDX_FLOW_TEMPS series report the profile's temperatures come from."""
+        p = self.get(name)
+        if p is None or not p.get("temps"):
+            return None
+        p["temps"]["result"] = result
+        self.save()
+        return p
+
+    def use_temp(self, name, temp, result=None, material=None):
+        """A temperature picked from an INDX_FLOW_TEMPS series becomes the
+        profile's temperature (and the series' chosen one)."""
+        p = self._entry(name, material)
+        tt = p.get("temps")
+        if tt is not None and (result is None or tt.get("result") in (None, result)):
+            tt["chosen"] = temp
+            if result:
+                tt["result"] = result
+        p["temp"] = temp
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def set_brand(self, name, material=None, **fields):
         """The filament's brand and the manufacturer's data, from the Open
         Filament Database (picked in the web page) or typed: brand, product,

@@ -26,7 +26,9 @@
     homing: tx("Prise d'origine"), moving: tx('Déplacement au-dessus du plateau'), heating: tx('Chauffe'),
     sweep: tx('Balayage du pressure advance'), flow: tx('Paliers de débit'), analysis: tx('Analyse des mesures')
   };
-  var COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
+  var COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
+  // the temperatures proposed after INDX_FLOW_TEMPS (= PROPOSAL_LABELS)
+  var PROPOSALS = { flow: tx('Débit max'), balance: tx('Compromis'), quality: tx('Qualité') };
 
   var st = { indx_auto_pa: null, extruder: {}, print_stats: {}, webhooks: {} };
   var results = [];            // summaries, newest first
@@ -304,7 +306,7 @@
   function num_(a) { return Object.assign({ type: 'number' }, a); }
   var TEMP_F = ['TEMP', tx('Température (°C)'), num_({ min: 150, max: 350, step: 1 })];
   var KINDS = {
-    temps: { cmd: 'INDX_FLOW_TEMPS', want: 'max_flow', title: tx('Températures'),
+    temps: { cmd: 'INDX_FLOW_TEMPS', want: 'flow_temps', title: tx('Températures'),
       fields: [['TEMP', tx('Température centrale (°C)'), num_({ min: 150, max: 350, step: 1 })],
         ['TEMPS', tx('Températures (°C)'), { placeholder: '240,245,250', pattern: '^\\s*\\d{3}(\\s*,\\s*\\d{3})*\\s*$', title: tx('ex. 240,245,250') }],
         ['TARGET', tx('Débit voulu (mm³/s)'), num_({ min: 1, max: 80, step: 0.5 })]],
@@ -596,8 +598,8 @@
   }
 
   // --------------------------------------------------------------- results
-  function kindOf(r) { return r.kind === 'max_flow' || r.kind === 'retract' ? r.kind : 'pressure_advance'; }
-  var KIND_BADGE = { pressure_advance: 'PA', max_flow: tx('Débit'), retract: tx('Rétr.') };
+  function kindOf(r) { return r.kind === 'max_flow' || r.kind === 'retract' || r.kind === 'flow_temps' ? r.kind : 'pressure_advance'; }
+  var KIND_BADGE = { pressure_advance: 'PA', max_flow: tx('Débit'), retract: tx('Rétr.'), flow_temps: '°C' };
 
   function loadResults() {
     if (!mr.connected) return Promise.resolve();
@@ -619,7 +621,7 @@
     }).then(function (list) {
       // PA, max flow and retraction measurements
       results = (list || []).filter(function (r) {
-        return r && (!r.kind || r.kind === 'pressure_advance' || r.kind === 'max_flow' || r.kind === 'retract');
+        return r && (!r.kind || r.kind === 'pressure_advance' || r.kind === 'max_flow' || r.kind === 'retract' || r.kind === 'flow_temps');
       }).sort(function (a, b) {
         return String(b.created || '').localeCompare(String(a.created || ''));
       });
@@ -640,6 +642,10 @@
   }
 
   function label(r) {
+    if (kindOf(r) === 'flow_temps') {
+      var ts = (r.temps || []).map(function (t) { return Math.round(t); });
+      return (r.filament || tx('sans nom')) + ' ' + (ts.length ? ts[0] + '–' + ts[ts.length - 1] : '?') + ' °C';
+    }
     return (r.filament || tx('sans nom')) + ' ' + Math.round(r.temp || 0) + ' °C';
   }
   function dateOf(r) {
@@ -650,6 +656,10 @@
   function mainValue(r) {
     if (kindOf(r) === 'retract') return r.recommended != null ? (r.above_range ? '> ' : '') + num(r.recommended, 2) + ' mm' : '–';
     if (kindOf(r) === 'max_flow') return r.above_range ? '> ' + num(r.max_flow, 1) : num(r.max_flow, 1) + ' mm³/s';
+    if (kindOf(r) === 'flow_temps') {
+      var tk = r.applied != null ? r.applied : r.chosen;
+      return tk != null ? Math.round(tk) + ' °C' : '–';
+    }
     return r.k_opt != null ? 'K ' + num(r.k_opt, 4) : tx('pas de K');
   }
 
@@ -676,10 +686,10 @@
     renderDetail();
   }
   function filterBar() {
-    var n = { '': results.length, pressure_advance: 0, max_flow: 0, retract: 0 };
+    var n = { '': results.length, pressure_advance: 0, max_flow: 0, retract: 0, flow_temps: 0 };
     results.forEach(function (r) { n[kindOf(r)]++; });
     var chips = h('div', { 'class': 'seg', role: 'group', 'aria-label': tx('Type de mesure') },
-      [['', tx('Tout')], ['pressure_advance', 'PA'], ['max_flow', tx('Débit')], ['retract', tx('Rétraction')]].filter(function (c) {
+      [['', tx('Tout')], ['pressure_advance', 'PA'], ['max_flow', tx('Débit')], ['flow_temps', tx('Températures')], ['retract', tx('Rétraction')]].filter(function (c) {
         return !c[0] || n[c[0]] || resFilter.kind === c[0];
       }).map(function (c) {
         return h('button', { type: 'button', 'class': 'seg-btn', 'data-kind': c[0] || 'all',
@@ -717,7 +727,7 @@
     var selR = results.filter(function (r) { return r.id === selected; })[0];
     vis.forEach(function (r) {
       var isSel = r.id === selected;
-      var sameKind = selR && kindOf(selR) === kindOf(r);
+      var sameKind = selR && kindOf(selR) === kindOf(r) && kindOf(r) !== 'flow_temps';
       var cmp = null;
       if (!isSel && sameKind) {
         var nCmp = Object.keys(compare).length;
@@ -785,7 +795,9 @@
   }
 
   function deleteResult(r) {
-    ask(tx('Supprimer cette mesure ?'), [label(r) + ', ' + dateOf(r) + tx('. Les fichiers json, csv, html et npz sont supprimés.')],
+    ask(tx('Supprimer cette mesure ?'), [label(r) + ', ' + dateOf(r) + (kindOf(r) === 'flow_temps'
+      ? tx('. Le rapport de la série est supprimé ; les mesures de chaque température restent.')
+      : tx('. Les fichiers json, csv, html et npz sont supprimés.'))],
       tx('Supprimer'), true).then(function (ok) {
       if (!ok) return;
       Promise.all(['json', 'csv', 'html', 'npz'].map(function (ext) {
@@ -810,6 +822,7 @@
     }
     var others = results.filter(function (x) { return compare[x.id]; });
     if (kindOf(r) === 'max_flow') renderFlow(box, r, others);
+    else if (kindOf(r) === 'flow_temps') renderTemps(box, r);
     else if (kindOf(r) === 'retract') renderRetract(box, r, others);
     else renderPa(box, r, others);
   }
@@ -1155,6 +1168,123 @@
         h('td', { text: (c.power_mean || [])[i] != null ? num(100 * c.power_mean[i], 0) : '–' })]));
     });
     grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: tx('Par palier') }), h('div', { 'class': 'table-wrap' }, [tb])]));
+    updateIdleButtons();
+  }
+
+  // ----------------------------------------------- temperature series detail
+  // the proposals with the same temperature together (= report.group_proposals)
+  function groupProposals(props) {
+    var out = [];
+    (props || []).forEach(function (p) {
+      var g = p.temp != null ? out.filter(function (x) { return x.temp != null && Math.abs(x.temp - p.temp) < 0.5; })[0] : null;
+      if (g) { g.keys.push(p.key); g.whys.push(p.why); }
+      else out.push(Object.assign({}, p, { keys: [p.key], whys: [p.why] }));
+    });
+    return out;
+  }
+  function useTemp(r, t) {
+    var name = cleanName(r.profile);
+    ask(tx('Mettre ') + Math.round(t) + tx(' °C dans le profil ') + name + tx(' ?'),
+      [tx('La température du profil et le débit max mesuré à cette température sont remplacés. Le K se mesure ensuite à cette température.')], tx('Enregistrer'))
+      .then(function (ok) {
+        if (!ok) return;
+        mr.gcode('INDX_FLOW_TEMPS_USE ID=' + r.id + ' TEMP=' + Math.round(t))
+          .then(function () { toast(tx('Profil ') + name + ' : ' + Math.round(t) + ' °C'); delete cache[r._file]; loadResults(); })
+          .catch(function (e) { toast(e.message, true); });
+      });
+  }
+  function renderTemps(box, r) {
+    var rows = r.rows || [];
+    var ok = rows.filter(function (x) { return !x.error && x.levels; });
+    var name = cleanName(r.profile);
+    var prof = name ? profiles()[name] : null;
+    var inProfile = prof && prof.temp != null ? prof.temp : r.applied;
+    var dc = detailCard(box, tx('Températures · ') + (r.filament || tx('sans nom')) + ' · ' + dateOf(r) + (r.tool != null && r.tool >= 0 ? ' · T' + r.tool : ''));
+    var body = dc.body;
+    body.appendChild(h('div', { 'class': 'detail-head' }, [
+      h('div', {}, [h('div', { 'class': 'muted small', text: rows.map(function (x) { return Math.round(x.temp); }).join(', ') + ' °C' +
+        (r.target ? tx(' · débit visé ') + num(r.target, 1) + ' mm³/s' : '') })]),
+      h('div', { 'class': 'actions' }, [fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'), delBtn(r)])
+    ]));
+    var grid = h('div', { 'class': 'proposals' });
+    groupProposals(r.proposals).forEach(function (p) {
+      var on = p.temp != null && inProfile != null && Math.abs(p.temp - inProfile) < 0.5;
+      var btn = null;
+      if (p.temp != null && name && !on) {
+        btn = h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('Mettre dans le profil'),
+          onclick: function () { useTemp(r, p.temp); } });
+      }
+      grid.appendChild(h('div', { 'class': 'proposal' + (on ? ' on' : '') }, [
+        h('div', { 'class': 'p-title', text: p.keys.map(function (k) { return PROPOSALS[k] || k; }).join(' · ') }),
+        p.temp != null ? h('div', { 'class': 'p-temp', text: Math.round(p.temp) + ' °C' }) : null,
+        p.temp != null ? h('div', { 'class': 'small', text: (p.above_range ? '> ' : '') + num(p.max_flow, 1) + tx(' mm³/s, parois extérieures ') +
+          (p.external != null ? num(p.external, 1) : '–') + ' mm³/s' }) : null,
+        h('div', { 'class': 'muted small', text: p.whys.map(function (w) { return tx(w); }).join(' ; ') }),
+        on ? h('span', { 'class': 'chip ok', text: tx('dans le profil') }) : null,
+        btn ? h('div', { 'class': 'actions' }, [btn]) : null
+      ]));
+    });
+    body.appendChild(grid);
+    body.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:8px', text: tx('Le test ne voit que la fusion. Plus froid : détails plus nets, moins de coulures et de fils. Plus chaud : meilleure adhésion entre couches (important pour l\'ABS et l\'ASA), que ce test ne mesure pas.') }));
+
+    function used(x, key, scale) {
+      var lv = x.levels, xs = [], ys = [];
+      (lv.flow || []).forEach(function (q, i) {
+        var v = (lv[key] || [])[i];
+        if ((lv.used || [])[i] !== false && v != null) { xs.push(q); ys.push(scale ? v * scale : v); }
+      });
+      return { x: xs, y: ys };
+    }
+    function ser(key, scale) {
+      return ok.map(function (x, i) { var u = used(x, key, scale); return { name: Math.round(x.temp) + ' °C', x: u.x, y: u.y, color: COLORS[i % COLORS.length], style: 'both' }; });
+    }
+    var main = h('div');
+    body.appendChild(main);
+    charts.push(new Chart(main, { title: tx('Force de poussée selon le débit'), xlabel: tx('débit (mm³/s)'), ylabel: tx('force (g)'), yunit: ' g',
+      series: ser('force_mean'), height: 290 }));
+    var cut = ok.filter(function (x) { return x.cut_flow != null; });
+    body.appendChild(h('p', { 'class': 'muted small', text: tx('Plus la courbe est basse, plus le plastique coule facilement. Elle décroche vers le haut quand la hotend ne fond plus assez vite.') +
+      (cut.length ? tx(' Les paliers à partir d\'une coupure de chauffe sont retirés.') : '') }));
+
+    var t = h('table', {}, [h('tr', {}, ['°C', tx('conseillé'), tx('limite'), tx('signe'), tx('parois ext.'), tx('arrêt'), ''].map(function (x) { return h('th', { text: x }); }))]);
+    rows.forEach(function (x) {
+      if (x.error) {
+        t.appendChild(h('tr', {}, [h('td', { text: Math.round(x.temp) }), h('td', { colspan: '6' }, [h('span', { 'class': 'warn', text: tx('non mesuré : ') + x.error })])]));
+        return;
+      }
+      var have = x.result && results.some(function (y) { return y.id === x.result; });
+      t.appendChild(h('tr', { 'class': inProfile != null && Math.abs(x.temp - inProfile) < 0.5 ? 'best' : null }, [
+        h('td', { text: Math.round(x.temp) }),
+        h('td', { text: x.max_flow != null ? (x.above_range ? '> ' : '') + num(x.max_flow, 1) : '–' }),
+        h('td', { text: x.limit != null ? num(x.limit, 1) : '–' }),
+        h('td', { text: tx(x.source || '') }),
+        h('td', { text: x.external != null ? num(x.external, 1) : '–' }),
+        h('td', {}, [x.cut_flow != null ? h('span', { 'class': 'warn', text: tx('coupure à ') + num(x.cut_flow, 1) }) : null]),
+        h('td', {}, [have ? h('button', { type: 'button', 'class': 'small text', text: tx('voir'), onclick: function () { showResult(x.result); } }) : null])]));
+    });
+    body.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:8px' }, [t]));
+
+    var tech = techBox(dc.card);
+    var g2 = h('div', { 'class': 'grid2' });
+    tech.appendChild(g2);
+    var temps = ok.map(function (x) { return x.temp; });
+    chartCard(g2, { title: tx('Débit conseillé selon la température'), xlabel: '°C', ylabel: 'mm³/s', yunit: ' mm³/s', xunit: ' °C',
+      series: [{ name: tx('débit max conseillé'), x: temps, y: ok.map(function (x) { return x.max_flow; }), color: COLORS[0], style: 'both' },
+        { name: tx('parois extérieures'), x: temps, y: ok.map(function (x) { return x.external; }), color: COLORS[1], style: 'both' }]
+        .concat(cut.length ? [{ name: tx('coupure de chauffe'), x: cut.map(function (x) { return x.temp; }), y: cut.map(function (x) { return x.cut_flow; }), color: COLORS[2], style: 'dots' }] : []) });
+    chartCard(g2, { title: tx('Instabilité de la force (écart-type par palier)'), xlabel: tx('débit (mm³/s)'), ylabel: 'g', yunit: ' g', series: ser('force_std'), yzero: true });
+    if (ok.some(function (x) { return (x.levels.power_mean || []).some(function (v) { return v != null; }); })) {
+      chartCard(g2, { title: tx('Puissance de chauffe'), xlabel: tx('débit (mm³/s)'), ylabel: '%', yunit: ' %', series: ser('power_mean', 100), hline: 100 });
+      chartCard(g2, { title: tx('Écart de la buse à sa consigne'), xlabel: tx('débit (mm³/s)'), ylabel: '°C', yunit: ' °C',
+        series: ok.map(function (x, i) { var u = used(x, 'temp_mean'); return { name: Math.round(x.temp) + ' °C', x: u.x, y: u.y.map(function (v) { return v - x.temp; }), color: COLORS[i % COLORS.length], style: 'both' }; }),
+        hline: 0 });
+    }
+    rows.forEach(function (x) {
+      if (!(x.notes || []).length) return;
+      var ul = h('ul', { 'class': 'notes' });
+      x.notes.forEach(function (n) { ul.appendChild(h('li', { text: tx(n) })); });
+      tech.appendChild(h('div', { 'class': 'sub-block' }, [h('div', { 'class': 'sub-title', text: tx('Notes à ') + Math.round(x.temp) + ' °C' }), ul]));
+    });
     updateIdleButtons();
   }
 
@@ -1955,6 +2085,10 @@
       var t = autoTemp(name);
       body.appendChild(measureForm(x.id, { name: name, temp: p.temp || (t ? t[0] : null) }));
       if (x.id === 'pa') { body.appendChild(knownKBox(name, p)); body.appendChild(paModelBox(name, p)); }
+      var ts = x.id === 'temps' && p.temps && p.temps.result;
+      if (ts && results.some(function (r) { return r.id === ts; })) {
+        btn(tx('Voir la série et ses propositions'), function () { showResult(ts); });
+      }
       if (x.id === 'flow' && p.flow && p.flow.external != null) {
         body.appendChild(h('p', { 'class': 'small', style: 'margin-top:10px', text: outerWallText(p) }));
       }

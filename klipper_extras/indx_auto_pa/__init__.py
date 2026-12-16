@@ -193,6 +193,8 @@ class IndxAutoPA:
                                     desc=T(self.cmd_INDX_AUTO_PA_USE_help))
         self.gcode.register_command("INDX_FLOW_TEMPS", self.cmd_INDX_FLOW_TEMPS,
                                     desc=T(self.cmd_INDX_FLOW_TEMPS_help))
+        self.gcode.register_command("INDX_FLOW_TEMPS_USE", self.cmd_INDX_FLOW_TEMPS_USE,
+                                    desc=T(self.cmd_INDX_FLOW_TEMPS_USE_help))
         self.gcode.register_command("INDX_RETRACT_TEST", self.cmd_INDX_RETRACT_TEST,
                                     desc=T(self.cmd_INDX_RETRACT_TEST_help))
         self.gcode.register_command("INDX_AUTO_PA_LANGUAGE", self.cmd_INDX_AUTO_PA_LANGUAGE,
@@ -1608,13 +1610,22 @@ class IndxAutoPA:
         rows = []
         for temp in temps:
             over["TEMP"] = temp
-            row = {"temp": temp}
+            row = {"temp": temp, "tool": None}
             try:
                 res, meta, rid = self.cmd_INDX_MAX_FLOW(_Params(gcmd, over))
                 row.update({"max_flow": res.recommended_max_flow, "limit": res.limit_flow,
-                            "external": res.recommended_external,
+                            "external": res.recommended_external, "early_flow": res.early_flow,
                             "source": res.limit_source, "above_range": bool(res.above_range),
-                            "result": rid, "notes": list(res.notes)})
+                            "result": rid, "notes": list(res.notes),
+                            "stopped": meta.get("aborted"),
+                            "cut_flow": res.heater_flow if res.heater_cut else None,
+                            "fit": None if res.fit is None else {
+                                "a": res.fit.a, "b": res.fit.b, "c": res.fit.c,
+                                "r_squared": res.fit.r_squared},
+                            "levels": _series_levels(res)})
+                _mark_stop(row)
+                if row["tool"] is None:
+                    row["tool"] = meta.get("tool")
             except Exception as e:
                 try:
                     expected = isinstance(e, gcmd.error)
@@ -1646,11 +1657,23 @@ class IndxAutoPA:
             lines.append(T("  Ce choix ne regarde que la fusion : à vérifier sur une pièce (tenue "
                          "entre couches, surplombs, brillance). Le K se mesure à la température "
                          "retenue."))
+        proposals = propose_temps(rows, target)
+        if proposals:
+            lines.append(T("  Propositions :"))
+            for pr in proposals:
+                lines.append(T("    %s : %s") % (T(PROPOSAL_LABELS[pr["key"]]), (
+                    T("%.0f °C, %s mm³/s, parois extérieures %s mm³/s (%s)") % (
+                        pr["temp"], ("> %.1f" if pr["above_range"] else "%.1f") % pr["max_flow"],
+                        "%.1f" % pr["external"] if pr.get("external") is not None else "-",
+                        pr["why"]) if pr.get("temp") is not None else pr["why"])))
+        applied = None
         name = fil["profile"]
         if save_profile and name and chosen is not None:
             try:
                 self.profiles.record_temps(name, rows, chosen["temp"], target=target,
                                            material=fil["material"], apply=apply_, nozzle=fil["nozzle"])
+                if apply_:
+                    applied = chosen["temp"]
                 if apply_ and chosen.get("max_flow") is not None and not chosen["above_range"]:
                     self.profiles.record_flow(name, chosen["max_flow"], temp=chosen["temp"],
                                               material=fil["material"], nozzle=fil["nozzle"],
@@ -1662,14 +1685,103 @@ class IndxAutoPA:
                     + self._nozzle_line(name, fil["nozzle"]))
             except (ValueError, OSError) as e:
                 lines.append(T("  Profil %s non enregistré : %s") % (name, e))
+        sid = None
+        try:
+            sid = self._save_temps(fil, rows, chosen, why, target, proposals, applied)
+            lines.append(T("  Rapport de la série : %s") % os.path.join(self.results_dir, sid + ".html"))
+            if save_profile and name and chosen is not None:
+                self.profiles.set_temps_result(name, sid)
+        except Exception:
+            logging.exception("indx_auto_pa: failed to save the INDX_FLOW_TEMPS report")
         gcmd.respond_info("\n".join(lines))
-        self._last_temps = {"filament": fil["filament"], "rows": rows, "target": target,
+        self._last_temps = {"filament": fil["filament"], "target": target, "result": sid,
+                            "rows": [{k: v for k, v in r.items() if k not in ("levels", "notes", "fit")}
+                                     for r in rows],
                             "chosen": chosen["temp"] if chosen else None,
                             "created": time.strftime("%Y-%m-%d %H:%M:%S")}
         if run_pa and chosen is not None:
             self.gcode.run_script_from_command(
                 "INDX_AUTO_PA%s TEMP=%.0f" % (
                     (T(" FILAMENT=%s") % fil["filament"]) if fil["filament"] else "", chosen["temp"]))
+
+    cmd_INDX_FLOW_TEMPS_USE_help = (
+        T("Met dans le profil une température d'une série INDX_FLOW_TEMPS, avec son "
+        "débit max. ID=<série> TEMP=<°C>"))
+
+    def cmd_INDX_FLOW_TEMPS_USE(self, gcmd):
+        sid = gcmd.get("ID", "").strip()
+        if not sid.startswith("temps_") or not _RESULT_ID_RE.search(sid) or "/" in sid:
+            raise gcmd.error(T("INDX_FLOW_TEMPS_USE : ID=%s n'est pas une série de températures") % sid)
+        temp = gcmd.get_float("TEMP", minval=150.0, maxval=350.0)
+        try:
+            with open(os.path.join(self.results_dir, sid + ".json"), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise gcmd.error(T("INDX_FLOW_TEMPS_USE : %s illisible (%s)") % (sid, e))
+        name = data.get("profile")
+        if not name:
+            raise gcmd.error(T("INDX_FLOW_TEMPS_USE : cette série n'a pas de profil de filament"))
+        row = next((r for r in data.get("rows") or []
+                    if r.get("temp") is not None and abs(r["temp"] - temp) < 0.5 and not r.get("error")), None)
+        if row is None:
+            raise gcmd.error(T("INDX_FLOW_TEMPS_USE : %.0f °C n'a pas été mesuré dans cette série") % temp)
+        try:
+            self.profiles.use_temp(name, row["temp"], result=sid, material=data.get("material"))
+            msg = T("Profil %s : %.0f °C") % (name, row["temp"])
+            if row.get("max_flow") is not None and not row.get("above_range"):
+                self.profiles.record_flow(name, row["max_flow"], temp=row["temp"],
+                                          material=data.get("material"), nozzle=data.get("nozzle"),
+                                          limit=row.get("limit"), result=row.get("result"),
+                                          external=row.get("external"))
+                msg += T(", débit max %.1f mm³/s") % row["max_flow"]
+                if row.get("external") is not None:
+                    msg += T(", parois extérieures %.1f mm³/s") % row["external"]
+        except (ValueError, OSError) as e:
+            raise gcmd.error(T("INDX_FLOW_TEMPS_USE : %s") % e)
+        data["applied"] = row["temp"]
+        try:
+            _atomic_write(os.path.join(self.results_dir, sid + ".json"),
+                          json.dumps(data, indent=1, default=_json_default, ensure_ascii=False))
+        except OSError:
+            logging.exception("indx_auto_pa: failed to update %s", sid)
+        warn = pf.range_warning(self.profiles.get(name), row["temp"])
+        gcmd.respond_info(msg + ((T(". Attention : %s.") % warn) if warn else "")
+                          + T(". Le K se mesure à cette température."))
+
+    def _save_temps(self, fil, rows, chosen, why, target, proposals=(), applied=None):
+        """One report for the whole INDX_FLOW_TEMPS series: <id>.json (kind
+        flow_temps, with each temperature's levels so it stands alone),
+        <id>.csv (every level of every temperature) and <id>.html."""
+        os.makedirs(self.results_dir, exist_ok=True)
+        sid = "temps_%s_%s" % (_slug(fil["filament"]), time.strftime("%Y%m%d-%H%M%S"))
+        base = os.path.join(self.results_dir, sid)
+        tools = [r.get("tool") for r in rows if r.get("tool") is not None]
+        data = {
+            "id": sid, "kind": "flow_temps", "filament": fil["filament"],
+            "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
+            "tool": tools[0] if tools else None,
+            "temps": [r["temp"] for r in rows], "temp": chosen["temp"] if chosen else None,
+            "chosen": chosen["temp"] if chosen else None, "why": why, "target": target,
+            "max_flow": chosen.get("max_flow") if chosen else None,
+            "external": chosen.get("external") if chosen else None,
+            "above_range": bool(chosen.get("above_range")) if chosen else False,
+            "proposals": list(proposals), "applied": applied,
+            "rows": rows, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        data = _nonan(data)
+        _atomic_write(base + ".json", json.dumps(data, indent=1, default=_json_default,
+                                                 ensure_ascii=False))
+        lines = [T("temp_c;flow_mm3s;force_mean_g;force_std_g;fit_g;temp_mean;power_mean;used")]
+        for r in rows:
+            lv = r.get("levels") or {}
+            for i, q in enumerate(lv.get("flow") or []):
+                lines.append(";".join(_fmt(v) for v in (
+                    r["temp"], q, lv["force_mean"][i], lv["force_std"][i], lv["fit"][i],
+                    lv["temp_mean"][i], lv["power_mean"][i], 1 if lv["used"][i] else 0)))
+        _atomic_write(base + ".csv", "\n".join(lines) + "\n")
+        _atomic_write(base + ".html", rp.build_temps_html(data))
+        self._prune()
+        return sid
 
     # -- INDX_RETRACT_TEST ---------------------------------------------------
     cmd_INDX_RETRACT_TEST_help = (
@@ -2464,6 +2576,78 @@ class IndxAutoPA:
 
 def _pct(v):
     return "%.0f" % v if v is not None and math.isfinite(v) else "-"
+
+
+def _series_levels(res):
+    """A flow result's levels for the series report; "used" is false from a
+    heater cut on (the nozzle cooling, not the melt, sets those forces)."""
+    cut = res.heater_flow if res.heater_cut else None
+    lv = res.levels
+
+    def c(v, nd):
+        return round(v, nd) if v is not None and math.isfinite(v) else None
+    return {
+        "flow": [x.flow for x in lv],
+        "force_mean": [c(x.force_mean, 1) for x in lv],
+        "force_std": [c(x.force_std, 2) for x in lv],
+        "fit": [c(float(res.fit.eval(x.flow)), 1) if res.fit is not None else None for x in lv],
+        "temp_mean": [c(x.temp_mean, 2) for x in lv],
+        "power_mean": [c(x.power_mean, 3) for x in lv],
+        "used": [cut is None or x.flow < cut - 1e-9 for x in lv],
+    }
+
+
+# the three temperatures proposed after INDX_FLOW_TEMPS (French; T() at use)
+PROPOSAL_LABELS = {"flow": "Débit max", "balance": "Compromis", "quality": "Qualité"}
+QUALITY_FRAC = 0.8
+
+
+def propose_temps(rows, target=None):
+    """Three ways to pick the temperature, the choice left to the user:
+    flow, the highest max flow (the coolest on a tie); balance, the coolest
+    within 10 % of the best flow; quality, the coolest that gives TARGET,
+    else the coolest within 20 % of the best flow (cooler: sharper detail,
+    less ooze and stringing; hotter: stronger layers, which this test does
+    not see)."""
+    ok = [r for r in rows if not r.get("error") and r.get("max_flow") is not None]
+    if not ok:
+        return []
+    best = max(r["max_flow"] for r in ok)
+
+    def item(key, r, why):
+        if r is None:
+            return {"key": key, "temp": None, "why": why}
+        return {"key": key, "temp": r["temp"], "max_flow": r["max_flow"],
+                "external": r.get("external"), "above_range": bool(r.get("above_range")),
+                "limit": r.get("limit"), "result": r.get("result"), "why": why}
+
+    top = max(ok, key=lambda r: (bool(r.get("above_range")), r["max_flow"], -r["temp"]))
+    out = [item("flow", top, T("le plus haut débit mesuré"))]
+    near = min((r for r in ok if r["max_flow"] >= 0.9 * best), key=lambda r: r["temp"])
+    out.append(item("balance", near, T("la plus basse à moins de 10 %% du meilleur débit "
+                                       "(%.1f mm³/s)") % best))
+    if target:
+        reach = [r for r in ok if r.get("above_range") or r["max_flow"] >= target]
+        out.append(item("quality", min(reach, key=lambda r: r["temp"]) if reach else None,
+                        T("la plus basse qui donne %.1f mm³/s") % target if reach
+                        else T("aucune température n'atteint %.1f mm³/s") % target))
+    else:
+        low = min((r for r in ok if r["max_flow"] >= QUALITY_FRAC * best), key=lambda r: r["temp"])
+        out.append(item("quality", low, T("la plus basse à moins de %.0f %% du meilleur débit")
+                        % (100 * (1 - QUALITY_FRAC))))
+    return out
+
+
+def _mark_stop(row):
+    """A sweep stopped by the heater check (cut, target at 0, nozzle far
+    below): the heater failed during its last level, so that level goes out
+    of the series curves, like the levels from a detected cut."""
+    lv = row.get("levels") or {}
+    if not row.get("stopped") or row.get("cut_flow") is not None or not lv.get("flow"):
+        return row
+    lv["used"][-1] = False
+    row["cut_flow"] = lv["flow"][-1]
+    return row
 
 
 def choose_temp(rows, target=None):
