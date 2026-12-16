@@ -955,4 +955,17 @@ def test_temperature_series_and_its_proposals(server, browser):
     pg.wait_for_selector("#dlg[open] .choose-row")
     pg.click("#dlg button[value=cancel]")
     pg.wait_for_selector(".toast:has-text('Température à choisir plus tard')")
+    # a series still waiting for its choice (launched elsewhere): asked at load
+    sid = pg.evaluate("window.IAP.results().filter(r => r.kind === 'flow_temps')[0].id")
+    pg.evaluate("localStorage.removeItem('iap.tempsLater')")
+    pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temps.applied = false")
+    pg.evaluate("window.IAP.results().filter(r => r.kind === 'flow_temps')[0].applied = null")   # as never chosen
+    pg.evaluate("window.IAP.reload()")
+    pg.wait_for_selector("#dlg[open] .choose-row", timeout=10000)
+    pg.click("#dlg button[value=cancel]")
+    pg.wait_for_function("localStorage.getItem('iap.tempsLater')")
+    assert pg.evaluate("JSON.parse(localStorage.getItem('iap.tempsLater'))") == [sid]
+    pg.evaluate("window.IAP.reload()")
+    pg.wait_for_timeout(500)
+    assert not pg.evaluate("document.querySelector('#dlg').open")
     assert not errors, errors

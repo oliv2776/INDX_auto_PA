@@ -521,7 +521,7 @@
       // or loses Moonraker before the end (checkPendingTemps)
       if (kind === 'temps') pendingTemps({ known: results.filter(function (r) { return kindOf(r) === 'flow_temps'; }).map(function (r) { return r.id; }), pa: wantPa });
       runMeasure(script, kind === 'temps' ? 'flow' : kind, K.title + (name ? ' · ' + name : '')).then(function (done) {
-        if (kind === 'temps') { if (done) checkPendingTemps(!name); return; }
+        if (kind === 'temps') { if (done) checkPendingTemps(!name, true); return; }
         if (!done) return;
         var newest = results.filter(function (r) { return kindOf(r) === K.want; })[0];
         if (!newest) return;
@@ -541,9 +541,13 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return mr.gcode(script).then(function () {
       logLine(tx('Terminé.'));
-      running = null;
-      updateStatus();
-      return loadResults().then(function () { return true; });
+      // still running while the results reload: what follows the run is the
+      // caller's (checkPendingTemps leaves it alone meanwhile)
+      return loadResults().then(function () {
+        running = null;
+        updateStatus();
+        return true;
+      });
     }).catch(function (err) {
       logLine('!! ' + err.message, true);
       running = null;
@@ -563,17 +567,42 @@
     } catch (e) { /* no storage: only the run's own end asks */ }
     return null;
   }
-  // a new series since the launch, the printer idle: ask now (once)
-  function checkPendingTemps(show) {
-    var pend = pendingTemps();
-    if (!pend || running || $('dlg').open) return;
+  // series answered "Plus tard" in this browser: not asked again by itself
+  var LATER_KEY = 'iap.tempsLater';
+  function laterTemps(id) {
+    var l = [];
+    try { l = JSON.parse(window.localStorage.getItem(LATER_KEY)) || []; } catch (e) { l = []; }
+    if (id) {
+      l = l.filter(function (x) { return x !== id; }).concat([id]).slice(-20);
+      try { window.localStorage.setItem(LATER_KEY, JSON.stringify(l)); } catch (e) { /* forgotten */ }
+    }
+    return l;
+  }
+  // the printer idle, ask now: a new series since a launch from this
+  // browser, else the newest series whose profile still waits for its choice
+  // (launched from another page or device, or the page away at its end)
+  // ended: called at the end of the run itself (the status may still say busy)
+  function checkPendingTemps(show, ended) {
+    if (running || $('dlg').open) return;
     var act = (st.indx_auto_pa && st.indx_auto_pa.activity) || {};
-    if (act.state && act.state !== 'idle') return;
-    var r = results.filter(function (x) { return kindOf(x) === 'flow_temps' && (pend.known || []).indexOf(x.id) < 0; })[0];
-    if (!r) return;
-    pendingTemps(null);
-    if (show) showResult(r.id);
-    chooseTemp(r, pend.pa);
+    if (!ended && act.state && act.state !== 'idle') return;
+    var series = results.filter(function (x) { return kindOf(x) === 'flow_temps'; });
+    var pend = pendingTemps();
+    if (pend) {
+      var r = series.filter(function (x) { return (pend.known || []).indexOf(x.id) < 0; })[0];
+      if (r) {
+        pendingTemps(null);
+        if (show) showResult(r.id);
+        chooseTemp(r, pend.pa);
+        return;
+      }
+    }
+    var later = laterTemps();
+    var w = series.filter(function (x) {
+      var p = profiles()[cleanName(x.profile)];
+      return x.applied == null && p && p.temps && p.temps.result === x.id && p.temps.applied === false && later.indexOf(x.id) < 0;
+    })[0];
+    if (w) chooseTemp(w, false);
   }
 
   // the end of a temperature series: the user picks one of its proposals,
@@ -597,6 +626,7 @@
     ask(tx('Choisir la température') + (r.filament ? ' · ' + r.filament : ''), body,
       wantPa ? tx('Utiliser et mesurer le K') : tx('Utiliser cette température'), false, tx('Plus tard')).then(function (ok) {
       if (!ok) {
+        laterTemps(r.id);
         toast(tx('Température à choisir plus tard, depuis la série.'), false, { label: tx('Voir la série'), fn: function () { showResult(r.id); } });
         return;
       }

@@ -770,7 +770,10 @@ température** du filament passe alors à faire, avec un bouton pour rouvrir
 le choix. Le choix vient après la dernière température : chaque
 température est d'abord une mesure de débit max complète. Si la page a été
 fermée ou rechargée pendant la série, ou a perdu Moonraker, elle pose la
-question au prochain chargement, une fois l'imprimante au repos. Lancée en
+question au prochain chargement, une fois l'imprimante au repos ; de même
+pour une série lancée ailleurs (autre navigateur, console avec `APPLY=0`)
+dont le profil attend encore son choix, sauf si tu as déjà répondu **Plus
+tard** dans ce navigateur. Lancée en
 console avec `APPLY=0`, la série donne à la fin la commande
 `INDX_FLOW_TEMPS_USE` à compléter.
 

@@ -756,7 +756,10 @@ profile as it is; the filament's **Choose the temperature** step then shows
 as to do, with a button to reopen the choice. The choice comes after the
 last temperature: each temperature is first a full max flow measurement.
 If the page was closed or reloaded during the series, or lost Moonraker, it
-asks at the next load, once the printer is idle. Run from the console with
+asks at the next load, once the printer is idle; the same for a series run
+elsewhere (another browser, the console with `APPLY=0`) whose profile still
+waits for its choice, unless you already answered **Later** in this
+browser. Run from the console with
 `APPLY=0`, the series ends with the `INDX_FLOW_TEMPS_USE` command to fill
 in.
 
