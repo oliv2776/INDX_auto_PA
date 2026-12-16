@@ -2017,10 +2017,15 @@
   }
 
   function flowTestPick(name) {
-    var test = ((profiles()[name] || {}).flow_test) || {};
+    var prof = profiles()[name] || {};
+    var test = prof.flow_test || {};
     if (!test.blocks) return;
-    var chosen = null;
-    var info = h('p', { 'class': 'ft-choice', text: tx('Clique sur le bloc dont le dessus est le plus lisse.') });
+    // the block picked before, if any: shown selected, changed by a click
+    var was = test.picked || (prof.flow_ratio && prof.flow_ratio.source === 'test' ? prof.flow_ratio.block : null);
+    var chosen = was ? test.blocks.filter(function (b) { return b.n === was; })[0] || null : null;
+    var info = h('p', { 'class': 'ft-choice', text: chosen
+      ? tx('Bloc ') + chosen.n + tx(' choisi (flow ratio ') + num(chosen.ratio, 3) + tx(') : clique sur un autre bloc pour changer.')
+      : tx('Clique sur le bloc dont le dessus est le plus lisse.') });
     var holder = h('div');
     function draw() {
       holder.innerHTML = '';
@@ -2043,7 +2048,7 @@
     p.then(function (ok) {
       $('dlg').classList.remove('wide');
       $('dlg-ok').disabled = false;
-      if (!ok || !chosen) return;
+      if (!ok || !chosen || chosen.n === was) return;
       mr.gcode('INDX_FLOW_RATIO_TEST FILAMENT=' + name + ' PICK=' + chosen.n).then(function () {
         toast(tx('Profil ') + name + tx(' : flow ratio ') + num(chosen.ratio, 3));
       }).catch(function (e) { toast(e.message, true); });
@@ -2262,6 +2267,10 @@
         btn(tx('Imprimer le test'), function () { flowTestPrint(name); }, false, true);
         btn(tx('Préparer à nouveau'), function () { flowTestPrepare(name); }, false, true);
       } else {
+        // a block picked from this test: picked again (another block) at will
+        if (x.state === 'ok' && fr_.source === 'test' && (t_.blocks || []).length) {
+          btn(tx('Changer de bloc'), function () { flowTestPick(name); });
+        }
         btn(x.state === 'ok' ? tx('Refaire le test') : tx('Préparer le test'), function () { flowTestPrepare(name); }, x.state !== 'ok', true);
         if (x.state === 'ok' && fr_.source === 'test' && (t_.step || 0) > 0.0055) {
           btn(tx('Affiner (pas de 0,005)'), function () { flowTestPrepare(name, { center: fr_.value, fine: true }); }, false, true);

@@ -743,6 +743,15 @@ def test_flow_ratio_test_from_the_path(server, browser):
     pg.click("#dlg-ok")
     pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PLA.flow_ratio || {}).value === 0.985", timeout=5000)
     pg.wait_for_function("document.querySelector('#fil-detail .step[data-step=ratio]').innerText.includes('bloc 6')")
+    # changed afterwards: the block picked is shown, another one replaces it
+    if not pg.is_visible("#fil-detail .step[data-step=ratio] button:has-text('Changer de bloc')"):
+        pg.click("#fil-detail .step[data-step=ratio] .step-head")
+    pg.click("#fil-detail .step[data-step=ratio] button:has-text('Changer de bloc')")
+    pg.wait_for_selector("#dlg[open] .ft-block.sel[data-n='6']")
+    assert "Bloc 6 choisi" in pg.inner_text("#dlg .ft-choice")
+    pg.click("#dlg .ft-block[data-n='5']")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PLA.flow_ratio || {}).value === 0.98", timeout=5000)
     # the Orca page shows what was pasted, and can go back to Orca's
     _nav(pg, "orca")
     pg.wait_for_selector("#ft-end", timeout=8000)
