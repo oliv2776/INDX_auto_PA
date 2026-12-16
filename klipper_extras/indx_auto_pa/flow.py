@@ -50,6 +50,7 @@ MARKER_LABELS = {
     "deviation": "force au-dessus de la courbe",
     "variance": "force instable (écart-type)",
     "heater": "chauffe saturée / buse qui refroidit",
+    "model": "écart au modèle de chauffe (Kalico)",
     "collapse": "effondrement (l'extrudeur saute)",
 }
 
@@ -67,6 +68,8 @@ class FlowLevel:
     temp_mean: float | None = None
     temp_min: float | None = None
     power_mean: float | None = None
+    gap_mean: float | None = None   # Kalico's INDX heater model minus the reading, C
+    gap_max: float | None = None
 
 
 @dataclass
@@ -93,6 +96,7 @@ class FlowResult:
     deviation_flow: float | None = None
     variance_onset_flow: float | None = None
     heater_flow: float | None = None
+    model_flow: float | None = None        # the heater model's gap at its stop line
     heater_cut: bool = False
     collapse_flow: float | None = None
     limit_flow: float | None = None        # earliest soft marker
@@ -106,7 +110,8 @@ class FlowResult:
 
     def markers(self):
         return {"deviation": self.deviation_flow, "variance": self.variance_onset_flow,
-                "heater": self.heater_flow, "collapse": self.collapse_flow}
+                "heater": self.heater_flow, "model": self.model_flow,
+                "collapse": self.collapse_flow}
 
 
 def fit_power_law(q, f):
@@ -148,11 +153,16 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                  heater_power=None, sensor_delay=0.0, derate=DEFAULT_DERATE,
                  n_sigma=N_SIGMA, var_factor=VAR_FACTOR,
                  collapse_frac=COLLAPSE_FRAC, rel_tol=REL_TOL,
-                 temp_drop=TEMP_DROP, power_sat=POWER_SAT):
+                 temp_drop=TEMP_DROP, power_sat=POWER_SAT,
+                 heater_gap_t=None, heater_gap=None, gap_limit=None, model_stop=False):
     """t, force: load cell samples (t relative to the sweep origin).
     levels: list of FlowLevel with flow, feed, t_start, t_end filled.
     tare_window: (t0, t1) with no extrusion, just before the first level.
-    heater_*: optional arrays sampled during the sweep (same time origin)."""
+    heater_*: optional arrays sampled during the sweep (same time origin).
+    heater_gap_t, heater_gap: Kalico's INDX heater model minus the reading;
+    gap_limit: the gap that limits the flow (the sweep stops there, before
+    the INDX heat watch and Kalico's shutdown); model_stop: the sweep stopped
+    on it (its last level is then the model's limit)."""
     t = np.asarray(t, dtype=float) - sensor_delay
     force = np.asarray(force, dtype=float)
     order = np.argsort(t, kind="stable")
@@ -192,9 +202,18 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                          if heater_target is not None else None)
         heater_power = (np.asarray(heater_power, dtype=float)
                         if heater_power is not None else None)
+    have_gap = heater_gap_t is not None and heater_gap is not None and len(heater_gap_t) > 0
+    if have_gap:
+        heater_gap_t = np.asarray(heater_gap_t, dtype=float)
+        heater_gap = np.asarray(heater_gap, dtype=float)
     for lv in res.levels:
         w = lv.t_end - lv.t_start
         t0 = lv.t_start + settle_frac * w
+        if have_gap:
+            gm = (heater_gap_t >= lv.t_start) & (heater_gap_t < lv.t_end)
+            if int(gm.sum()):
+                lv.gap_mean = float(np.mean(heater_gap[gm]))
+                lv.gap_max = float(np.max(heater_gap[gm]))
         mm = (t >= t0) & (t < lv.t_end)
         vals = (force[mm] - res.tare) * res.force_sign
         if vals.size >= 3:
@@ -277,6 +296,25 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
                         else T("puissance %.0f %%") % (100 * lv.power_mean), lv.flow))
                 break
 
+    # (3b) Kalico's INDX heater model: the power melts more filament than its
+    # filament term expects, its temperature runs ahead of the reading; past
+    # max_model_error the INDX heat watch sets the target to 0, then Kalico
+    # shuts down. A ceiling for prints too, until the filament is measured.
+    if gap_limit is not None and valid:
+        for lv in valid:
+            if lv.gap_max is not None and lv.gap_max >= gap_limit:
+                res.model_flow = lv.flow
+                break
+        if res.model_flow is None and model_stop:
+            res.model_flow = valid[-1].flow
+        if res.model_flow is not None:
+            g = next((lv.gap_max for lv in valid if lv.flow == res.model_flow), None)
+            notes.append(T("écart au modèle de chauffe de Kalico : %s à %.1f mm³/s (arrêt à "
+                         "%.0f °C d'écart). La chauffe suit, c'est le modèle qui attend la buse "
+                         "plus chaude : il ne connaît pas assez ce filament")
+                         % ("%.0f °C" % g if g is not None else T("limite atteinte"),
+                            res.model_flow, gap_limit))
+
     # (4) collapse after the peak: the extruder skips or grinds
     peak_i = int(np.argmax(fmean))
     peak = float(fmean[peak_i])
@@ -287,7 +325,8 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
 
     soft = [(v, k) for k, v in (("deviation", res.deviation_flow),
                                 ("variance", res.variance_onset_flow),
-                                ("heater", res.heater_flow)) if v is not None]
+                                ("heater", res.heater_flow),
+                                ("model", res.model_flow)) if v is not None]
     if soft:
         res.limit_flow, src = min(soft)
         res.limit_source = T(MARKER_LABELS[src])

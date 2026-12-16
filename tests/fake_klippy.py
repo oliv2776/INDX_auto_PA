@@ -62,6 +62,8 @@ class FakeExtruder:
         self.power = 0.4
         self.max_e_velocity = 50.0
         self.max_e_dist = 150.0
+        self.model_k = None            # C per mm3/s: a fake INDX heater model
+        self.th_legs = lambda: th.legs
 
     def get_status(self, eventtime):
         return {"temperature": self.temp, "target": self.target,
@@ -75,9 +77,33 @@ class FakeExtruder:
     def get_heater(self):
         ext = self
 
+        class _TM:
+            # Kalico's INDX heater model: runs model_k C ahead per mm3/s of
+            # the last extrusion (a filament term too small for this filament)
+            def is_valid(self):
+                return True
+
+            @property
+            def temperature(self):
+                legs = [l for l in ext.th_legs() if len(l) == 3]
+                flow = legs[-1][2] * ext.filament_area if legs else 0.0
+                return ext.temp + ext.model_k * flow
+
+        class _IH:
+            max_model_error = 50.0
+            thermal_model = _TM()
+
+        class _C:
+            indx_heater = _IH()
+
         class _H:
+            control = _C() if ext.model_k is not None else None
+
             def get_status(self, eventtime):
                 return {"temperature": ext.temp, "target": ext.target, "power": ext.power}
+
+            def get_temp(self, eventtime):
+                return ext.temp, ext.target
         return _H()
 
 

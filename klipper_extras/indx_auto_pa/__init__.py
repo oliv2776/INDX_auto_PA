@@ -72,6 +72,13 @@ _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<tim
 _RESULT_KEYS = ("id", "kind", "curves", "k_opt", "k_opt_source", "k_spread", "estimates",
                 "force_sign", "force_delta_g", "noise_g", "sample_rate_hz", "notes", "plans",
                 "k_measured", "exp_ci", "exp_n")
+# Kalico's INDX heater model: its temperature minus the reading. Past
+# max_model_error (50 C) Kalico shuts down; the INDX heat watch sets the
+# target to 0 at max_model_error - 10. The flow sweep stops before both:
+# at max_model_error - MODEL_STOP, or when the next level would reach
+# max_model_error - MODEL_AHEAD at the present rise per level.
+MODEL_STOP = 15.0
+MODEL_AHEAD = 12.0
 # distance kept from the axis limits when the park position is moved (mm)
 PARK_MARGIN = 20.0
 # heater PWM below this while the nozzle is CUT_DROP under target: the head
@@ -1237,9 +1244,34 @@ class IndxAutoPA:
                 return
             self.reactor.pause(now + min(0.05, left - FLOW_LEAD))
 
-    def _flow_heat_check(self, extruder, heater, temp, q):
+    def _model_gap(self, heater, eventtime=None):
+        """(gap, max_model_error): Kalico's INDX heater model temperature minus
+        the reading, and the gap at which Kalico shuts down; (None, None)
+        without that model (another heater, model not valid, calibration)."""
+        ih = getattr(getattr(heater, "control", None), "indx_heater", None)
+        if ih is None:
+            return None, None
+        try:
+            tm = getattr(ih, "thermal_model", None)
+            if tm is None or not tm.is_valid():
+                return None, None
+            lim = float(getattr(ih, "max_model_error", 0.0) or 0.0)
+            if not 0.0 < lim < 1e6:
+                return None, None
+            now = eventtime if eventtime is not None else self.reactor.monotonic()
+            if hasattr(heater, "get_temp"):
+                cur = float(heater.get_temp(now)[0])
+            else:
+                cur = float(heater.get_status(now)["temperature"])
+            return float(tm.temperature) - cur, lim
+        except Exception:
+            return None, None
+
+    def _flow_heat_check(self, extruder, heater, temp, q, mstate=None):
         """Reason to stop the sweep before level q, or None. Compared with the
-        sweep's own temperature: a target dropped to 0 must stop it too."""
+        sweep's own temperature: a target dropped to 0 must stop it too.
+        mstate: {"prev": gap at the last check, "stopped", "lim"} for the
+        heater model's gap."""
         now = self.reactor.monotonic()
         st = dict(extruder.get_status(now))
         if heater is not None:
@@ -1265,6 +1297,19 @@ class IndxAutoPA:
         if cur < ref - self.flow_abort_drop:
             return (T("buse à %.0f °C pour %.0f °C demandés : arrêt avant "
                     "%.1f mm³/s") % (cur, ref, q))
+        if mstate is not None and heater is not None:
+            gap, lim = self._model_gap(heater, now)
+            if gap is not None:
+                mstate["lim"] = lim
+                prev = mstate.get("prev")
+                rise = max(0.0, gap - prev) if prev is not None else 0.0
+                mstate["prev"] = gap
+                if gap >= lim - MODEL_STOP or gap + rise >= lim - MODEL_AHEAD:
+                    mstate["stopped"] = True
+                    return (T("le modèle de chauffe de Kalico attend la buse %.0f °C plus chaude "
+                            "qu'elle n'est (+%.0f °C au dernier palier ; la surveillance de "
+                            "chauffe de l'INDX coupe à %.0f °C, Kalico s'arrête à %.0f °C) : "
+                            "arrêt avant %.1f mm³/s") % (gap, rise, lim - 10.0, lim, q))
         return None
 
     def cmd_INDX_MAX_FLOW(self, gcmd):
@@ -1334,12 +1379,17 @@ class IndxAutoPA:
         ov = self._watch_overvoltage(heater)
         sweep_start = self.reactor.monotonic()
         hist = []
+        mhist = []
+        mstate = {"prev": None, "stopped": False, "lim": None}
 
         def _heater_cb(eventtime):
             try:
                 st = heater.get_status(eventtime)
-                hist.append((mcu.estimated_print_time(eventtime), st["temperature"],
-                             st["target"], st.get("power", float("nan"))))
+                pt = mcu.estimated_print_time(eventtime)
+                hist.append((pt, st["temperature"], st["target"], st.get("power", float("nan"))))
+                g, _lim = self._model_gap(heater, eventtime)
+                if g is not None:
+                    mhist.append((pt, g))
             except Exception:
                 logging.exception("indx_auto_pa: heater sample")
                 return self.reactor.NEVER
@@ -1380,7 +1430,7 @@ class IndxAutoPA:
                     # buffer): two levels. Let the queue run down to FLOW_LEAD
                     # first, so the check below is about the level running now.
                     self._flow_wait_lead(toolhead, mcu)
-                aborted = self._flow_heat_check(extruder, heater, temp, q)
+                aborted = self._flow_heat_check(extruder, heater, temp, q, mstate)
                 if aborted:
                     break
                 lv = fl.FlowLevel(flow=q, feed=feed, t_start=0.0, t_end=0.0)
@@ -1417,6 +1467,12 @@ class IndxAutoPA:
         h = np.asarray(hist, dtype=float).reshape(-1, 4)
         if len(h):
             h[:, 0] -= t0       # heater times relative to the sweep origin
+        mg = np.asarray(mhist, dtype=float).reshape(-1, 2)
+        if len(mg):
+            mg[:, 0] -= t0
+        if mstate["lim"] is None:
+            mstate["lim"] = self._model_gap(heater)[1] if heater is not None else None
+        gap_limit = (mstate["lim"] - MODEL_STOP) if mstate["lim"] else None
         meta = {
             "kind": "max_flow", "filament": filament, "temp": temp, "tool": active,
             "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
@@ -1425,6 +1481,7 @@ class IndxAutoPA:
             "settle": settle, "warmup": warmup, "derate": derate, "fan_pct": fan_pct,
             "sensor_delay": sensor_delay, "filament_mm": total_mm,
             "filament_area": area, "aborted": aborted, "errors": str(errs),
+            "model_limit": mstate["lim"], "model_stop": bool(mstate["stopped"]),
             "tare_window": [tare_end - t0 - 1.2, tare_end - t0 - 0.2],
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -1453,7 +1510,17 @@ class IndxAutoPA:
                     heater_target=h[:, 2] if len(h) else None,
                     heater_power=h[:, 3] if len(h) else None,
                     sensor_delay=sensor_delay, derate=derate,
-                    temp_drop=self.flow_temp_drop)
+                    temp_drop=self.flow_temp_drop,
+                    heater_gap_t=mg[:, 0] if len(mg) else None,
+                    heater_gap=mg[:, 1] if len(mg) else None,
+                    gap_limit=gap_limit, model_stop=bool(mstate["stopped"]))
+                if res.model_flow is not None:
+                    res.notes.append(
+                        T("pour aller plus loin, mesure ce filament : LOAD_FILAMENT TOOL=%d "
+                          "MEASURE=1 (sa capacité thermique, pour le modèle de chauffe), puis "
+                          "refais la mesure. Sinon cette limite vaut aussi à l'impression : la "
+                          "surveillance de chauffe y mettrait l'impression en pause")
+                        % (active if active is not None and active >= 0 else 0))
                 if aborted:
                     res.notes.insert(0, aborted)
                 if ov_note:
@@ -1476,7 +1543,7 @@ class IndxAutoPA:
         res = out["res"]
         rid = None
         try:
-            rid = self._save_flow(res, meta, t_rel, force, h, out["html"], out.get("curves"))
+            rid = self._save_flow(res, meta, t_rel, force, h, out["html"], out.get("curves"), mg)
         except Exception:
             logging.exception("indx_auto_pa: failed to save the flow results")
         self._report_flow(gcmd, res, meta, rid)
@@ -1532,7 +1599,7 @@ class IndxAutoPA:
             "tool": meta["tool"], "notes": list(res.notes), "created": meta["created"],
         }
 
-    def _save_flow(self, res, meta, t_rel, force, hist, html, curves=None):
+    def _save_flow(self, res, meta, t_rel, force, hist, html, curves=None, model_gap=None):
         import numpy as np
 
         os.makedirs(self.results_dir, exist_ok=True)
@@ -1555,18 +1622,21 @@ class IndxAutoPA:
         _atomic_write(base + ".json", json.dumps(_nonan(summary), indent=1, default=_json_default,
                                                  ensure_ascii=False))
         rows = [T("flow_mm3s;feed_mms;n_samples;force_mean_g;force_std_g;force_median_g;"
-                "fit_g;temp_mean;temp_min;power_mean")]
+                "fit_g;temp_mean;temp_min;power_mean;model_gap_c")]
         for lv in res.levels:
             fit_v = float(res.fit.eval(lv.flow)) if res.fit is not None else None
             rows.append(";".join(_fmt(v) for v in (
                 lv.flow, lv.feed, lv.n_samples, lv.force_mean, lv.force_std,
-                lv.force_median, fit_v, lv.temp_mean, lv.temp_min, lv.power_mean)))
+                lv.force_median, fit_v, lv.temp_mean, lv.temp_min, lv.power_mean,
+                lv.gap_max)))
         _atomic_write(base + ".csv", "\n".join(rows) + "\n")
         _atomic_write(base + ".html", html)
         tmp = base + ".tmp.npz"
         np.savez_compressed(tmp, t=np.asarray(t_rel, dtype=np.float32),
                             force=np.asarray(force, dtype=np.float32),
-                            heater=np.asarray(hist, dtype=np.float64))
+                            heater=np.asarray(hist, dtype=np.float64),
+                            model_gap=np.asarray(model_gap if model_gap is not None else [],
+                                                 dtype=np.float64).reshape(-1, 2))
         os.replace(tmp, base + ".npz")
         self._prune()
         return rid
@@ -1724,6 +1794,9 @@ class IndxAutoPA:
         try:
             sid = self._save_temps(fil, rows, chosen, why, target, proposals, applied)
             lines.append(T("  Rapport de la série : %s") % os.path.join(self.results_dir, sid + ".html"))
+            if not apply_ and chosen is not None and fil["profile"]:
+                lines.append(T("  Température à choisir (dans l'interface, ou ici) : "
+                               "INDX_FLOW_TEMPS_USE ID=%s TEMP=<°C>") % sid)
             if save_profile and name and chosen is not None:
                 self.profiles.set_temps_result(name, sid)
         except Exception:
@@ -1806,13 +1879,15 @@ class IndxAutoPA:
         data = _nonan(data)
         _atomic_write(base + ".json", json.dumps(data, indent=1, default=_json_default,
                                                  ensure_ascii=False))
-        lines = [T("temp_c;flow_mm3s;force_mean_g;force_std_g;fit_g;temp_mean;power_mean;used")]
+        lines = [T("temp_c;flow_mm3s;force_mean_g;force_std_g;fit_g;temp_mean;power_mean;"
+                   "model_gap_c;used")]
         for r in rows:
             lv = r.get("levels") or {}
             for i, q in enumerate(lv.get("flow") or []):
                 lines.append(";".join(_fmt(v) for v in (
                     r["temp"], q, lv["force_mean"][i], lv["force_std"][i], lv["fit"][i],
-                    lv["temp_mean"][i], lv["power_mean"][i], 1 if lv["used"][i] else 0)))
+                    lv["temp_mean"][i], lv["power_mean"][i], (lv.get("model_gap") or [None] * (i + 1))[i],
+                    1 if lv["used"][i] else 0)))
         _atomic_write(base + ".csv", "\n".join(lines) + "\n")
         _atomic_write(base + ".html", rp.build_temps_html(data))
         self._prune()
@@ -2628,6 +2703,7 @@ def _series_levels(res):
         "fit": [c(float(res.fit.eval(x.flow)), 1) if res.fit is not None else None for x in lv],
         "temp_mean": [c(x.temp_mean, 2) for x in lv],
         "power_mean": [c(x.power_mean, 3) for x in lv],
+        "model_gap": [c(x.gap_max, 1) for x in lv],
         "used": [cut is None or x.flow < cut - 1e-9 for x in lv],
     }
 

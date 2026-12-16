@@ -654,7 +654,8 @@ Examples:
 * **The last steps may make the extruder skip.** This is intended: it is
   the latest sign. The test stops by itself if the nozzle drops 15 °C under
   its target (`flow_abort_drop`), if the heater cuts out (power at 0 with
-  the nozzle under its target) or if the target goes to 0. Before each
+  the nozzle under its target), if the target goes to 0, or if Kalico's
+  heater model drifts too far from the reading (see below). Before each
   step, the test lets the move queue run down to 0.6 s (Kalico otherwise
   keeps up to 4 s ahead, two steps): it stops at most one step after the
   problem. The extruder therefore pauses very briefly between two steps,
@@ -752,7 +753,12 @@ profile with its max flow (`INDX_FLOW_TEMPS_USE`). If **Then measure K at
 the chosen temperature** was ticked, the button becomes **Use it and measure
 K** and runs `INDX_AUTO_PA` at that temperature. **Later** leaves the
 profile as it is; the filament's **Choose the temperature** step then shows
-as to do, with a button to reopen the choice.
+as to do, with a button to reopen the choice. The choice comes after the
+last temperature: each temperature is first a full max flow measurement.
+If the page was closed or reloaded during the series, or lost Moonraker, it
+asks at the next load, once the printer is idle. Run from the console with
+`APPLY=0`, the series ends with the `INDX_FLOW_TEMPS_USE` command to fill
+in.
 
 **One report for the whole series**: `temps_<filament>_<date>` (`.html`,
 `.csv`, `.json`), on top of each temperature's own report. It gives the
@@ -2052,11 +2058,26 @@ profiles start from scratch.
   sign.
 * **Temperature and heater**: a nozzle falling under its target, or a
   heater at 100 %, means the heater no longer keeps up.
+* **"gap to the heater model (Kalico)"**: from the power it gives, the fan
+  and the filament (density, heat capacity), Kalico works out the
+  temperature the nozzle should have. The test extrudes a lot of filament
+  in the air: if the model underestimates the heat it carries away, it
+  expects the nozzle much hotter than it is, while it holds its target. At
+  a gap of 40 °C the INDX Suite heat watch sets the target to 0; at 50 °C
+  (`max_model_error`) Kalico shuts the printer down. The test follows that
+  gap before each step and stops first: at 35 °C, or when the next step
+  could reach 38 °C at the rate the gap is rising. The last measured step
+  becomes the limit (sign **gap to the heater model**): it holds for prints
+  too, where the heat watch would pause the print. To push it back, measure
+  the filament: `LOAD_FILAMENT TOOL=<n> MEASURE=1` (its heat capacity, saved
+  for the tool), then measure again. Each step's gap is in the report, the
+  per-step table and the `.csv` (`model_gap_c`). Without the INDX heater
+  model (another head, model not measured yet), nothing changes.
 * **"heater cut out"**: the power drops to 0 while the nozzle
-  is under its target. The heater is not at its limit, it stopped: a head
-  protection, a macro that set the target back to 0... Look in
-  `klippy.log` at the time of the measurement. The following steps do not
-  count.
+  is under its target. The heater is not at its limit, it stopped: the
+  INDX Suite heat watch (see just above), a macro that set the target back
+  to 0... Look in `klippy.log` at the time of the measurement (`INDX heat
+  watch`). The following steps do not count.
 * **"Surtension de sa bobine de chauffe" (coil overvoltage)**: at each
   temperature report, the INDX head sends a coil overvoltage flag that
   Kalico does not use. The test watches it and says when it changes. The

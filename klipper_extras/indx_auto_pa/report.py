@@ -311,6 +311,17 @@ def build_flow_html(res, meta, t, force):
         if any(v is not None and math.isfinite(v) for v in pw):
             parts.append(svg_chart(T("Puissance de chauffe"), [("", q, pw, "both")],
                                    T("débit (mm³/s)"), "%", vlines=vl, hline=100.0))
+    gaps = [x.gap_max for x in lv]
+    if any(v is not None for v in gaps):
+        lim = meta.get("model_limit")
+        parts.append(svg_chart(T("Écart au modèle de chauffe de Kalico (maxi par palier)"),
+                               [("", q, gaps, "both")], T("débit (mm³/s)"), "°C", vlines=vl,
+                               hline=(lim - 10.0) if lim else None))
+        if lim:
+            parts.append(T("<p style='font-size:13px'>Le modèle de chauffe attend la buse plus "
+                         "chaude qu'elle n'est quand il compte mal la chaleur que le filament "
+                         "emporte. Ligne pointillée : la surveillance de chauffe de l'INDX "
+                         "coupe là (Kalico s'arrête à %.0f °C).</p>") % lim)
     if len(t):
         stride = max(1, int(len(t) / 2000))
         y = (force[::stride] - res.tare) * res.force_sign
@@ -320,18 +331,19 @@ def build_flow_html(res, meta, t, force):
 
     parts.append(T("<h2 style='font-size:16px'>Par palier</h2><table><tr><th>débit</th>"
                  "<th>filament mm/s</th><th>force g</th><th>écart-type g</th>"
-                 "<th>courbe g</th><th>°C</th><th>chauffe %</th></tr>"))
+                 "<th>courbe g</th><th>°C</th><th>chauffe %</th><th>écart modèle °C</th></tr>"))
 
     def f(v, fmt):
         return fmt % v if v is not None and math.isfinite(v) else "-"
 
     for x in res.levels:
         parts.append("<tr><td>%.1f</td><td>%.2f</td><td>%s</td><td>%s</td><td>%s</td>"
-                     "<td>%s</td><td>%s</td></tr>" % (
+                     "<td>%s</td><td>%s</td><td>%s</td></tr>" % (
                          x.flow, x.feed, f(x.force_mean, "%.0f"), f(x.force_std, "%.1f"),
                          f(float(res.fit.eval(x.flow)) if res.fit is not None else None, "%.0f"),
                          f(x.temp_mean, "%.1f"),
-                         f(100 * x.power_mean if x.power_mean is not None else None, "%.0f")))
+                         f(100 * x.power_mean if x.power_mean is not None else None, "%.0f"),
+                         f(x.gap_max, "%.0f")))
     parts.append("</table>")
     if res.notes:
         parts.append("<h2 style='font-size:16px'>Notes</h2><ul>%s</ul>" % "".join(
@@ -459,6 +471,10 @@ def build_temps_html(data):
                                    [("%.0f °C" % r["temp"],) + used(r, "power_mean", 100.0) + ("both",)
                                     for r in ok], T("débit (mm³/s)"), "%", hline=100.0,
                                    legend="bottom"))
+    if ok and any(any(v is not None for v in (r["levels"].get("model_gap") or [])) for r in ok):
+        parts.append(svg_chart(T("Écart au modèle de chauffe de Kalico (maxi par palier)"),
+                               [("%.0f °C" % r["temp"],) + used(r, "model_gap") + ("both",) for r in ok],
+                               T("débit (mm³/s)"), "°C"))
     for r in rows:
         if r.get("notes"):
             parts.append("<details><summary>%s</summary><ul>%s</ul></details>" % (
@@ -526,6 +542,7 @@ def flow_curves(res, meta, t, force, heater):
         "temp_mean": _clean_list([x.temp_mean for x in lv], 2),
         "temp_min": _clean_list([x.temp_min for x in lv], 2),
         "power_mean": _clean_list([x.power_mean for x in lv], 3),
+        "model_gap": _clean_list([x.gap_max for x in lv], 1),
         "fit": _clean_list([float(res.fit.eval(x.flow)) for x in lv], 1)
         if res.fit is not None else None,
         "t_start": _clean_list([x.t_start for x in lv], 3),

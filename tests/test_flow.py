@@ -228,3 +228,46 @@ def test_flow_json_has_curves(tmp_path):
     assert len(c["flow"]) == len(c["force_mean"]) == len(c["fit"])
     assert 100 < len(c["capture_t"]) <= 1600
     json.loads(json.dumps(data), parse_constant=lambda x: pytest.fail("NaN in json"))
+
+
+def test_flow_stops_before_the_heat_watch_on_the_heater_model(tmp_path):
+    """Kalico's INDX heater model running ahead of the reading (a filament
+    term too small): the sweep stops before the INDX heat watch would set the
+    target to 0, and the limit is the model's."""
+    printer, mod = _setup(tmp_path)
+    ext = printer.lookup_object("toolhead").extruder
+    ext.model_k = 1.4                     # 35 C at 25 mm3/s, 38.5 C at 27.5
+    res, meta, rid = mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {
+        "TEMP": 240, "FILAMENT": "ABS", "MIN": 5, "MAX": 34, "STEP": 2.5}))
+    assert meta["model_stop"] and meta["model_limit"] == 50.0
+    assert "modèle de chauffe de Kalico" in meta["aborted"]
+    assert max(meta["flows"]) <= 25.0                     # never past the gap of 35 C
+    assert res.model_flow == max(meta["flows"])
+    out = "\n".join(printer.gcode.responses)
+    assert "écart au modèle de chauffe (Kalico)" in out
+    assert "LOAD_FILAMENT TOOL=" in out and "MEASURE=1" in out
+    data = json.load(open(os.path.join(mod.results_dir, rid + ".json")))
+    assert data["markers"]["model"] == res.model_flow
+
+
+def test_flow_analysis_reads_the_model_gap():
+    import numpy as np
+    from indx_auto_pa import flow as fl
+    t, f, levels = [], [], []
+    t0 = 2.0
+    for i, q in enumerate([5, 10, 15, 20, 25, 30]):
+        tt = np.linspace(t0, t0 + 1.99, 200)
+        t.extend(tt)
+        f.extend(-(40.0 * q + 200.0) + 0 * tt)
+        levels.append(fl.FlowLevel(flow=q, feed=q / 2.405, t_start=t0, t_end=t0 + 2.0))
+        t0 += 2.0
+    t = list(np.linspace(0, 1.4, 50)) + t
+    f = [0.0] * 50 + f
+    gt = np.arange(2.0, t0, 0.1)
+    gap = np.array([1.2 * levels[min(5, int((x - 2.0) // 2))].flow for x in gt])
+    res = fl.analyse_flow(t, f, levels, (0, 1.5), heater_gap_t=gt, heater_gap=gap, gap_limit=35.0)
+    assert res.model_flow == 30 and res.limit_flow == 30 and res.limit_source == fl.MARKER_LABELS["model"]
+    assert abs(res.levels[2].gap_max - 18.0) < 1e-6
+    res = fl.analyse_flow(t, f, levels[:4], (0, 1.5), heater_gap_t=gt, heater_gap=gap, gap_limit=35.0,
+                          model_stop=True)
+    assert res.model_flow == 20

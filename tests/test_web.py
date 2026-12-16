@@ -921,6 +921,7 @@ def test_temperature_series_and_its_proposals(server, browser):
     pg.wait_for_selector("#dlg[open] #dlg-body code")
     code = pg.inner_text("#dlg-body code")
     assert "INDX_FLOW_TEMPS FILAMENT=PETG TEMPS=225,235" in code and "APPLY=0" in code and "PA=1" not in code
+    assert "La page te demande quelle température garder" in pg.inner_text("#dlg-body")
     pg.click("#dlg-ok")
     # the choice, before anything else
     pg.wait_for_function("document.querySelector('#dlg[open] #dlg-title') && "
@@ -942,6 +943,13 @@ def test_temperature_series_and_its_proposals(server, browser):
     assert all("°C" in it.inner_text() for it in pg.query_selector_all(".res-item"))
     pg.wait_for_selector("#res-detail .proposal.on")
     pg.click(".res-filter .seg-btn[data-kind=all]")
+    # a series that ended while the page was away: asked at the next load
+    pg.evaluate("localStorage.setItem('iap.pendingTemps', JSON.stringify({known: [], pa: false}))")
+    pg.reload()
+    pg.wait_for_selector("#st-conn.on", timeout=10000)
+    pg.wait_for_selector("#dlg[open] .choose-row", timeout=10000)
+    assert pg.evaluate("localStorage.getItem('iap.pendingTemps')") is None
+    pg.click("#dlg button[value=cancel]")
     # "later": the button of the series detail and of the filament step
     pg.evaluate("window.IAP.chooseTemp(window.IAP.results().filter(r => r.kind === 'flow_temps')[0], false)")
     pg.wait_for_selector("#dlg[open] .choose-row")

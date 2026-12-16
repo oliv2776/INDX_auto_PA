@@ -662,7 +662,9 @@ Exemples :
 * **Les derniers paliers peuvent faire sauter l'extrudeur.** C'est voulu :
   c'est le signe le plus tardif. Le test s'arrête de lui-même si la buse
   passe 15 °C sous la consigne (`flow_abort_drop`), si la chauffe se coupe
-  (puissance à 0 avec la buse sous la consigne) ou si la consigne passe à 0.
+  (puissance à 0 avec la buse sous la consigne), si la consigne passe à 0,
+  ou si le modèle de chauffe de Kalico s'éloigne trop de la mesure (voir
+  plus bas).
   Avant chaque palier, le test laisse la file de mouvements descendre à
   0,6 s (Kalico en garde sinon jusqu'à 4 s d'avance, deux paliers) : il
   s'arrête au plus un palier après le problème. L'extrudeur marque donc un
@@ -765,7 +767,12 @@ dans le profil avec son débit max (`INDX_FLOW_TEMPS_USE`). Si la case
 devient **Utiliser et mesurer le K** et lance `INDX_AUTO_PA` à cette
 température. **Plus tard** laisse le profil tel quel ; l'étape **Choisir la
 température** du filament passe alors à faire, avec un bouton pour rouvrir
-le choix.
+le choix. Le choix vient après la dernière température : chaque
+température est d'abord une mesure de débit max complète. Si la page a été
+fermée ou rechargée pendant la série, ou a perdu Moonraker, elle pose la
+question au prochain chargement, une fois l'imprimante au repos. Lancée en
+console avec `APPLY=0`, la série donne à la fin la commande
+`INDX_FLOW_TEMPS_USE` à compléter.
 
 **Un rapport pour toute la série** : `temps_<filament>_<date>` (`.html`,
 `.csv`, `.json`), en plus du rapport de chaque température. Il donne les
@@ -2081,11 +2088,28 @@ et les profils repartent de zéro.
   premier signe.
 * **Température et chauffe** : une buse qui passe sous sa consigne, ou une
   chauffe à 100 %, veut dire que la chauffe ne suit plus.
+* **« Écart au modèle de chauffe (Kalico) »** : Kalico calcule, à partir
+  de la puissance envoyée, du ventilateur et du filament (densité, capacité
+  thermique), la température que la buse devrait avoir. Le test extrude
+  beaucoup de filament dans le vide : si le modèle compte mal la chaleur
+  qu'il emporte, il attend la buse bien plus chaude qu'elle n'est, alors
+  qu'elle tient sa consigne. À 40 °C d'écart, la surveillance de chauffe de
+  l'INDX Suite remet la consigne à 0 ; à 50 °C (`max_model_error`), Kalico
+  arrête l'imprimante. Le test suit cet écart avant chaque palier et
+  s'arrête avant : à 35 °C, ou quand le palier suivant risquerait
+  d'atteindre 38 °C au rythme où l'écart monte. Le dernier palier mesuré
+  devient la limite (signe **écart au modèle de chauffe**) : elle vaut aussi
+  à l'impression, où la surveillance mettrait l'impression en pause. Pour
+  la repousser, mesure le filament : `LOAD_FILAMENT TOOL=<n> MEASURE=1`
+  (sa capacité thermique, enregistrée pour l'outil), puis refais la mesure.
+  L'écart de chaque palier est dans le rapport, le tableau par palier et le
+  `.csv` (`model_gap_c`). Sans le modèle de chauffe INDX (autre tête, modèle
+  pas encore mesuré), rien ne change.
 * **« Chauffe coupée »** : la puissance tombe à 0 alors que la buse est
-  sous sa consigne. La chauffe n'est pas à bout, elle s'est arrêtée : une
-  protection de la tête, une macro qui a remis la consigne à 0... Cherche
-  dans `klippy.log` à l'heure de la mesure. Les paliers suivants ne
-  comptent pas.
+  sous sa consigne. La chauffe n'est pas à bout, elle s'est arrêtée : la
+  surveillance de chauffe de l'INDX Suite (voir juste au-dessus), une macro
+  qui a remis la consigne à 0... Cherche dans `klippy.log` à l'heure de la
+  mesure (`INDX heat watch`). Les paliers suivants ne comptent pas.
 * **« Surtension de sa bobine de chauffe »** : la tête INDX envoie à chaque
   mesure de température un indicateur de surtension de la bobine, que
   Kalico n'utilise pas. Le test le surveille et dit quand il change. Sa

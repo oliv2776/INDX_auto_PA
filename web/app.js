@@ -20,6 +20,7 @@
     ['deviation', tx('force au-dessus de la courbe')],
     ['variance', tx('force instable (écart-type)')],
     ['heater', tx('chauffe saturée / buse qui refroidit')],
+    ['model', tx('écart au modèle de chauffe (Kalico)')],
     ['collapse', tx("effondrement (l'extrudeur saute)")]
   ];
   var STATES = {
@@ -512,18 +513,18 @@
     ].concat((name ? headWarnings(name) : []).map(function (w) { return h('p', { 'class': 'warn', text: w }); })).concat([
       tx('Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.') +
         (kind === 'flow' || kind === 'temps' ? tx(" Les derniers paliers peuvent faire sauter l'extrudeur : c'est voulu.") : ''),
+      kind === 'temps' ? h('p', { text: tx('Chaque température fait une mesure de débit max complète, de la plus froide à la plus chaude. La page te demande quelle température garder une fois la dernière mesurée.') }) : null,
       h('p', {}, [tx('Commande : '), h('code', { text: script })])
     ]), tx('Lancer')).then(function (ok) {
       if (!ok) return;
+      // kept in this browser: the choice opens even if the page is reloaded
+      // or loses Moonraker before the end (checkPendingTemps)
+      if (kind === 'temps') pendingTemps({ known: results.filter(function (r) { return kindOf(r) === 'flow_temps'; }).map(function (r) { return r.id; }), pa: wantPa });
       runMeasure(script, kind === 'temps' ? 'flow' : kind, K.title + (name ? ' · ' + name : '')).then(function (done) {
+        if (kind === 'temps') { if (done) checkPendingTemps(!name); return; }
         if (!done) return;
         var newest = results.filter(function (r) { return kindOf(r) === K.want; })[0];
         if (!newest) return;
-        if (kind === 'temps') {
-          if (!name) showResult(newest.id);
-          chooseTemp(newest, wantPa);
-          return;
-        }
         if (!name) showResult(newest.id);
         else toast(K.title + ' · ' + name + tx(' : terminé'), false, { label: tx('Voir la mesure'), fn: function () { showResult(newest.id); } });
       });
@@ -550,6 +551,29 @@
       toast(err.message, true);
       return false;
     });
+  }
+
+  // a temperature series started from this browser, waiting for its choice
+  var PENDING_KEY = 'iap.pendingTemps';
+  function pendingTemps(v) {
+    try {
+      if (v === undefined) return JSON.parse(window.localStorage.getItem(PENDING_KEY)) || null;
+      if (v === null) window.localStorage.removeItem(PENDING_KEY);
+      else window.localStorage.setItem(PENDING_KEY, JSON.stringify(v));
+    } catch (e) { /* no storage: only the run's own end asks */ }
+    return null;
+  }
+  // a new series since the launch, the printer idle: ask now (once)
+  function checkPendingTemps(show) {
+    var pend = pendingTemps();
+    if (!pend || running || $('dlg').open) return;
+    var act = (st.indx_auto_pa && st.indx_auto_pa.activity) || {};
+    if (act.state && act.state !== 'idle') return;
+    var r = results.filter(function (x) { return kindOf(x) === 'flow_temps' && (pend.known || []).indexOf(x.id) < 0; })[0];
+    if (!r) return;
+    pendingTemps(null);
+    if (show) showResult(r.id);
+    chooseTemp(r, pend.pa);
   }
 
   // the end of a temperature series: the user picks one of its proposals,
@@ -690,6 +714,7 @@
       if (page === 'results') { renderList(); renderDetail(); }
       else if (page === 'home') renderHome();
       else if (page === 'filaments') { filKey = null; renderFilaments(); }
+      setTimeout(function () { checkPendingTemps(false); }, 0);
     }).catch(function (e) {
       // folder missing: nothing measured yet
       results = [];
@@ -1211,19 +1236,25 @@
         series: all.map(function (x, i) { var cc = x.curves || {}; return { name: all.length > 1 ? seriesName(x) : null, x: cc.flow || [], y: (cc.power_mean || []).map(function (v) { return v == null ? null : 100 * v; }), color: COLORS[i], style: 'both' }; }),
         vlines: vl, hline: 100 });
     }
+    if ((c.model_gap || []).some(function (v) { return v != null; })) {
+      chartCard(grid, { title: tx('Écart au modèle de chauffe de Kalico (maxi par palier)'), xlabel: tx('débit (mm³/s)'), ylabel: '°C', yunit: ' °C',
+        series: all.map(function (x, i) { var cc = x.curves || {}; return { name: all.length > 1 ? seriesName(x) : null, x: cc.flow || [], y: cc.model_gap || [], color: COLORS[i], style: 'both' }; }),
+        vlines: vl, hline: r.model_limit ? r.model_limit - 10 : null, yzero: true });
+    }
     if (c.capture_t) {
       var cap = h('div', { style: 'grid-column: 1 / -1' });
       grid.appendChild(cap);
       chartCard(cap, { title: tx('Capture complète (force recalée)'), xlabel: tx('temps (s)'), ylabel: tx('force (g)'), yunit: ' g', xunit: ' s',
         series: [{ name: null, x: c.capture_t, y: c.capture_force, color: COLORS[0], width: 1.2 }] });
     }
-    var tb = h('table', {}, [h('tr', {}, [tx('débit mm³/s'), tx('filament mm/s'), tx('force g'), tx('écart-type g'), tx('courbe g'), '°C', tx('chauffe %')].map(function (x) { return h('th', { text: x }); }))]);
+    var tb = h('table', {}, [h('tr', {}, [tx('débit mm³/s'), tx('filament mm/s'), tx('force g'), tx('écart-type g'), tx('courbe g'), '°C', tx('chauffe %'), tx('écart modèle °C')].map(function (x) { return h('th', { text: x }); }))]);
     (c.flow || []).forEach(function (q, i) {
       tb.appendChild(h('tr', { 'class': (r.limit_flow != null && Math.abs(q - r.limit_flow) < 1e-6) ? 'best' : null }, [
         h('td', { text: num(q, 1) }), h('td', { text: num((c.feed || [])[i], 2) }), h('td', { text: num((c.force_mean || [])[i], 0) }),
         h('td', { text: num((c.force_std || [])[i], 1) }), h('td', { text: num((c.fit || [])[i], 0) }),
         h('td', { text: num((c.temp_mean || [])[i], 1) }),
-        h('td', { text: (c.power_mean || [])[i] != null ? num(100 * c.power_mean[i], 0) : '–' })]));
+        h('td', { text: (c.power_mean || [])[i] != null ? num(100 * c.power_mean[i], 0) : '–' }),
+        h('td', { text: (c.model_gap || [])[i] != null ? num(c.model_gap[i], 0) : '–' })]));
     });
     grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: tx('Par palier') }), h('div', { 'class': 'table-wrap' }, [tb])]));
     updateIdleButtons();
@@ -1336,6 +1367,10 @@
       chartCard(g2, { title: tx('Écart de la buse à sa consigne'), xlabel: tx('débit (mm³/s)'), ylabel: '°C', yunit: ' °C',
         series: ok.map(function (x, i) { var u = used(x, 'temp_mean'); return { name: Math.round(x.temp) + ' °C', x: u.x, y: u.y.map(function (v) { return v - x.temp; }), color: COLORS[i % COLORS.length], style: 'both' }; }),
         hline: 0 });
+    }
+    if (ok.some(function (x) { return (x.levels.model_gap || []).some(function (v) { return v != null; }); })) {
+      chartCard(g2, { title: tx('Écart au modèle de chauffe de Kalico (maxi par palier)'), xlabel: tx('débit (mm³/s)'), ylabel: '°C', yunit: ' °C',
+        series: ser('model_gap'), yzero: true });
     }
     rows.forEach(function (x) {
       if (!(x.notes || []).length) return;
