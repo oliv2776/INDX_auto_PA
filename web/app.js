@@ -13,7 +13,8 @@
     ['fall', tx('aire signée de descente')],
     ['segments', tx('estimation par segment')],
     ['integral', tx('aire intégrale U1')],
-    ['phase', tx('déphasage')]
+    ['phase', tx('déphasage')],
+    ['exp', tx('réponse exponentielle')]
   ];
   var MARKERS = [
     ['deviation', tx('force au-dessus de la courbe')],
@@ -233,11 +234,30 @@
       }
       $('run-state').textContent = label;
     }
+    updateLive(show);
     updateChamber();
     refreshProfiles();
     renderCheck();
     if (page === 'filaments') renderFilamentsIfChanged();
     if (page === 'home') renderHomeIfChanged();
+    if (page === 'settings') {
+      var ck = JSON.stringify(st.indx_auto_pa && st.indx_auto_pa.calibration);
+      if (ck !== calibKey) { calibKey = ck; renderCalibCard(); }
+    }
+  }
+  var calibKey = null;
+  // the load cell while a measurement runs (Kalico streams it, about 40 Hz)
+  var liveChart = null, liveSeq = null;
+  function updateLive(show) {
+    var lv = st.indx_auto_pa && st.indx_auto_pa.live;
+    var box = $('run-live');
+    var on = !!(show && lv && lv.t && lv.t.length > 5);
+    box.hidden = !on;
+    if (!on || lv.seq === liveSeq) return;
+    liveSeq = lv.seq;
+    var opts = { title: tx('Force en direct'), xlabel: tx('temps (s)'), ylabel: tx('force (g)'), yunit: ' g', xunit: ' s',
+      series: [{ name: null, x: lv.t, y: lv.f, color: COLORS[0], width: 1.4 }], height: 180 };
+    if (liveChart) liveChart.update(opts); else liveChart = new Chart(box, opts);
   }
   function canRun() {
     return klippyReady() && st.indx_auto_pa !== null && !printing() && !busyState() && !running;
@@ -304,7 +324,9 @@
       adv: [['VFR', tx('Débit rapide (mm³/s)'), num_({ min: 1, max: 60, step: 0.01 })],
         ['VFR_LOW', tx('Débit lent (mm³/s)'), num_({ min: 0.2, max: 20, step: 0.01 })],
         ['ESTIMATOR', tx('Estimateur'), { select: [['', tx('par défaut')], ['median', tx('médiane des estimateurs')], ['bd', 'bd_pressure'],
-          ['fall', tx('aire de descente')], ['segments', tx('estimation par segment')], ['integral', tx('aire intégrale U1')], ['phase', tx('déphasage')]] }]],
+          ['fall', tx('aire de descente')], ['segments', tx('estimation par segment')], ['integral', tx('aire intégrale U1')], ['phase', tx('déphasage')],
+          ['exp', tx('réponse exponentielle')]] }],
+        ['MODE', tx('Recherche du K'), { select: [['', tx('par défaut')], ['SECANT', tx('resserrée (moins de K)')], ['GRID', tx('toute la plage')]] }]],
       checks: [['APPLY', tx('Appliquer le K trouvé'), true]] },
     retract: { cmd: 'INDX_RETRACT_TEST', want: 'retract', title: tx('Rétraction'),
       fields: [TEMP_F, ['FLOW', tx('Débit (mm³/s)'), num_({ min: 1, max: 40, step: 0.5, placeholder: '10' })],
@@ -404,9 +426,17 @@
       var ts = d.tslow || 1.0, tf = d.tfast || 0.25, wu = d.warmup || 4;
       if (!(k1 > k0 && ks > 0)) return null;
       var n = Math.floor((k1 - k0) / ks + 1e-9) + 1;
-      var sec = n * (ts + cyc * (tf + ts)) + (wu - 1) * ts;
-      var mm = (n * (vlow * ts + cyc * (vfr * tf + vlow * ts)) + (wu - 1) * vlow * ts) / AREA;
-      return { n: n, sec: sec, mm: mm, what: n + tx(' valeurs de K') };
+      var mode = (val(box, 'MODE') || d.mode || 'secant').toLowerCase();
+      var lead = 1;
+      var m = n;
+      if (mode === 'secant') {
+        // a search measures about 3 + log2(n) of the n values, each after 2 slow legs
+        m = Math.min(n, 3 + Math.ceil(Math.log(Math.max(2, n)) / Math.LN2));
+        lead = 2;
+      }
+      var sec = m * (lead * ts + cyc * (tf + ts)) + (wu - lead) * ts;
+      var mm = (m * (lead * vlow * ts + cyc * (vfr * tf + vlow * ts)) + (wu - lead) * vlow * ts) / AREA;
+      return { n: m, sec: sec, mm: mm, what: (m < n ? tx('environ ') + m + tx(' valeurs de K sur ') + n : n + tx(' valeurs de K')) };
     }
     if (kind !== 'flow') return null;
     var q0 = numOr(box, 'MIN', 5), q1 = numOr(box, 'MAX', 35), qs = numOr(box, 'STEP', 1.5), dw = numOr(box, 'DWELL', 2);
@@ -813,11 +843,12 @@
   // the estimators that agree with the K kept (within 1.5 steps)
   function agreeing(r) {
     var tol = 1.5 * (r.kstep || 0.005), n = 0, all = 0;
+    var kk = r.k_measured != null ? r.k_measured : r.k_opt;   // before the calibration
     ESTIMATORS.forEach(function (e) {
       var v = (r.estimates || {})[e[0]];
       if (v == null) return;
       all++;
-      if (r.k_opt != null && Math.abs(v - r.k_opt) <= tol) n++;
+      if (kk != null && Math.abs(v - kk) <= tol) n++;
     });
     return { n: n, all: all };
   }
@@ -830,10 +861,12 @@
       onclick: function () { applyK(r.k_opt); } });
     if (r.k_opt == null) applyBtn.disabled = true;
     var warnings = [];
-    if (r.k_opt != null && ks.length) {
+    var kraw = r.k_measured != null ? r.k_measured : r.k_opt;
+    var range = r.k_range || [ks[0], ks[ks.length - 1]];
+    if (kraw != null && ks.length) {
       var edge = 0.5 * (r.kstep || 0.005);
-      if (r.k_opt <= ks[0] + edge) warnings.push(tx('K au bord bas de la plage : relance avec un K de départ plus petit.'));
-      if (r.k_opt >= ks[ks.length - 1] - edge) warnings.push(tx('K au bord haut de la plage : relance avec un K max plus haut.'));
+      if (kraw <= range[0] + edge) warnings.push(tx('K au bord bas de la plage : relance avec un K de départ plus petit.'));
+      if (kraw >= range[1] - edge) warnings.push(tx('K au bord haut de la plage : relance avec un K max plus haut.'));
     }
     if (r.k_spread != null && r.k_spread > 3 * (r.kstep || 0.005)) warnings.push(tx('Les estimateurs ne sont pas d\'accord : regarde les courbes avant de faire confiance au résultat.'));
     var ag = agreeing(r);
@@ -845,9 +878,14 @@
         h('div', { 'class': 'hero' }, [r.k_opt != null ? 'K ' + num(r.k_opt, 4) : tx('Pas de K fiable'),
           r.k_opt != null ? h('span', { 'class': 'chip ' + (good ? 'ok' : 'todo'),
             text: (good ? tx('fiable') : tx('à vérifier')) + ' · ' + ag.n + '/' + ag.all + tx(' méthodes d\'accord') }) : null]),
-        h('div', { 'class': 'muted small', text: tx(r.k_opt_source || '') + (r.k_spread != null ? tx(' · écart ') + num(r.k_spread, 4) : '') })
+        h('div', { 'class': 'muted small', text: tx(r.k_opt_source || '') + (r.k_spread != null ? tx(' · écart ') + num(r.k_spread, 4) : '') }),
+        r.exp_ci ? h('div', { 'class': 'muted small', text: tx('Intervalle à 90 % (réponse exponentielle) : ') + num(r.exp_ci[0], 4) + ' – ' + num(r.exp_ci[1], 4) }) : null,
+        r.search ? h('div', { 'class': 'muted small', text: tx('Recherche : ') + r.search.measured + tx(' valeurs de K mesurées sur ') + r.search.grid +
+          (r.search.fallback ? tx(' (pas de changement de signe : toute la plage)') : '') }) : null
       ]),
-      h('div', { 'class': 'actions' }, [applyBtn, profileButton(r, 'K', r.k_opt), fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'), delBtn(r)])
+      h('div', { 'class': 'actions' }, [applyBtn, profileButton(r, 'K', r.k_opt), fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'),
+        h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('Réanalyser'), title: 'INDX_AUTO_PA_REANALYSE ID=' + r.id,
+          onclick: function () { reanalyse(r.id); } }), delBtn(r)])
     ]));
     if (warnings.length) {
       var wl = h('ul', { 'class': 'notes' });
@@ -899,7 +937,8 @@
       var v = (r.estimates || {})[e[0]];
       var b = v != null ? h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: tx('appliquer'),
         onclick: function () { applyK(v); } }) : null;
-      t.appendChild(h('tr', {}, [h('td', { text: e[1] }), h('td', { text: num(v, 4) }), h('td', {}, [b])]));
+      var ci = e[0] === 'exp' && r.exp_ci ? ' (' + num(r.exp_ci[0], 4) + ' – ' + num(r.exp_ci[1], 4) + ')' : '';
+      t.appendChild(h('tr', {}, [h('td', { text: e[1] }), h('td', { text: num(v, 4) + ci }), h('td', {}, [b])]));
     });
     tech.appendChild(h('div', { 'class': 'table-wrap' }, [t]));
     tech.appendChild(h('p', { 'class': 'muted small', style: 'margin-top:10px', text:
@@ -931,6 +970,11 @@
       yfmt: function (v) { return v.toFixed(3); } }));
     chartCard(grid, kOpts({ title: tx('Aire intégrale U1 (zéro = bon K)'), xlabel: 'K', ylabel: 'g·s', series: cmpSeries('integral_area'), vlines: vl, hline: 0 }));
     chartCard(grid, kOpts({ title: tx('Déphasage force / commande (zéro = bon K)'), xlabel: 'K', ylabel: 'ms', yunit: ' ms', series: cmpSeries('phase_lag_ms'), vlines: vl, hline: 0 }));
+    if ((c.exp_k || []).some(function (v) { return v != null; })) {
+      chartCard(grid, kOpts({ title: tx('Réponse exponentielle (constante de temps par K réglé)'), xlabel: tx('K réglé'), ylabel: tx('K estimé'),
+        series: cmpSeries('exp_k'), vlines: vl, hline: r.estimates && r.estimates.exp,
+        yfmt: function (v) { return v.toFixed(3); } }));
+    }
     if (ks.length) {
       var tb = h('table', {}, [h('tr', {}, ['K', 'cycles ok', tx('coût'), tx('aire desc.'), tx('K estimé'), tx('aire U1'), tx('déphasage ms')].map(function (x) { return h('th', { text: x }); }))]);
       ks.forEach(function (k, i) {
@@ -944,6 +988,18 @@
       grid.appendChild(h('div', { 'class': 'card', style: 'grid-column: 1 / -1' }, [h('div', { 'class': 'chart-title', text: tx('Par valeur de K') }), h('div', { 'class': 'table-wrap' }, [tb])]));
     }
     updateIdleButtons();
+  }
+
+  // the analysis again, on the saved capture (new estimators, calibration)
+  function reanalyse(id) {
+    ask(tx('Réanalyser cette mesure ?'), [tx('L\'analyse est refaite sur la capture enregistrée, sans rien extruder : estimateurs actuels et recalage s\'il est activé. Le K du profil ne change pas.')],
+      tx('Réanalyser')).then(function (ok) {
+      if (!ok) return;
+      mr.gcode('INDX_AUTO_PA_REANALYSE ID=' + id).then(function () {
+        toast(tx('Mesure réanalysée'));
+        return loadResults();
+      }).catch(function (e) { toast(e.message, true); });
+    });
   }
 
   function applyK(k) {
@@ -1039,7 +1095,9 @@
       h('div', {}, [hero,
         h('div', { 'class': 'muted small', text: r.above_range
           ? tx('Aucune limite atteinte : la hotend suit encore au dernier palier. Relance avec un débit maxi plus haut.')
-          : (r.limit_flow != null ? tx('limite ') + num(r.limit_flow, 1) + ' mm³/s (' + tx(r.limit_source || '') + tx(') moins ') + Math.round(100 * (r.derate || 0)) + tx(' % de marge') : '') })
+          : (r.limit_flow != null ? tx('limite ') + num(r.limit_flow, 1) + ' mm³/s (' + tx(r.limit_source || '') + tx(') moins ') + Math.round(100 * (r.derate || 0)) + tx(' % de marge') : '') }),
+        r.external != null && !r.above_range ? h('div', { 'class': 'muted small', text: tx('Parois extérieures : ') + num(r.external, 1) +
+          tx(' mm³/s (premiers signes à ') + num(r.early_flow, 1) + ' mm³/s)' }) : null
       ]),
       h('div', { 'class': 'actions' }, [profileButton(r, 'MAX_FLOW', r.above_range ? null : r.max_flow), fileLink(r, 'html', tx('Rapport')), fileLink(r, 'csv', 'CSV'), delBtn(r)])
     ]));
@@ -1317,8 +1375,12 @@
   // what the Orca profile is made of: a change means downloading it again
   function orcaSig(p) {
     p = p || {};
-    return JSON.stringify([p.temp || null, p.pa && p.pa.k, p.flow && p.flow.max_flow, p.retract && p.retract.length,
-      p.flow_ratio && p.flow_ratio.value, p.brand && p.brand.orca, p.material || null]);
+    var sig = [p.temp || null, p.pa && p.pa.k, p.flow && p.flow.max_flow, p.retract && p.retract.length,
+      p.flow_ratio && p.flow_ratio.value, p.brand && p.brand.orca, p.material || null];
+    // a PA model changes the Orca profile too (added at the end: older
+    // signatures stay valid for profiles without one)
+    if (p.pa_model && (p.pa_model.points || []).length) sig.push(p.pa_model.points.map(function (q) { return q.k; }));
+    return JSON.stringify(sig);
   }
   function near(a, b) { return a == null || b == null || Math.abs(a - b) <= 2.5; }
 
@@ -1892,6 +1954,10 @@
       headWarnings(name).forEach(function (w) { body.appendChild(h('div', { 'class': 'warn-box', text: w })); });
       var t = autoTemp(name);
       body.appendChild(measureForm(x.id, { name: name, temp: p.temp || (t ? t[0] : null) }));
+      if (x.id === 'pa') { body.appendChild(knownKBox(name, p)); body.appendChild(paModelBox(name, p)); }
+      if (x.id === 'flow' && p.flow && p.flow.external != null) {
+        body.appendChild(h('p', { 'class': 'small', style: 'margin-top:10px', text: outerWallText(p) }));
+      }
     } else if (x.id === 'ratio') {
       var t_ = x.flowTest || {};
       var fr_ = p.flow_ratio || {};
@@ -1921,6 +1987,91 @@
     return body;
   }
 
+  // the K validated on a print: the profile's K, and a pair for the calibration
+  function knownKBox(name, p) {
+    var kk = p.known_k || {};
+    var inp = h('input', { type: 'number', name: 'KNOWN_K', min: 0.001, max: 2, step: 0.001, value: kk.value != null ? kk.value : '',
+      placeholder: p.pa && p.pa.k != null ? num(p.pa.k, 4) : '0.040', 'aria-label': tx('K validé à l\'impression') });
+    var info = kk.value != null
+      ? tx('Validé : ') + num(kk.value, 4) + (kk.measured ? tx(', mesuré ') + num(kk.measured, 4) + ' (' + (kk.measured >= kk.value ? '+' : '') +
+          Math.round(100 * (kk.measured - kk.value) / kk.value) + ' %)' : tx(', sans mesure à comparer')) + (kk.date ? tx(', le ') + dateShort(kk.date) : '')
+      : tx('Si un test imprimé (pressure advance d\'Orca) ou une pièce donne un meilleur K, saisis-le : il devient le K du profil, et l\'écart avec la mesure sert à recaler les prochaines (Réglages, Recalage du K).');
+    return h('div', { 'class': 'sub-block' }, [
+      h('div', { 'class': 'sub-title', text: tx('K validé à l\'impression') }),
+      h('p', { 'class': 'small muted', text: info }),
+      h('div', { 'class': 'actions' }, [inp,
+        h('button', { type: 'button', 'class': 'small', text: tx('Enregistrer'), onclick: function () {
+          var v = parseFloat(inp.value);
+          if (!(v > 0 && v < 2)) { inp.reportValidity(); toast(tx('Donne un K entre 0 et 2.'), true); return; }
+          mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' KNOWN_K=' + v.toFixed(4))
+            .then(function () { toast(tx('K validé enregistré')); }).catch(function (e) { toast(e.message, true); });
+        } }),
+        kk.value != null ? h('button', { type: 'button', 'class': 'small text', text: tx('Effacer'), onclick: function () {
+          mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' CLEAR=KNOWN_K').catch(function (e) { toast(e.message, true); });
+        } }) : null])]);
+  }
+
+  // Orca's adaptive pressure advance: K measured at several fast flows
+  function paModelBox(name, p) {
+    var pm = p.pa_model || {};
+    var pts = pm.points || [];
+    var kids = [h('div', { 'class': 'sub-title', text: tx('PA selon le débit (adaptatif d\'Orca)') })];
+    if (pts.length) {
+      kids.push(h('p', { 'class': 'small', text: pts.map(function (q) { return num(q.flow, 1) + ' mm³/s : K ' + num(q.k, 4); }).join(' · ') +
+        tx(' · accélération ') + Math.round(pm.accel || 0) + (pm.date ? tx(', le ') + dateShort(pm.date) : '') }));
+      if (pts.length >= 2 && pts[pts.length - 1].k > pts[0].k * 1.1) {
+        kids.push(h('div', { 'class': 'warn-box', text: tx('Le K monte avec le débit, l\'inverse de ce qu\'Orca attend : vérifie l\'extrudeur avant d\'activer le mode adaptatif.') }));
+      }
+    } else {
+      kids.push(h('p', { 'class': 'small muted', text: tx('Le K baisse en général quand le débit monte. Mesuré à 3 ou 4 débits, il remplit le pressure advance adaptatif du profil Orca, qui choisit le K selon le débit de chaque trait.') }));
+    }
+    kids.push(h('div', { 'class': 'actions' }, [
+      h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', text: pts.length ? tx('Remesurer') : tx('Mesurer à plusieurs débits'),
+        onclick: function () { runPaModel(name, p); } }),
+      pts.length ? h('button', { type: 'button', 'class': 'small text', text: tx('Effacer'), onclick: function () {
+        mr.gcode('INDX_AUTO_PA_PROFILE NAME=' + name + ' CLEAR=PA_MODEL').catch(function (e) { toast(e.message, true); });
+      } }) : null]));
+    return h('div', { 'class': 'sub-block' }, kids);
+  }
+  function runPaModel(name, p) {
+    var top = p.flow && p.flow.max_flow ? p.flow.max_flow : 20;
+    var dflt = [0.25, 0.5, 0.75, 1].map(function (x) { return Math.round(top * x * 10) / 10; }).join(',');
+    var inp = h('input', { type: 'text', name: 'FLOWS', value: dflt, pattern: '^\\s*[0-9.]+(\\s*,\\s*[0-9.]+){1,5}\\s*$' });
+    var temp = p.temp ? Math.round(p.temp) : null;
+    ask(tx('K à plusieurs débits · ') + name, [
+      tx('Une recherche du K par débit rapide, dans l\'air, environ 1 min 30 et 150 à 250 mm de filament chacune. Le K du profil ne change pas ; les points vont dans le profil Orca (pressure advance adaptatif).'),
+      h('label', {}, [tx('Débits (mm³/s, de 2 à 6, séparés par des virgules)'), inp]),
+      tx('Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.')
+    ].concat(headWarnings(name).map(function (w) { return h('p', { 'class': 'warn', text: w }); })), tx('Lancer')).then(function (ok) {
+      if (!ok) return;
+      var script = 'INDX_PA_MODEL FILAMENT=' + name + (temp ? ' TEMP=' + temp : '') + ' FLOWS=' + inp.value.replace(/\s+/g, '');
+      running = { kind: 'pa', title: tx('PA selon le débit · ') + name, started: Date.now() };
+      $('run-log').innerHTML = '';
+      logLine('> ' + script);
+      updateStatus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      mr.gcode(script).then(function () {
+        logLine(tx('Terminé.'));
+        running = null;
+        updateStatus();
+        toast(tx('PA selon le débit · ') + name + tx(' : terminé'));
+        return loadResults();
+      }).catch(function (err) {
+        logLine('!! ' + err.message, true);
+        running = null;
+        updateStatus();
+        toast(err.message, true);
+      });
+    });
+  }
+  // the outer walls: Orca's "Max external volumetric speed" (recent versions)
+  function outerWallText(p) {
+    var q = p.flow.external, nz = p.nozzle || 0.4, lh = 0.2;
+    var speed = q / ((nz - lh * (1 - Math.PI / 4)) * lh);
+    return tx('Parois extérieures : ') + num(q, 1) + tx(' mm³/s conseillés (premiers signes de limite, avant la perte de brillance). Dans les versions récentes d\'Orca : Max external volumetric speed ; sinon, une vitesse de paroi extérieure d\'au plus ') +
+      Math.round(speed) + tx(' mm/s en ') + num(lh, 1) + ' × ' + num(nz, 2) + ' mm.';
+  }
+
   // compare a G-code of the printer with profile name
   function checkPicker(name) {
     var files = gcodeFiles.slice(0, 8);
@@ -1942,8 +2093,10 @@
     var rows = [
       [tx('Température'), p.temp ? Math.round(p.temp) + ' °C' + (tt.chosen ? tx(' · testée de ') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + tx(' °C le ') + dateShort(tt.date) : '') : '–'],
       [tx('Buse'), p.nozzle ? num(p.nozzle, 2) + ' mm' : '–'],
-      ['K', pa.k != null ? num(pa.k, 4) + ' · ' + src(pa) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(', le ') + dateShort(pa.date) : '') : '–'],
+      ['K', pa.k != null ? num(pa.k, 4) + ' · ' + (pa.source === 'impression' ? tx('validé à l\'impression') : src(pa)) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(', le ') + dateShort(pa.date) : '') : '–'],
+      [tx('K selon le débit'), p.pa_model && (p.pa_model.points || []).length ? p.pa_model.points.map(function (q) { return num(q.flow, 1) + ' mm³/s : ' + num(q.k, 4); }).join(' · ') : '–'],
       [tx('Débit max'), fl.max_flow != null ? num(fl.max_flow, 1) + ' mm³/s · ' + src(fl) + (fl.temp ? tx(' à ') + Math.round(fl.temp) + ' °C' : '') + (fl.date ? tx(', le ') + dateShort(fl.date) : '') : '–'],
+      [tx('Parois extérieures'), fl.external != null ? num(fl.external, 1) + ' mm³/s' : '–'],
       [tx('Rétraction'), rr.length != null ? num(rr.length, 2) + ' mm' + (rr.speed ? tx(' à ') + Math.round(rr.speed) + ' mm/s' : '') + ' · ' + src(rr, tx('mesurée')) + (rr.date ? tx(', le ') + dateShort(rr.date) : '') : '–'],
       ['Flow ratio', fr.value != null ? num(fr.value, 3) + ' · ' + (fr.source === 'test' ? tx('test imprimé, bloc ') + fr.block : tx('saisi à la main')) + (fr.date ? tx(', le ') + dateShort(fr.date) : '') : '–'],
       [tx('Marque'), p.brand ? brandSummary(p.brand) : tx('aucune')]
@@ -2130,6 +2283,7 @@
       : tx('La couleur principale reste celle de Mainsail')) + ', ' + (ms.primary || '#2196f3') + '.';
     var d = (st.indx_auto_pa && st.indx_auto_pa.defaults) || {};
     var rows = [['Pressure advance', null, 1], [tx('K de départ'), d.kstart], [tx('K max'), d.kend], [tx('Pas de K'), d.kstep], [tx('Cycles par K'), d.cycles],
+      [tx('Recherche du K'), d.mode == null ? null : (d.mode === 'grid' ? tx('toute la plage') : tx('resserrée (moins de K)'))],
       [tx('Débit rapide (mm³/s)'), d.vfr], [tx('Débit lent (mm³/s)'), d.vfr_low], [tx('Appliquer le K trouvé'), d.apply == null ? null : (d.apply !== false ? tx('oui') : tx('non'))],
       [tx('Débit max'), null, 1], [tx('Débit mini (mm³/s)'), d.flow_min], [tx('Débit maxi (mm³/s)'), d.flow_max], [tx('Pas (mm³/s)'), d.flow_step],
       [tx("Durée d'un palier (s)"), d.flow_dwell], [tx('Ventilateur (%)'), d.flow_fan != null ? Math.round(d.flow_fan) : null],
@@ -2139,11 +2293,55 @@
       t.appendChild(r[2] ? h('tr', {}, [h('th', { colspan: '2', style: 'text-align:left;padding-top:10px', text: r[0] })])
         : h('tr', {}, [h('td', { text: r[0] }), h('td', { text: r[1] == null ? '–' : String(r[1]) })]));
     });
+    renderCalibCard();
     var box = $('set-defaults');
     box.innerHTML = '';
     box.appendChild(h('p', { 'class': 'small muted', text: tx('Les valeurs par défaut des mesures, quand un champ reste vide. À changer dans [indx_auto_pa] (indx_auto_pa.cfg), puis redémarrer Klipper.') }));
     box.appendChild(h('div', { 'class': 'table-wrap' }, [t]));
     box.appendChild(h('p', { 'class': 'small muted', style: 'margin-top:10px' }, [tx('Mesures et profils enregistrés dans '), h('code', { text: 'config/' + resultsPath() })]));
+  }
+
+  // the measured K calibrated on K validated by printing
+  function renderCalibCard() {
+    var box = $('set-calib');
+    if (!box) return;
+    box.innerHTML = '';
+    var c = (st.indx_auto_pa && st.indx_auto_pa.calibration) || { n: 0 };
+    box.appendChild(h('p', { 'class': 'small muted', text: tx('Chaque K validé à l\'impression (étape Pressure advance d\'un filament) est comparé à la mesure faite juste avant. Activé, le recalage corrige les prochaines mesures d\'après ces écarts : avec un seul K validé, un facteur ; à partir de deux, les estimateurs qui suivent le mieux tes impressions comptent le plus.') }));
+    var on = !!c.enabled;
+    var seg = h('div', { 'class': 'seg', id: 'set-calib-on', role: 'group', 'aria-label': tx('Recalage') });
+    [[1, tx('Activé')], [0, tx('Désactivé')]].forEach(function (x) {
+      seg.appendChild(h('button', { type: 'button', 'class': 'seg-btn', 'data-on': String(x[0]), 'aria-pressed': (!!x[0] === on) ? 'true' : 'false', text: x[1],
+        onclick: function () {
+          if (!!x[0] === on) return;
+          mr.gcode('INDX_AUTO_PA_CALIBRATE ENABLE=' + x[0]).catch(function (e) { toast(e.message, true); });
+        } }));
+    });
+    box.appendChild(h('div', { 'class': 'set-row' }, [h('div', {}, [h('b', { text: tx('Recalage des mesures') }),
+      h('div', { 'class': 'muted small', text: c.n ? c.n + tx(' K validé(s) ; écart médian ') + Math.round(100 * (c.err_before || 0)) + tx(' % avant, ') +
+        Math.round(100 * (c.err_after || 0)) + tx(' % après recalage') : tx('aucun K validé pour l\'instant') })]), seg]));
+    if (c.n) {
+      var t = h('table', {}, [h('tr', {}, [tx('Profil'), tx('validé'), tx('mesuré'), tx('recalé')].map(function (x) { return h('th', { text: x }); }))]);
+      (c.pairs || []).forEach(function (r) {
+        t.appendChild(h('tr', {}, [h('td', { text: r.name }), h('td', { text: num(r.known, 4) }), h('td', { text: num(r.measured, 4) }), h('td', { text: num(r.calibrated, 4) })]));
+      });
+      box.appendChild(h('div', { 'class': 'table-wrap' }, [t]));
+      box.appendChild(h('p', { 'class': 'small muted', style: 'margin-top:8px', text: c.mode === 'weighted'
+        ? tx('Poids des estimateurs : ') + Object.keys(c.weights || {}).sort(function (a, b) { return c.weights[b] - c.weights[a]; }).map(function (e) {
+            return e + ' ×' + num(c.scales[e], 2) + ' (' + Math.round(100 * c.errors[e]) + ' %)'; }).join(', ')
+        : tx('Facteur appliqué au K mesuré : ×') + num(c.scale, 2) }));
+    }
+    box.appendChild(h('div', { 'class': 'actions', style: 'margin-top:10px' }, [
+      h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', id: 'btn-reanalyse-all', text: tx('Réanalyser toutes les mesures'),
+        onclick: function () {
+          ask(tx('Réanalyser toutes les mesures de pressure advance ?'), [tx('Les captures enregistrées sont analysées à nouveau, sans rien extruder, avec les estimateurs actuels et le recalage s\'il est activé. Le K des profils qui viennent de ces mesures est mis à jour (pas un K saisi ou validé à la main).')], tx('Réanalyser'))
+            .then(function (ok) {
+              if (!ok) return;
+              mr.gcode('INDX_AUTO_PA_REANALYSE ALL=1 PROFILES=1').then(function () { toast(tx('Mesures réanalysées')); return loadResults(); })
+                .catch(function (e) { toast(e.message, true); });
+            });
+        } })]));
+    updateIdleButtons();
   }
 
   // ----------------------------------------- flow ratio test start / end
@@ -2346,8 +2544,19 @@
     if (pa.k != null) {
       set(tx('Filament'), tx('Pressure advance (activé)'), 'enable_pressure_advance', 1, '');
       set(tx('Filament'), 'Pressure advance K', 'pressure_advance', +pa.k.toFixed(4),
-          (pa.source === 'manuel' ? tx('saisi à la main') : tx('mesuré')) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(' le ') + dateShort(pa.date) : ''));
-      json.adaptive_pressure_advance = ['0'];
+          (pa.source === 'manuel' ? tx('saisi à la main') : pa.source === 'impression' ? tx('validé à l\'impression') : tx('mesuré')) + (pa.temp ? tx(' à ') + Math.round(pa.temp) + ' °C' : '') + (pa.date ? tx(' le ') + dateShort(pa.date) : ''));
+      var pts = (p.pa_model && p.pa_model.points || []).filter(function (q) { return q.k != null; });
+      if (pts.length >= 2) {
+        var acc = Math.round(p.pa_model.accel || 1000);
+        json.adaptive_pressure_advance = ['1'];
+        json.adaptive_pressure_advance_model = [pts.map(function (q) { return (+q.k).toFixed(4) + ',' + (+q.flow).toFixed(2) + ',' + acc; }).join('\n')];
+        rows.push({ group: tx('Filament'), label: tx('Pressure advance adaptatif'), key: 'adaptive_pressure_advance, adaptive_pressure_advance_model',
+          value: pts.map(function (q) { return num(q.k, 4) + ' @ ' + num(q.flow, 1); }).join(' · '),
+          from: tx('mesuré à ') + pts.length + tx(' débits') + (p.pa_model.date ? tx(' le ') + dateShort(p.pa_model.date) : '') });
+        notes.push(tx('Pressure advance adaptatif : mesuré dans l\'air, à une seule accélération (') + acc + tx(') ; Orca reprend le K selon le débit et le garde pour toutes les accélérations. Le K ci-dessus reste la valeur de secours (changements d\'outil).'));
+      } else {
+        json.adaptive_pressure_advance = ['0'];
+      }
       if (pa.temp && temp && Math.abs(pa.temp - temp) > 2) {
         notes.push(tx('K mesuré à ') + Math.round(pa.temp) + tx(' °C, profil à ') + temp + tx(' °C : le K change avec la température, remesure-le à ') + temp + tx(' °C (bouton Mesurer PA).'));
       }
@@ -2367,6 +2576,7 @@
         mv = 0.82 * fl.max_flow; from = tx('82 % du débit max conseillé ') + num(fl.max_flow, 1) + ' mm³/s';
       }
       set(tx('Filament'), tx('Vitesse volumétrique max (mm³/s)'), 'filament_max_volumetric_speed', Math.round(mv), from);
+      if (fl.external != null && fl.external < mv) notes.push(outerWallText(p));
       if (fl.temp && temp && fl.temp < temp - 2) notes.push(tx('Débit max mesuré à ') + Math.round(fl.temp) + tx(' °C, plus froid que le profil : la marge est plus grande à ') + temp + ' °C.');
       if (fl.temp && temp && fl.temp > temp + 2) notes.push(tx('Débit max mesuré à ') + Math.round(fl.temp) + tx(' °C, plus chaud que le profil : remesure-le à ') + temp + tx(' °C, la limite y est plus basse.'));
     } else {

@@ -27,11 +27,14 @@
 
 4. [Pressure advance (INDX_AUTO_PA)](#pressure-advance-indx_auto_pa)
    - [How pressure advance is measured](#how-pressure-advance-is-measured)
-   - [The five estimators](#the-five-estimators)
+   - [The six estimators](#the-six-estimators)
+   - [Searching K instead of sweeping everything](#searching-k-instead-of-sweeping-everything)
    - [What is specific to the INDX](#what-is-specific-to-the-indx)
    - [Running a PA measurement](#running-a-pa-measurement)
    - [INDX_AUTO_PA parameters](#indx_auto_pa-parameters)
    - [After the PA measurement](#after-the-pa-measurement)
+   - [K validated on a print and calibration](#k-validated-on-a-print-and-calibration)
+   - [PA against flow (INDX_PA_MODEL)](#pa-against-flow-indx_pa_model)
 5. [Max flow (INDX_MAX_FLOW)](#max-flow-indx_max_flow)
    - [How max flow is measured](#how-max-flow-is-measured)
    - [The four limit signs](#the-four-limit-signs)
@@ -359,7 +362,7 @@ Compared with PrusaPATuner:
 * the load cell filter delay is compensated (`sensor_delay`, 3 ms by
   default).
 
-### The five estimators
+### The six estimators
 
 | estimator | what it measures | right K |
 |---|---|---|
@@ -368,11 +371,46 @@ Compared with PrusaPATuner:
 | `segments` | K + fall area / amplitude, cycle by cycle | median |
 | `integral` | U1 integral area | zero crossing |
 | `phase` | force/command phase lag, by cross-correlation | zero crossing |
+| `exp` | time constant of the response to each flow change | median of the edges |
+
+The `exp` estimator comes from the work on load cell PA in Klipper (Klipper
+forum, "Automatic PA calibration using hotend loadcells"): after each slow →
+fast or fast → slow switch, the force follows A + B·exp(−t/τ) + D·t (D
+absorbs the sensor drift), and the nozzle's time constant τ is K. The K set
+during the measurement only changes the amplitude B, not τ: every edge of
+every K gives a value. The fit starts half a `smooth_time` after the edge,
+where the smoothed command is steady, and badly fitted edges (R² under 0.6,
+amplitude too small, τ at the edge of the range) are left out. The result
+is the median, with a **90 % confidence interval** (console, report,
+interface).
 
 The K kept is the **median** of the estimators that fall inside the swept
 range. `ESTIMATOR=` picks a single one. The spread between estimators is
 shown: more than three K steps apart means you should look at the curves
 before trusting the result.
+
+### Searching K instead of sweeping everything
+
+By default (`MODE=SECANT`, option `mode: secant`), the measurement does not
+go through every K value of the range (like KAPAT's Bisection and Secant
+modes):
+
+1. it measures both ends of the range, `KSTART` and `KEND`;
+2. the integral area (the `integral` estimator) changes sign at the right
+   K: when it changes sign between the two ends, the next value is picked
+   by the secant method, on the `KSTEP` grid, narrowing the bracket by at
+   least a quarter each time;
+3. once the bracket is down to one K step, it measures one or two more
+   values on each side, for the other estimators.
+
+On the default range (17 values), it usually measures 6 to 8: about half
+the time and filament. Without a sign change between the two ends (range
+badly chosen, failed measurement), it measures the whole grid and says so.
+Each K is measured on its own, after two slow legs (the move queue empties
+between two values, for the analysis).
+
+`MODE=GRID` (or `mode: grid`) measures every value, as before: useful to
+look at all the curves, or when the search goes wrong.
 
 ### What is specific to the INDX
 
@@ -442,8 +480,9 @@ precedence](#order-of-precedence)).
 | `TSLOW=` `TFAST=` | 1.0 / 0.25 | length of a slow / fast step (s) |
 | `WARMUP=` | 4 | length of the first slow step, in steps |
 | `APPLY=` | 1 | 0: do not apply the result |
-| `ESTIMATOR=` | median | `median`, `bd`, `fall`, `segments`, `integral` or `phase` |
-| `MAXFILAMENT=` | 600 | refuses a longer sweep (mm of filament) |
+| `ESTIMATOR=` | median | `median`, `bd`, `fall`, `segments`, `integral`, `phase` or `exp` |
+| `MODE=` | SECANT | `SECANT`: K search ([details](#searching-k-instead-of-sweeping-everything)); `GRID`: the whole range |
+| `MAXFILAMENT=` | 600 | refuses a longer sweep (mm of filament, counted on the whole range) |
 
 The right K depends on the flow: it goes down when the flow goes up. To get
 closer to your prints, put your profile's volumetric flow in `VFR=`.
@@ -460,6 +499,84 @@ closer to your prints, put your profile's volumetric flow in `VFR=`.
   the previous layer. It is a good starting value, to confirm on a print.
 * It holds for the tool on the head and this filament: redo it for each
   tool and each filament.
+* During the measurement, the interface shows the **live force** (the last
+  12 seconds, at 40 Hz).
+
+### K validated on a print and calibration
+
+The measurement is made in the air, without the back pressure of the layer
+below. If a print gives a better K (Orca's pressure advance test, a part
+with sharp corners…), give it to the tool:
+
+```
+INDX_AUTO_PA_PROFILE NAME=PETG KNOWN_K=0.045
+```
+
+or, in the interface, **K validated on a print** in the filament's
+**Pressure advance** step. This K becomes the profile's (source
+"validated on a print"), and it is kept with the profile's last
+measurement (its median K and each of its estimators): a pair that says how
+far the measurement is off on your printer. `CLEAR=KNOWN_K` clears it.
+
+The **calibration** uses these pairs to correct the next measurements (an
+idea from PrusaPATuner, which fits its weights to a known K):
+
+* with **one** validated K, a factor: validated K / measured K, applied to
+  the median;
+* from **two** on, each estimator gets its own factor and a weight from its
+  error (computed leaving the tested pair out from three pairs on): the
+  calibrated K is the weighted mean of the corrected estimators. Those that
+  follow your prints best count most.
+
+It is off by default:
+
+```
+INDX_AUTO_PA_CALIBRATE            # the state, the pairs, the error before and after
+INDX_AUTO_PA_CALIBRATE ENABLE=1   # the next measurements are calibrated
+INDX_AUTO_PA_CALIBRATE ENABLE=0
+```
+
+or **Settings**, **K calibration** in the interface. A calibrated
+measurement keeps the measured K next to it (`k_measured`), and its source
+says so ("calibrated on 2 print(s): measured 0.0380"). The calibration only
+applies with `ESTIMATOR=median`.
+
+**Re-analysing**: the raw capture of each measurement is kept (`.npz`).
+`INDX_AUTO_PA_REANALYSE ID=<measurement>` runs the analysis again without
+extruding anything, with the current estimators and the calibration if it
+is on; `ALL=1` takes them all, and `PROFILES=1` also updates the K of the
+profiles that come from these measurements (not a K typed in or validated
+by hand). In the interface: **Re-analyse** on a measurement, or
+**Re-analyse every measurement** in **Settings**.
+
+### PA against flow (INDX_PA_MODEL)
+
+The right K usually drops as the flow rises. Orca can take that into
+account (**adaptive pressure advance**): it picks the K of each line from
+its flow, from measurements made at several flows.
+
+```
+INDX_PA_MODEL FILAMENT=PLA TEMP=215 FLOWS=5,10,15,20
+```
+
+runs one K search (see [Searching K](#searching-k-instead-of-sweeping-everything))
+per fast flow, about 1 min 30 and 150 to 250 mm of filament each. Without
+`FLOWS=`, four flows: a quarter, half, three quarters and all of the
+profile's max flow (20 mm³/s without a max flow). The other parameters are
+those of `INDX_AUTO_PA` (`MODE=`, `KSTART=`, `KEND=`, `KSTEP=`, `CYCLES=`).
+
+Each flow is a normal measurement, listed in **Measurements**. The profile's
+K does not change; the points (flow, K) go into the profile (`pa_model`),
+then into the Orca export: `adaptive_pressure_advance` on and one
+`K,flow,acceleration` line per point. The acceleration is the measurement's
+(`accel`, 1000): in the air, only the flow changes, and Orca keeps the same
+K for every acceleration when it has a single one. The profile's K stays
+Orca's fallback (tool changes).
+
+If K **rises** with the flow, the opposite of what Orca expects, the
+console and the interface say so: check the extruder before turning the
+adaptive mode on. In the interface: **Measure at several flows**, in the
+filament's **Pressure advance** step. `CLEAR=PA_MODEL` clears the points.
 
 ---
 
@@ -557,6 +674,15 @@ Examples:
   first version to tune on real data.
 * Redo it for each tool, filament and temperature: the limit rises with
   temperature.
+* **Outer walls**: Orca tells gloss loss, which gives the outer walls' max
+  flow, from walls deforming, which gives the max flow. The measurement
+  therefore also looks for the **first signs**, with thresholds twice as
+  gentle (force 2 σ or 5 % above the curve, doubled standard deviation,
+  nozzle 1.5 °C under the target), less the same margin. The result is shown
+  ("Outer walls: 14.0 mm³/s recommended") and goes into the profile. The
+  Orca export does not write it: the **Max external volumetric speed**
+  setting only exists in recent Orca versions. The export's notes give it,
+  with the matching outer wall speed at 0.2 × nozzle width.
 
 ---
 
@@ -1070,7 +1196,8 @@ Above every page:
   missing from `printer.cfg` or when a print is running;
 * during the chamber soak, its progress with the **Skip the wait** button;
 * during a measurement, a card with the stage (homing, heating, sweep,
-  analysis), a progress bar and, folded, Klipper's console.
+  analysis), a progress bar, the load cell's **live force** and, folded,
+  Klipper's console.
 
 On a phone, the menu becomes a bar at the bottom of the screen; the list of
 filaments and a filament's page show one after the other.
@@ -1116,7 +1243,9 @@ On the right, the filament's page:
   their state. The current step is open; a click on another's title opens
   it. A measurement step holds its form (temperature filled in with the
   profile's, advanced settings folded, an estimate of the time and
-  filament) and **Start the measurement**;
+  filament) and **Start the measurement**. The **Pressure advance** step
+  also has **K validated on a print** and **PA against flow (Orca's
+  adaptive)**; the **Max flow** step gives the outer walls' limit;
 * **Measurements**: the profile's values with where they come from
   (measured or typed in, temperature, date) and this filament's
   measurements; a click opens the measurement;
@@ -1142,9 +1271,13 @@ filament. The browser remembers them.
 * the K, **reliable** or **to check** with how many estimators agree
   (within 1.5 K steps), where it comes from and the warnings (K at the edge
   of the range, estimators that disagree);
+* the 90 % interval of the exponential estimator and, for a search, how many
+  K were measured out of the grid;
 * the **median cycle**, with a slider to go through the K values (starting
   on the K kept) and the "all K" box to show them all in grey;
-* in the details: the five estimators, each with an **apply** button, their
+* **Re-analyse** runs the analysis again on the saved capture (see
+  [K validated on a print and calibration](#k-validated-on-a-print-and-calibration));
+* in the details: the six estimators, each with an **apply** button, their
   curves and the per-K table.
 
 **Max flow:**
@@ -1230,7 +1363,11 @@ The filaments are no longer here: each has its page in **Filaments**.
 * **Language**: French or English (see [French or English](#french-or-english)).
 * **Theme**: **Like Mainsail**, **Dark** or **Light** (see
   [Light or dark theme](#light-or-dark-theme)).
-* **Measurements**: the defaults of `[indx_auto_pa]` (K range, flows,
+* **K calibration**: the K validated on prints, the difference with the
+  measurement before and after calibration, the **On** / **Off** button and
+  **Re-analyse every measurement** (see
+  [K validated on a print and calibration](#k-validated-on-a-print-and-calibration)).
+* **Measurements**: the defaults of `[indx_auto_pa]` (K range, search, flows,
   steps, margin...), used when a field is left empty. They are changed in
   `indx_auto_pa.cfg`, then when Klipper restarts.
 
@@ -1646,7 +1783,10 @@ a file (`config/indx_auto_pa/chamber_skip`) that the wait watches.
 | `INDX_AUTO_PA_RESULT` | shows the last results (PA and max flow) |
 | `INDX_MAX_FLOW` | measures the max volumetric flow ([parameters](#indx_max_flow-parameters)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applies the K of the loaded filament's profile, or of `NAME=` ([details](#applying-a-profiles-k)) |
-| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | lists, creates, edits or deletes a profile ([details](#managing-profiles), [brand](#filament-brand-open-filament-database)) |
+| `INDX_AUTO_PA_CALIBRATE [ENABLE=0\|1]` | calibration of the measured K on the K validated on prints ([details](#k-validated-on-a-print-and-calibration)) |
+| `INDX_AUTO_PA_REANALYSE ID=\|ALL=1 [PROFILES=1]` | runs the analysis of saved measurements again, without extruding ([details](#k-validated-on-a-print-and-calibration)) |
+| `INDX_PA_MODEL [FLOWS=] ...` | K at several flows, for Orca's adaptive pressure advance ([details](#pa-against-flow-indx_pa_model)) |
+| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | lists, creates, edits or deletes a profile ([details](#managing-profiles), [brand](#filament-brand-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compares Orca's settings of a G-code or an Orca profile with the measurements ([details](#checking-orcas-settings)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | max flow at several temperatures, proposes the lowest one that is enough ([details](#testing-temperatures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | the retraction that relieves the pressure in the nozzle ([details](#measuring-retraction-indx_retract_test)) |
@@ -1686,7 +1826,8 @@ All options are optional. The values shown are the defaults.
 | `apply` | True | apply the result |
 | `fan_off` | True | switch the part fan off during the measurement |
 | `sensor_delay` | 0.003 | load cell filter delay (s) |
-| `estimator` | median | `median`, `bd`, `fall`, `segments`, `integral` or `phase` |
+| `estimator` | median | `median`, `bd`, `fall`, `segments`, `integral`, `phase` or `exp` |
+| `mode` | secant | `secant`: K search; `grid`: the whole range |
 
 **Max flow**
 
@@ -1860,6 +2001,10 @@ profiles start from scratch.
   MAX.
 
 ### Re-analysing a capture
+
+On the printer, `INDX_AUTO_PA_REANALYSE ID=<measurement>` (or **Re-analyse**
+in the interface) runs the analysis again with the measurement's settings
+(see [K validated on a print and calibration](#k-validated-on-a-print-and-calibration)).
 
 `scripts/replay.py` redoes the analysis of a saved measurement on a PC,
 for example with another sensor delay, another estimator or another
@@ -2044,6 +2189,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 |---|---|
 | `tests/sim.py` | simulators: first-order nozzle (time constant = true K), Klipper's triangular PA smoothing, noise, drift, sensor delay, the INDX's inverted force; hotend that breaks away for max flow |
 | `test_analysis.py` | the K found is within ±0.006 of the true K (0.02 to 0.07, several noise seeds), the force sign, edge cases |
+| `test_search_calib.py` | the K search (fewer values, back to the grid without a sign change), the exponential estimator and its interval, the live force, the validated K, the calibration (factor, estimator weights), the re-analysis, `INDX_PA_MODEL`, the outer walls' limit |
 | `test_module.py` | the whole `INDX_AUTO_PA` on a fake Klippy (`fake_klippy.py`): PA put back as before, K never 0 during the sweep, fan and acceleration restored, files written, INDX Suite settings |
 | `test_flow.py` | melting limit at 15, 22 or 26 mm³/s found within -1.5 and +4.5 mm³/s, heater sign, "no limit", curve fit, the whole `INDX_MAX_FLOW` |
 | `test_profiles.py` | profiles: saved after a measurement, filament and temperature taken from the INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, brand and manufacturer's range, flow ratio, kept after a restart, never deleted with old measurements, nozzle kept per profile (a measurement with another nozzle is flagged), retraction typed in (`RETRACT=`) |
@@ -2113,7 +2259,11 @@ and [NOTICE.md](NOTICE.md)):
   Hermann / CNC Kitchen: the method, the estimators and bd_pressure
   metrics, and the Max Flow module;
 * [KAPAT](https://github.com/vzagranichnyy/KAPAT): the measurement inside
-  Klippy (load cell collector, lookahead callbacks, XY wobble);
+  Klippy (load cell collector, lookahead callbacks, XY wobble), and the idea
+  of searching K by secant rather than sweeping everything;
+* the work on automatic load cell PA calibration in Klipper (Klipper forum,
+  "Automatic PA calibration using hotend loadcells"): the exponential fit
+  A + B·exp(−t/τ) + D·t;
 * [autopa](https://github.com/G0BL1N/autopa), the Snapmaker U1's load cell
   PA calibration, and bd_pressure: credited by PrusaPATuner and KAPAT;
 * the INDX Suite ([BondtechAB/INDX](https://github.com/BondtechAB/INDX)):

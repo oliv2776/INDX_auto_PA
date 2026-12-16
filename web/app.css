@@ -464,3 +464,6 @@ dialog.wide { max-width: min(900px, 94vw); }
 .row > .badge { min-width: 46px; text-align: center; }
 #dlg-body .seg { margin: 4px 0 12px; }
 .fil-detail { min-width: 0; }
+.run-live { margin: 4px 0 8px; }
+.sub-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--grid); }
+.sub-block input[type=number] { width: 110px; }

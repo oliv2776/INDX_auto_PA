@@ -134,7 +134,7 @@ class Sim:
         params = dict(w.split("=", 1) for w in words[1:] if "=" in w)
         if cmd == "INDX_MAX_FLOW":
             self._build(dict(flow=True, q_melt=21.0, q_skip=28.0, seed=int(time.time()) % 50))
-        elif cmd == "INDX_AUTO_PA":
+        elif cmd in ("INDX_AUTO_PA", "INDX_PA_MODEL"):
             self._build(dict(k_true=0.035 + (int(time.time()) % 5) * 0.004, seed=int(time.time()) % 50))
         elif cmd == "INDX_RETRACT_TEST":
             self._build(dict(retract=True, tau=0.15 + (int(time.time()) % 4) * 0.03, seed=int(time.time()) % 50))
@@ -150,7 +150,10 @@ class Sim:
               "INDX_AUTO_PA_LANGUAGE": self.mod.cmd_INDX_AUTO_PA_LANGUAGE,
               "INDX_FLOW_RATIO_TEST": self.mod.cmd_INDX_FLOW_RATIO_TEST,
               "INDX_RETRACT_TEST": self.mod.cmd_INDX_RETRACT_TEST,
-              "INDX_FLOW_TEMPS": self.mod.cmd_INDX_FLOW_TEMPS}.get(cmd)
+              "INDX_FLOW_TEMPS": self.mod.cmd_INDX_FLOW_TEMPS,
+              "INDX_PA_MODEL": self.mod.cmd_INDX_PA_MODEL,
+              "INDX_AUTO_PA_CALIBRATE": self.mod.cmd_INDX_AUTO_PA_CALIBRATE,
+              "INDX_AUTO_PA_REANALYSE": self.mod.cmd_INDX_AUTO_PA_REANALYSE}.get(cmd)
         if fn is None:
             self.printer.gcode.responses.append("// mock: %s ignored" % script)
             return
@@ -386,7 +389,7 @@ def has_numpy():
 
 
 def seed(sim):
-    sim.run("INDX_AUTO_PA TEMP=215 FILAMENT=PLA APPLY=0")
+    sim.run("INDX_AUTO_PA TEMP=215 FILAMENT=PLA APPLY=0 MODE=GRID")
     time.sleep(1.1)
     sim.run("INDX_AUTO_PA TEMP=240 FILAMENT=PETG APPLY=0")
     time.sleep(1.1)

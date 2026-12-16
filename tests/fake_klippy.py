@@ -188,6 +188,8 @@ class FakeCollector:
         rows = [[float(t), float(f), int(f * 100), tare] for t, f in zip(ts, force)
                 if self.min_time <= t <= t_end]
         self.is_started = False
+        # the live clients (the web page's chart) get the same samples
+        self.lc.clients = [c for c in self.lc.clients if c({"data": rows})]
         return rows, 0
 
 
@@ -195,6 +197,10 @@ class FakeLoadCell:
     def __init__(self, th, sim_kw):
         self.th = th
         self.sim_kw = sim_kw
+        self.clients = []
+
+    def add_client(self, cb):
+        self.clients.append(cb)
 
     def get_collector(self):
         return FakeCollector(self)

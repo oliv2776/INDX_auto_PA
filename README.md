@@ -27,11 +27,14 @@
 
 4. [Pressure advance (INDX_AUTO_PA)](#pressure-advance-indx_auto_pa)
    - [Principe du pressure advance](#principe-du-pressure-advance)
-   - [Les cinq estimateurs](#les-cinq-estimateurs)
+   - [Les six estimateurs](#les-six-estimateurs)
+   - [Chercher le K au lieu de tout balayer](#chercher-le-k-au-lieu-de-tout-balayer)
    - [Ce qui est propre à l'INDX](#ce-qui-est-propre-à-lindx)
    - [Lancer une mesure de PA](#lancer-une-mesure-de-pa)
    - [Paramètres de INDX_AUTO_PA](#paramètres-de-indx_auto_pa)
    - [Après la mesure de PA](#après-la-mesure-de-pa)
+   - [K validé à l'impression et recalage](#k-validé-à-limpression-et-recalage)
+   - [PA selon le débit (INDX_PA_MODEL)](#pa-selon-le-débit-indx_pa_model)
 5. [Débit max (INDX_MAX_FLOW)](#débit-max-indx_max_flow)
    - [Principe du débit max](#principe-du-débit-max)
    - [Les quatre signes de limite](#les-quatre-signes-de-limite)
@@ -362,7 +365,7 @@ Par rapport à PrusaPATuner :
 * le retard du filtre de la cellule de charge est compensé
   (`sensor_delay`, 3 ms par défaut).
 
-### Les cinq estimateurs
+### Les six estimateurs
 
 | estimateur | ce qu'il mesure | bon K |
 |---|---|---|
@@ -371,11 +374,47 @@ Par rapport à PrusaPATuner :
 | `segments` | K + aire de descente / amplitude, cycle par cycle | médiane |
 | `integral` | aire intégrale U1 | passage à zéro |
 | `phase` | déphasage force/commande, par corrélation croisée | passage à zéro |
+| `exp` | constante de temps de la réponse à chaque changement de débit | médiane des fronts |
+
+L'estimateur `exp` vient des travaux sur le PA par cellule de charge dans
+Klipper (forum Klipper, « Automatic PA calibration using hotend
+loadcells ») : après chaque passage lent → rapide ou rapide → lent, la
+force suit A + B·exp(−t/τ) + D·t (D absorbe la dérive du capteur), et la
+constante de temps τ de la buse est le K. Le K réglé pendant la mesure ne
+change que l'amplitude B, pas τ : chaque front de chaque K donne donc une
+valeur. L'ajustement commence une demi-`smooth_time` après le front, là où
+la commande lissée est stable, et les fronts mal ajustés (R² sous 0,6,
+amplitude trop faible, τ au bord de la plage) sont écartés. Le résultat est
+la médiane, avec un **intervalle de confiance à 90 %** (console, rapport,
+interface).
 
 Le K retenu est la **médiane** des estimateurs qui tombent dans la plage
 balayée. `ESTIMATOR=` en choisit un seul. L'écart entre les estimateurs
 est affiché : plus de trois pas de K d'écart veut dire qu'il faut regarder
 les courbes avant de faire confiance au résultat.
+
+### Chercher le K au lieu de tout balayer
+
+Par défaut (`MODE=SECANT`, option `mode: secant`), la mesure ne passe pas
+par toutes les valeurs de K de la plage (comme les modes Bisection et
+Secant de KAPAT) :
+
+1. elle mesure les deux bouts de la plage, `KSTART` et `KEND` ;
+2. l'aire intégrale (estimateur `integral`) change de signe au bon K :
+   s'il y a un changement de signe entre les deux bouts, la valeur
+   suivante est prise par la méthode de la sécante, sur la grille de
+   `KSTEP`, en resserrant l'encadrement d'au moins un quart à chaque fois ;
+3. une fois l'encadrement réduit à un pas de K, elle mesure encore une ou
+   deux valeurs de chaque côté, pour les autres estimateurs.
+
+Sur la plage par défaut (17 valeurs), elle en mesure en général 6 à 8 : à
+peu près deux fois moins de temps et de filament. Sans changement de
+signe entre les deux bouts (plage mal choisie, mesure ratée), elle mesure
+toute la grille et le dit. Chaque K est mesuré à part, après deux paliers
+lents (la file de mouvements se vide entre deux valeurs, pour l'analyse).
+
+`MODE=GRID` (ou `mode: grid`) mesure chaque valeur, comme avant : utile
+pour regarder toutes les courbes, ou si la recherche tombe mal.
 
 ### Ce qui est propre à l'INDX
 
@@ -445,8 +484,9 @@ priorité](#ordre-de-priorité)).
 | `TSLOW=` `TFAST=` | 1,0 / 0,25 | durée d'un palier lent / rapide (s) |
 | `WARMUP=` | 4 | durée du premier palier lent, en nombre de paliers |
 | `APPLY=` | 1 | 0 : ne pas appliquer le résultat |
-| `ESTIMATOR=` | median | `median`, `bd`, `fall`, `segments`, `integral` ou `phase` |
-| `MAXFILAMENT=` | 600 | refuse un balayage plus long (mm de filament) |
+| `ESTIMATOR=` | median | `median`, `bd`, `fall`, `segments`, `integral`, `phase` ou `exp` |
+| `MODE=` | SECANT | `SECANT` : recherche du K ([détails](#chercher-le-k-au-lieu-de-tout-balayer)) ; `GRID` : toute la plage |
+| `MAXFILAMENT=` | 600 | refuse un balayage plus long (mm de filament, compté sur toute la plage) |
 
 Le bon K dépend du débit : il baisse quand le débit monte. Pour te
 rapprocher de tes impressions, mets dans `VFR=` le débit volumique de ton
@@ -466,6 +506,84 @@ profil.
   impression.
 * Elle vaut pour l'outil sur la tête et pour ce filament : refais-la pour
   chaque outil et chaque filament.
+* Pendant la mesure, l'interface montre la **force en direct** (les 12
+  dernières secondes, à 40 Hz).
+
+### K validé à l'impression et recalage
+
+La mesure se fait dans l'air, sans la contre-pression de la couche du
+dessous. Si une impression donne un meilleur K (test de pressure advance
+d'Orca, pièce avec des coins nets…), donne-le à l'outil :
+
+```
+INDX_AUTO_PA_PROFILE NAME=PETG KNOWN_K=0.045
+```
+
+ou, dans l'interface, **K validé à l'impression** dans l'étape **Pressure
+advance** du filament. Ce K devient celui du profil (origine « validé à
+l'impression »), et il est gardé avec la dernière mesure de ce profil
+(son K médian et chacun de ses estimateurs) : une paire qui dit de combien
+la mesure se trompe sur ton imprimante. `CLEAR=KNOWN_K` l'efface.
+
+Le **recalage** se sert de ces paires pour corriger les mesures suivantes
+(idée reprise de PrusaPATuner, qui ajuste ses poids sur un K connu) :
+
+* avec **un** K validé, un facteur : K validé / K mesuré, appliqué à la
+  médiane ;
+* à partir de **deux**, chaque estimateur reçoit son propre facteur et un
+  poids d'après son erreur (calculée en laissant de côté la paire testée
+  dès trois paires) : le K recalé est la moyenne pondérée des estimateurs
+  corrigés. Ceux qui suivent le mieux tes impressions comptent le plus.
+
+Il est désactivé par défaut :
+
+```
+INDX_AUTO_PA_CALIBRATE            # l'état, les paires, l'erreur avant et après
+INDX_AUTO_PA_CALIBRATE ENABLE=1   # les prochaines mesures sont recalées
+INDX_AUTO_PA_CALIBRATE ENABLE=0
+```
+
+ou **Réglages**, **Recalage du K** dans l'interface. Une mesure recalée
+garde le K mesuré à côté (`k_measured`), et sa provenance le dit
+(« recalé sur 2 impression(s) : mesuré 0,0380 »). Le recalage ne s'applique
+qu'avec `ESTIMATOR=median`.
+
+**Réanalyser** : la capture brute de chaque mesure est gardée (`.npz`).
+`INDX_AUTO_PA_REANALYSE ID=<mesure>` refait l'analyse sans rien extruder,
+avec les estimateurs actuels et le recalage s'il est activé ;
+`ALL=1` les reprend toutes, et `PROFILES=1` met aussi à jour le K des
+profils qui viennent de ces mesures (pas un K saisi ou validé à la main).
+Dans l'interface : **Réanalyser** sur une mesure, ou **Réanalyser toutes
+les mesures** dans **Réglages**.
+
+### PA selon le débit (INDX_PA_MODEL)
+
+Le bon K baisse en général quand le débit monte. Orca peut en tenir compte
+(**pressure advance adaptatif**) : il choisit le K de chaque trait d'après
+son débit, à partir de mesures faites à plusieurs débits.
+
+```
+INDX_PA_MODEL FILAMENT=PLA TEMP=215 FLOWS=5,10,15,20
+```
+
+fait une recherche du K (voir [Chercher le K](#chercher-le-k-au-lieu-de-tout-balayer))
+par débit rapide, environ 1 min 30 et 150 à 250 mm de filament chacune. Sans
+`FLOWS=`, quatre débits : un quart, la moitié, trois quarts et la totalité
+du débit max du profil (20 mm³/s sans débit max). Les autres paramètres sont
+ceux d'`INDX_AUTO_PA` (`MODE=`, `KSTART=`, `KEND=`, `KSTEP=`, `CYCLES=`).
+
+Chaque débit est une mesure normale, visible dans **Mesures**. Le K du
+profil ne change pas ; les points (débit, K) vont dans le profil
+(`pa_model`), puis dans l'export Orca : `adaptive_pressure_advance` activé
+et une ligne `K,débit,accélération` par point. L'accélération est celle de
+la mesure (`accel`, 1000) : dans l'air, seul le débit change, et Orca garde
+le même K pour toutes les accélérations quand il n'en a qu'une. Le K du
+profil reste la valeur de secours d'Orca (changements d'outil).
+
+Si le K **monte** avec le débit, l'inverse de ce qu'Orca attend, la console
+et l'interface le signalent : vérifie l'extrudeur avant d'activer le mode
+adaptatif. Dans l'interface : **Mesurer à plusieurs débits**, dans l'étape
+**Pressure advance** du filament. `CLEAR=PA_MODEL` efface les points.
 
 ---
 
@@ -566,6 +684,16 @@ Exemples :
   première version à régler sur des données réelles.
 * À refaire pour chaque outil, filament et température : la limite monte
   avec la température.
+* **Parois extérieures** : Orca distingue la perte de brillance, qui donne
+  le débit max des parois extérieures, de la déformation des parois, qui
+  donne le débit max. La mesure cherche donc aussi les **premiers signes**,
+  avec des seuils deux fois plus doux (force à 2 σ ou 5 % au-dessus de la
+  courbe, écart-type doublé, buse à 1,5 °C sous la consigne), moins la même
+  marge. Le résultat s'affiche (« Parois extérieures : 14,0 mm³/s
+  conseillés ») et va dans le profil. L'export Orca ne l'écrit pas : le
+  réglage **Max external volumetric speed** n'existe que dans les versions
+  récentes d'Orca. Les notes de l'export le donnent, avec la vitesse de
+  paroi extérieure correspondante en 0,2 × largeur de buse.
 
 ---
 
@@ -1082,7 +1210,8 @@ Au-dessus de chaque page :
 * pendant l'attente de l'enceinte, sa progression avec le bouton **Passer
   l'attente** ;
 * pendant une mesure, une carte avec l'étape (origine, chauffe, balayage,
-  analyse), une barre de progression et, repliée, la console de Klipper.
+  analyse), une barre de progression, la **force en direct** de la cellule
+  de charge et, repliée, la console de Klipper.
 
 Sur téléphone, le menu devient une barre en bas de l'écran ; la liste des
 filaments et la page d'un filament s'affichent l'une après l'autre.
@@ -1130,7 +1259,10 @@ crée.
   état. L'étape en cours est ouverte ; un clic sur le titre d'une autre
   l'ouvre. Une étape de mesure contient son formulaire (température remplie
   avec celle du profil, réglages avancés repliés, estimation de la durée et
-  du filament) et **Lancer la mesure** ;
+  du filament) et **Lancer la mesure**. L'étape **Pressure advance** a en
+  plus **K validé à l'impression** et **PA selon le débit (adaptatif
+  d'Orca)** ; l'étape **Débit max** donne la limite des parois
+  extérieures ;
 * **Mesures** : les valeurs du profil avec leur origine (mesurée ou saisie,
   température, date) et les mesures de ce filament ; un clic ouvre la
   mesure ;
@@ -1156,9 +1288,13 @@ filament. Le navigateur s'en souvient.
 * le K, **fiable** ou **à vérifier** avec le nombre d'estimateurs d'accord
   (à 1,5 pas de K près), sa provenance et les mises en garde (K au bord de
   la plage, estimateurs en désaccord) ;
+* l'intervalle à 90 % de l'estimateur exponentiel, et, pour une recherche,
+  le nombre de K mesurés sur la grille ;
 * le **cycle médian**, avec un curseur pour parcourir les K (au départ sur
   le K retenu) et la case « tous les K » pour les voir tous en gris ;
-* dans les détails : les cinq estimateurs, chacun avec un bouton
+* **Réanalyser** refait l'analyse sur la capture enregistrée (voir
+  [K validé à l'impression et recalage](#k-validé-à-limpression-et-recalage)) ;
+* dans les détails : les six estimateurs, chacun avec un bouton
   **appliquer**, leurs courbes et le tableau par K.
 
 **Débit max :**
@@ -1244,9 +1380,13 @@ Les filaments ne sont plus ici : chacun a sa page dans **Filaments**.
 * **Langue** : français ou anglais (voir [Français ou anglais](#français-ou-anglais)).
 * **Thème** : **Comme Mainsail**, **Sombre** ou **Clair** (voir
   [Thème clair ou sombre](#thème-clair-ou-sombre)).
+* **Recalage du K** : les K validés à l'impression, l'écart avec la mesure
+  avant et après recalage, le bouton **Activé** / **Désactivé** et
+  **Réanalyser toutes les mesures** (voir
+  [K validé à l'impression et recalage](#k-validé-à-limpression-et-recalage)).
 * **Mesures** : les valeurs par défaut de `[indx_auto_pa]` (plage de K,
-  débits, paliers, marge...), prises quand un champ reste vide. Elles se
-  changent dans `indx_auto_pa.cfg`, puis au redémarrage de Klipper.
+  recherche, débits, paliers, marge...), prises quand un champ reste vide.
+  Elles se changent dans `indx_auto_pa.cfg`, puis au redémarrage de Klipper.
 
 ### Thème clair ou sombre
 
@@ -1668,7 +1808,10 @@ l'attente surveille.
 | `INDX_AUTO_PA_RESULT` | affiche les derniers résultats (PA et débit max) |
 | `INDX_MAX_FLOW` | mesure le débit volumique max ([paramètres](#paramètres-de-indx_max_flow)) |
 | `INDX_AUTO_PA_USE [NAME=] [QUIET=1]` | applique le K du profil du filament chargé, ou de `NAME=` ([détails](#appliquer-le-k-dun-profil)) |
-| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
+| `INDX_AUTO_PA_CALIBRATE [ENABLE=0\|1]` | recalage du K mesuré sur les K validés à l'impression ([détails](#k-validé-à-limpression-et-recalage)) |
+| `INDX_AUTO_PA_REANALYSE ID=\|ALL=1 [PROFILES=1]` | refait l'analyse de mesures enregistrées, sans extruder ([détails](#k-validé-à-limpression-et-recalage)) |
+| `INDX_PA_MODEL [FLOWS=] ...` | K à plusieurs débits, pour le pressure advance adaptatif d'Orca ([détails](#pa-selon-le-débit-indx_pa_model)) |
+| `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compare les réglages d'Orca d'un G-code ou d'un profil Orca aux mesures ([détails](#vérifier-les-réglages-dorca)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, propose la plus basse qui suffit ([détails](#tester-les-températures-indx_flow_temps)) |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
@@ -1705,7 +1848,8 @@ défaut.
 | `apply` | True | appliquer le résultat |
 | `fan_off` | True | couper le ventilateur de pièce pendant la mesure |
 | `sensor_delay` | 0.003 | retard du filtre de la cellule de charge (s) |
-| `estimator` | median | `median`, `bd`, `fall`, `segments`, `integral` ou `phase` |
+| `estimator` | median | `median`, `bd`, `fall`, `segments`, `integral`, `phase` ou `exp` |
+| `mode` | secant | `secant` : recherche du K ; `grid` : toute la plage |
 
 **Débit max**
 
@@ -1880,6 +2024,10 @@ et les profils repartent de zéro.
 * **« Aucune limite atteinte »** : relance avec un MAX plus haut.
 
 ### Réanalyser une capture
+
+Sur l'imprimante, `INDX_AUTO_PA_REANALYSE ID=<mesure>` (ou **Réanalyser**
+dans l'interface) refait l'analyse avec les réglages de la mesure (voir
+[K validé à l'impression et recalage](#k-validé-à-limpression-et-recalage)).
 
 `scripts/replay.py` refait l'analyse d'une mesure enregistrée sur un PC,
 par exemple avec un autre retard capteur, un autre estimateur ou une autre
@@ -2060,6 +2208,7 @@ pip install aiohttp playwright && python3 -m playwright install chromium
 |---|---|
 | `tests/sim.py` | simulateurs : buse du premier ordre (constante de temps = K vrai), lissage PA triangulaire de Klipper, bruit, dérive, retard capteur, force inversée de l'INDX ; hotend qui décroche pour le débit max |
 | `test_analysis.py` | le K retrouvé est à ±0,006 du vrai K (0,02 à 0,07, plusieurs graines de bruit), le sens de la force, les cas limites |
+| `test_search_calib.py` | la recherche du K (moins de valeurs, retour à la grille sans changement de signe), l'estimateur exponentiel et son intervalle, la force en direct, le K validé, le recalage (facteur, poids des estimateurs), la réanalyse, `INDX_PA_MODEL`, la limite des parois extérieures |
 | `test_module.py` | `INDX_AUTO_PA` en entier sur un faux Klippy (`fake_klippy.py`) : PA remis comme avant, K jamais à 0 pendant le balayage, ventilateur et accélération restaurés, fichiers écrits, réglages de l'INDX Suite |
 | `test_flow.py` | limite de fusion à 15, 22 ou 26 mm³/s retrouvée entre -1,5 et +4,5 mm³/s, signe de chauffe, « aucune limite », ajustement de la courbe, `INDX_MAX_FLOW` en entier |
 | `test_profiles.py` | profils : enregistrés après une mesure, filament et température pris de l'INDX, `INDX_AUTO_PA_USE`, `INDX_AUTO_PA_PROFILE`, marque et plage du fabricant, flow ratio, conservés après un redémarrage, jamais supprimés avec les anciennes mesures, buse gardée par profil (une mesure avec une autre buse est signalée), rétraction saisie (`RETRACT=`) |
@@ -2130,7 +2279,11 @@ AGPL-3.0, comme les projets dont ce module dérive (voir [LICENSE](LICENSE) et
   Hermann / CNC Kitchen : la méthode, les estimateurs et les métriques
   bd_pressure, et le module Max Flow ;
 * [KAPAT](https://github.com/vzagranichnyy/KAPAT) : la mesure dans Klippy
-  (collecteur de la cellule de charge, callbacks lookahead, wobble XY) ;
+  (collecteur de la cellule de charge, callbacks lookahead, wobble XY), et
+  l'idée de chercher le K par sécante plutôt que de tout balayer ;
+* le travail sur la calibration automatique du PA par cellule de charge
+  dans Klipper (forum Klipper, « Automatic PA calibration using hotend
+  loadcells ») : l'ajustement exponentiel A + B·exp(−t/τ) + D·t ;
 * [autopa](https://github.com/G0BL1N/autopa), la calibration PA par
   cellule de charge du Snapmaker U1, et bd_pressure : cités par
   PrusaPATuner et KAPAT ;

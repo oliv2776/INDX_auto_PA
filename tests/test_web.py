@@ -120,14 +120,24 @@ def test_results_and_charts(server, browser):
     # newest first: the max flow result, its main chart, the rest folded
     assert "Débit" in pg.inner_text(".res-item[aria-current=true]")
     assert pg.query_selector(".hero") is not None
+    assert "Parois extérieures :" in pg.inner_text("#res-detail")
     assert len(pg.query_selector_all(".chart svg")) >= 3
     assert not pg.is_visible("#res-detail details.tech table")
     pg.click("#res-detail details.tech summary")
     assert pg.is_visible("#res-detail details.tech table")
     # a PA result: K, how many estimators agree, compared with the other one
     pa = [it for it in pg.query_selector_all(".res-item") if "PA" in it.inner_text()]
+    assert len(pa) == 2
+    # the PETG one searched the K: fewer values, said so
     pa[0].click()
     pg.wait_for_selector("text=Cycle médian")
+    assert "valeurs de K mesurées sur 17" in pg.inner_text("#res-detail")
+    assert "Intervalle à 90 %" in pg.inner_text("#res-detail")
+    # the PLA one measured every K
+    pa = [it for it in pg.query_selector_all(".res-item") if "PA" in it.inner_text()]
+    pa[1].click()
+    pg.wait_for_function("document.querySelector('#res-detail').innerText.includes('PLA')")
+    assert "valeurs de K mesurées" not in pg.inner_text("#res-detail")
     assert "méthodes d'accord" in pg.inner_text(".hero")
     pg.locator(".res-item input[type=checkbox]").first.click()
     pg.wait_for_timeout(300)
@@ -825,3 +835,72 @@ def test_wizard_nozzle_and_reopen(server, browser):
     pg.select_option("#fil-detail select[name=WIZ_NOZZLE]", "0.4")
     pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.nozzle === 0.4", timeout=5000)
     assert not errors, errors
+
+
+def test_pa_model_for_orca_from_the_pa_step(server, browser):
+    """K at several flows from a filament's PA step, then Orca's adaptive
+    pressure advance in the export."""
+    errors = []
+    pg = _page(browser, server, errors)
+    _nav(pg, "filaments/PLA")
+    pg.click("#fil-detail .step[data-step=pa] .step-head")
+    box = "#fil-detail .step[data-step=pa] .sub-block"
+    assert "PA selon le débit" in pg.inner_text("#fil-detail .step[data-step=pa]")
+    pg.click(box + " button:has-text('Mesurer à plusieurs débits')")
+    pg.fill("#dlg input[name=FLOWS]", "6,12")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("((window.IAP.state.indx_auto_pa.profiles.PLA.pa_model || {}).points || []).length === 2",
+                         timeout=120000)
+    pg.wait_for_function("document.querySelector('#fil-detail .step[data-step=pa]') && "
+                         "document.querySelector('#fil-detail .step[data-step=pa]').innerText.includes('6.0 mm³/s : K')")
+    # the outer walls in the profile's values
+    pg.click("#fil-detail .tab[data-tab=results]")
+    kv = pg.inner_text("#fil-detail .kv")
+    assert "K selon le débit" in kv and "Parois extérieures" in kv
+    # Orca: adaptive pressure advance on, one line per flow
+    pg.click("#fil-detail .tab[data-tab=orca]")
+    pg.wait_for_selector("#fil-detail table.orca-rows")
+    assert "Pressure advance adaptatif" in pg.inner_text("#fil-detail table.orca-rows")
+    pg.click("#fil-detail button:has-text('Télécharger le .json')")
+    pg.wait_for_selector("#dlg[open] table.orca-rows")
+    with pg.expect_download() as dl:
+        pg.click("#dlg-ok")
+    data = json.loads(open(dl.value.path(), encoding="utf-8").read())
+    assert data["adaptive_pressure_advance"] == ["1"]
+    lines = data["adaptive_pressure_advance_model"][0].split("\n")
+    assert len(lines) == 2 and lines[0].endswith(",6.00,1000") and lines[1].split(",")[1] == "12.00"
+    # the live force of the last sweep is in the status
+    assert pg.evaluate("window.IAP.state.indx_auto_pa.live.t.length") > 100
+    assert not errors, errors
+
+
+def test_known_k_and_calibration(server, browser):
+    """A K validated on a print, the calibration card, the re-analysis."""
+    errors = []
+    pg = _page(browser, server, errors)
+    _nav(pg, "filaments/PETG")
+    pg.click("#fil-detail .step[data-step=pa] .step-head")
+    sel = "#fil-detail .step[data-step=pa]"
+    pg.fill(sel + " input[name=KNOWN_K]", "0.05")
+    pg.click(sel + " .sub-block button:has-text('Enregistrer')")
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PETG.known_k || {}).value === 0.05", timeout=5000)
+    pg.wait_for_function("document.querySelector('%s').innerText.includes('Validé : 0.0500, mesuré')" % sel)
+    assert window_k(pg) == 0.05
+    _nav(pg, "settings")
+    pg.wait_for_selector("#set-calib table")
+    txt = pg.inner_text("#set-calib")
+    assert "1 K validé" in txt and "PETG" in txt and "Facteur appliqué" in txt
+    pg.click("#set-calib-on .seg-btn[data-on='1']")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.calibration.enabled === true", timeout=5000)
+    pg.wait_for_selector("#set-calib-on .seg-btn[data-on='1'][aria-pressed=true]")
+    pg.click("#btn-reanalyse-all")
+    pg.click("#dlg-ok")
+    pg.wait_for_selector(".toast:has-text('Mesures réanalysées')", timeout=30000)
+    # back as it was
+    pg.click("#set-calib-on .seg-btn[data-on='0']")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.calibration.enabled === false", timeout=5000)
+    assert not errors, errors
+
+
+def window_k(pg):
+    return pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.pa.k")

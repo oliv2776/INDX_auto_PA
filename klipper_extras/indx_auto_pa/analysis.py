@@ -19,7 +19,14 @@
 #   - the force is oriented first (extrusion must read as a positive force),
 #     because the INDX load cell reads extrusion as a force drop;
 #   - one recommended K, the median of the estimators that worked (see
-#     recommend()), with all of them reported side by side.
+#     recommend()), with all of them reported side by side;
+#   - one more estimator, from the Klipper load cell PA work (Klipper
+#     Discourse, "Automatic PA calibration using hotend loadcells"): after
+#     each speed step the force follows A + B*exp(-t/tau) + D*t, and tau is
+#     the nozzle's time constant, i.e. the pressure advance K. The pressure
+#     advance in force during the sweep only changes B, not tau, so every
+#     cycle of every K gives a tau; their median, with a 90 % confidence
+#     interval, is the "exp" estimate.
 #
 # This file may be distributed under the terms of the GNU AGPLv3 (or later).
 from __future__ import annotations
@@ -71,7 +78,7 @@ BD_DEFAULT_WEIGHTS = {
     "settling_time": 0.5,
 }
 
-ESTIMATORS = ("bd", "fall", "segments", "integral", "phase")
+ESTIMATORS = ("bd", "fall", "segments", "integral", "phase", "exp")
 # French; T() at use, in the language of the moment
 ESTIMATOR_LABELS = {
     "bd": "bd_pressure (coût composite)",
@@ -79,7 +86,14 @@ ESTIMATOR_LABELS = {
     "segments": "estimation par segment (aire / amplitude)",
     "integral": "aire intégrale U1 (passage à zéro)",
     "phase": "déphasage (passage à zéro)",
+    "exp": "réponse exponentielle (constante de temps)",
 }
+# exponential step response: tau search range (s), quality gates
+EXP_TAU_MIN = 0.002
+EXP_TAU_MAX = 0.4
+EXP_MIN_R2 = 0.6
+EXP_MIN_AMPL = 0.15         # |B| / force step
+EXP_FALL_WINDOW = 0.6       # s of the slow leg fitted after a fast -> slow step
 
 
 # ---------------------------------------------------------------------------
@@ -171,9 +185,14 @@ class SweepResult:
     bd_k_from_segments_mad: float | None = None
     bd_k_from_segments_n: int = 0
     estimates: dict = field(default_factory=dict)
+    exp_k: float | None = None
+    exp_ci: list | None = None      # [low, high], 90 %
+    exp_n: int = 0
+    exp_per_k: list = field(default_factory=list)   # median tau per K (or nan)
     k_opt: float | None = None
     k_opt_source: str = ""
     k_spread: float | None = None
+    k_measured: float | None = None  # before the calibration on known K
     notes: list = field(default_factory=list)
 
 
@@ -749,6 +768,98 @@ def signed_area_zero_crossing_fit(k_values, y_values, method, half_window=5):
 
 
 # ---------------------------------------------------------------------------
+# Exponential step response
+# ---------------------------------------------------------------------------
+def fit_exp_step(t, y, tau_min=EXP_TAU_MIN, tau_max=EXP_TAU_MAX):
+    """Least squares y = A + B*exp(-t/tau) + D*t, t from the window start.
+    For a fixed tau the model is linear in A, B, D: tau is searched on a
+    log grid, then refined by a parabola through the best three. Returns
+    (tau, B, r2) or None."""
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if len(t) < 12:
+        return None
+    t = t - t[0]
+    span = float(t[-1])
+    if span <= 0:
+        return None
+    hi = min(tau_max, 2.0 * span)
+    if hi <= tau_min:
+        return None
+    taus = np.geomspace(tau_min, hi, 40)
+    ones = np.ones_like(t)
+    sse = np.empty(len(taus))
+    coefs = []
+    for i, tau in enumerate(taus):
+        x = np.column_stack((ones, np.exp(-t / tau), t))
+        c, _, _, _ = np.linalg.lstsq(x, y, rcond=None)
+        sse[i] = float(np.sum((x @ c - y) ** 2))
+        coefs.append(c)
+    i = int(np.argmin(sse))
+    if i == 0 or i == len(taus) - 1:
+        return None                     # at a bound: no time constant inside
+    lt = np.log(taus[i - 1:i + 2])
+    y3 = sse[i - 1:i + 2]
+    denom = (lt[0] - lt[1]) * (lt[0] - lt[2]) * (lt[1] - lt[2])
+    tau = float(taus[i])
+    if denom != 0:
+        a = (lt[2] * (y3[1] - y3[0]) + lt[1] * (y3[0] - y3[2]) + lt[0] * (y3[2] - y3[1])) / denom
+        b = (lt[2] ** 2 * (y3[0] - y3[1]) + lt[1] ** 2 * (y3[2] - y3[0]) + lt[0] ** 2 * (y3[1] - y3[2])) / denom
+        if a > 0:
+            tau = float(np.exp(min(max(-b / (2 * a), lt[0]), lt[2])))
+    x = np.column_stack((ones, np.exp(-t / tau), t))
+    c, _, _, _ = np.linalg.lstsq(x, y, rcond=None)
+    pred = x @ c
+    ss_res = float(np.sum((y - pred) ** 2))
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    return tau, float(c[1]), r2
+
+
+def exp_estimate(t, force, plans, smooth_time, slow_half_s, fast_half_s, step,
+                 drop_first_cycle=True):
+    """tau of every rise (slow -> fast) and fall (fast -> slow) of the sweep;
+    force oriented. Returns (taus, per_k_median). The window starts half a
+    smooth_time after the step: the smoothed command is flat from there."""
+    start = 0.5 * float(smooth_time) + 0.002
+    taus, per_k = [], []
+    for p in plans:
+        mine = []
+        for i, (r, f) in enumerate(zip(p.rising, p.falling)):
+            if drop_first_cycle and i == 0 and len(p.rising) >= 3:
+                continue
+            for a, b in ((r + start, f), (f + start, f + min(slow_half_s, EXP_FALL_WINDOW))):
+                m = (t >= a) & (t < b)
+                if int(m.sum()) < 12:
+                    continue
+                fit = fit_exp_step(t[m], force[m])
+                if fit is None:
+                    continue
+                tau, amp, r2 = fit
+                if r2 < EXP_MIN_R2 or not (step > 0) or abs(amp) < EXP_MIN_AMPL * step:
+                    continue
+                mine.append(tau)
+        taus.extend(mine)
+        per_k.append(float(np.median(mine)) if mine else float("nan"))
+    return taus, per_k
+
+
+def median_ci90(values):
+    """Median and its 90 % confidence interval (normal approximation of the
+    median's standard error: 1.2533 sigma / sqrt(n), sigma from the MAD)."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if len(v) == 0:
+        return None, None
+    med = float(np.median(v))
+    if len(v) < 3:
+        return med, None
+    sigma = 1.4826 * float(np.median(np.abs(v - med)))
+    half = 1.645 * 1.2533 * sigma / math.sqrt(len(v))
+    return med, [med - half, med + half]
+
+
+# ---------------------------------------------------------------------------
 # Force orientation (INDX: extrusion reads as a force DROP)
 # ---------------------------------------------------------------------------
 def plateau_levels(t, force, plans, slow_half_s, fast_half_s):
@@ -933,6 +1044,15 @@ def analyse_sweep(t, force, plans, slow_v, fast_v, slow_half_s, fast_half_s,
     else:
         notes.append(T("bd_pressure : aucun K n'a passé le contrôle qualité"))
 
+    taus, res.exp_per_k = exp_estimate(t, force, plans, smooth_time, slow_half_s,
+                                       fast_half_s, delta, drop_first_cycle)
+    if len(taus) >= 6:
+        res.exp_k, res.exp_ci = median_ci90(taus)
+        res.exp_n = len(taus)
+    else:
+        notes.append(T("réponse exponentielle : seulement %d front(s) exploitable(s)")
+                     % len(taus))
+
     if res.phase_fit is not None and not res.phase_fit.method.endswith("_quad"):
         notes.append(T("déphasage : pas de passage à zéro dans la plage, valeur "
                      "extrapolée (à prendre avec prudence)"))
@@ -957,6 +1077,7 @@ def recommend(res, ks, method="median"):
         "segments": res.bd_k_from_segments,
         "integral": res.integral_fit.k_opt if res.integral_fit else None,
         "phase": res.phase_fit.k_opt if res.phase_fit else None,
+        "exp": res.exp_k,
     }
     res.estimates = {name: (float(v) if v is not None and np.isfinite(v) else None)
                      for name, v in est.items()}
@@ -984,3 +1105,58 @@ def recommend(res, ks, method="median"):
         len(vals), ", ".join(sorted(in_range)))
     res.k_spread = float(vals.max() - vals.min()) if len(vals) > 1 else 0.0
     return res
+
+
+# ---------------------------------------------------------------------------
+# Searching K instead of sweeping every value (KAPAT's bisection / secant)
+# ---------------------------------------------------------------------------
+def secant_next(ks, done):
+    """The next K to measure when narrowing the zero crossing of the
+    integral area instead of measuring every K of the grid ks (sorted).
+    done: {k: area, nan when the measurement failed}. Returns (k, why):
+    k is None when the search is over; why is "ends", "secant",
+    "neighbours" or "grid" (no sign change between the ends, or a failed
+    measurement: the rest of the grid is measured, like KAPAT)."""
+    ks = list(ks)
+    for k in (ks[0], ks[-1]):
+        if k not in done:
+            return k, "ends"
+    vals = {k: done[k] for k in ks if k in done}
+    f0, f1 = vals[ks[0]], vals[ks[-1]]
+
+    def rest_of_grid():
+        for k in ks:
+            if k not in done:
+                return k, "grid"
+        return None, "grid"
+
+    if any(not math.isfinite(v) for v in vals.values()) or not (f0 * f1 < 0):
+        return rest_of_grid()
+    s0 = f0 > 0
+    idx = [i for i, k in enumerate(ks) if k in vals]
+    hi = min(i for i in idx if (vals[ks[i]] > 0) != s0)
+    lo = max(i for i in idx if i < hi and (vals[ks[i]] > 0) == s0)
+    if hi - lo <= 1:
+        # bracket closed: one more K on each side for the other estimators
+        for i in (lo - 1, hi + 1, lo - 2, hi + 2):
+            if 0 <= i < len(ks) and ks[i] not in done:
+                if len(done) < 6 or i in (lo - 1, hi + 1):
+                    return ks[i], "neighbours"
+        return None, "neighbours"
+    klo, khi = ks[lo], ks[hi]
+    flo, fhi = vals[klo], vals[khi]
+    guess = klo - flo * (khi - klo) / (fhi - flo)
+    step = (ks[-1] - ks[0]) / max(1, len(ks) - 1)
+    i = int(round((guess - ks[0]) / step)) if step > 0 else lo + 1
+    # the interval shrinks by a quarter at least: no slow regula falsi
+    margin = max(1, (hi - lo) // 4) if hi - lo > 3 else 1
+    i = min(max(i, lo + margin), hi - margin)
+    return ks[i], "secant"
+
+
+def single_k_area(t, force, plan, slow_v, fast_v, slow_half_s, fast_half_s,
+                  smooth_time=0.0, sensor_delay=0.0):
+    """Integral area of one K measured alone (the search's value)."""
+    r = analyse_sweep(t, force, [plan], slow_v, fast_v, slow_half_s, fast_half_s,
+                      smooth_time=smooth_time, sensor_delay=sensor_delay)
+    return float(r.per_k[0].integral_area) if r.per_k else float("nan")

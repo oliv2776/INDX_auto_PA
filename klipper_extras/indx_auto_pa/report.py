@@ -169,9 +169,12 @@ def build_html(res, meta, t, force, plans):
     parts.append(T("<table><tr><th>Estimateur</th><th>K</th></tr>"))
     for name in an.ESTIMATORS:
         v = res.estimates.get(name)
+        ci = ""
+        if name == "exp" and res.exp_ci:
+            ci = T(" (90 %% : %.4f - %.4f)") % (res.exp_ci[0], res.exp_ci[1])
         parts.append("<tr><td style='text-align:left'>%s</td><td>%s</td></tr>"
                      % (html.escape(T(an.ESTIMATOR_LABELS[name])),
-                        "%.4f" % v if v is not None else "-"))
+                        ("%.4f" % v + ci) if v is not None else "-"))
     parts.append("</table>")
     parts.append(T("<p>Signal : %.0f g entre débit lent et rapide, bruit %.1f g, %.0f Hz. "
                  "Débits %.1f / %.1f mm³/s, %d cycles par K, wobble %s %.2f mm, "
@@ -360,6 +363,7 @@ def pa_curves(res, meta, t, force, plans):
         "k_estimate": _clean_list([b.medians.get("k_estimate") for b in res.bd_per_k], 5),
         "integral_area": _clean_list([r.integral_area for r in res.per_k]),
         "phase_lag_ms": _clean_list([r.phase_lag_ms for r in res.per_k], 3),
+        "exp_k": _clean_list(list(res.exp_per_k or []), 5),
         "segments_ok": [b.n_segments_included for b in res.bd_per_k],
         "segments_total": [b.n_segments_total for b in res.bd_per_k],
     }

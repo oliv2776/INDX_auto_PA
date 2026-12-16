@@ -35,6 +35,13 @@ REL_TOL = 0.10
 FIT_FRAC = 0.45
 MIN_FIT_POINTS = 5
 TEMP_DROP = 3.0         # deg C below target, mean of the measured window
+# first signs, for the outer walls (Orca's "max external volumetric speed":
+# the surface loses its gloss before the walls deform): half the deviation
+# band, twice the quiet spread, 1.5 deg C below the target
+EARLY_SIGMA = 2.0
+EARLY_REL_TOL = 0.05
+EARLY_VAR_FACTOR = 2.0
+EARLY_TEMP_DROP = 1.5
 POWER_SAT = 0.97        # heater PWM that counts as saturated
 POWER_CUT = 0.05        # mean PWM under this with the nozzle cooling: heater cut
 
@@ -91,6 +98,8 @@ class FlowResult:
     limit_flow: float | None = None        # earliest soft marker
     limit_source: str = ""
     recommended_max_flow: float | None = None
+    early_flow: float | None = None        # first sign, for the outer walls
+    recommended_external: float | None = None
     above_range: bool = False              # no breakdown up to the last level
     derate: float = DEFAULT_DERATE
     notes: list = field(default_factory=list)
@@ -286,6 +295,39 @@ def analyse_flow(t, force, levels, tare_window, settle_frac=0.5,
         res.limit_flow = res.collapse_flow
         res.limit_source = T(MARKER_LABELS["collapse"])
         notes.append(T("aucun signe avant l'effondrement : limite prise à l'effondrement"))
+    # (5) the first signs, gentler thresholds: the outer walls' limit
+    early = []
+    if res.fit is not None:
+        prev = False
+        for i in range(res.fit.n_points, len(valid)):
+            pred = float(res.fit.eval(q[i]))
+            band = max(EARLY_SIGMA * res.fit.residual_std, EARLY_REL_TOL * abs(pred))
+            exceed = (fmean[i] - pred) > band
+            if exceed and prev:
+                early.append(float(q[i - 1]))
+                break
+            prev = exceed
+    q_quiet = fstd[:n_fit]
+    q_quiet = q_quiet[q_quiet > 0]
+    if q_quiet.size:
+        thr2 = EARLY_VAR_FACTOR * float(np.median(q_quiet))
+        for i in range(n_fit, len(valid)):
+            if fstd[i] > thr2:
+                early.append(float(q[i]))
+                break
+    if have_heater:
+        tgt2 = float(np.median(heater_target)) if heater_target is not None and len(heater_target) else None
+        if tgt2 is not None:
+            for lv in valid:
+                if lv.temp_mean is not None and lv.temp_mean < tgt2 - EARLY_TEMP_DROP:
+                    early.append(float(lv.flow))
+                    break
+    if res.limit_flow is not None:
+        early.append(res.limit_flow)
+    if early:
+        res.early_flow = min(early)
+        res.recommended_external = round(res.early_flow * (1.0 - derate), 1)
+
     if res.limit_flow is not None:
         res.recommended_max_flow = round(res.limit_flow * (1.0 - derate), 1)
     else:

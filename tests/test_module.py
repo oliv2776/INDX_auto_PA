@@ -88,7 +88,8 @@ def test_suite_settings_card_overrides_defaults(tmp_path):
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"TEMP": 220, "APPLY": 0}))
     d = os.path.join(str(tmp_path), "indx_auto_pa")
     data = json.load(open(os.path.join(d, [f for f in os.listdir(d) if f.endswith(".json") and f != "profiles.json"][0])))
-    assert data["ks"][-1] == pytest.approx(0.05) and len(data["ks"]) == 6
+    assert data["k_range"] == pytest.approx([0.001, 0.05]) and data["ks"][-1] == pytest.approx(0.05)
+    assert data["mode"] == "secant" and len(data["ks"]) <= 6
     assert data["cycles"] == 5 and data["sensor_delay"] == pytest.approx(0.002)
     st = mod.get_status(0.0)
     assert st["activity"]["state"] == "idle" and st["last"]["k_opt"] is not None

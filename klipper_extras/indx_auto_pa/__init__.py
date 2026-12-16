@@ -36,6 +36,7 @@ import time
 
 from . import flowtest as ft
 from . import profiles as pf
+from . import calib as cb
 from . import slicer as sl
 
 
@@ -59,7 +60,7 @@ class _OnUse:
 an = _OnUse("analysis")
 # = analysis.ESTIMATORS, here so that the config check needs no numpy
 # (tests/test_i18n.py keeps them equal)
-ESTIMATORS = ("bd", "fall", "segments", "integral", "phase")
+ESTIMATORS = ("bd", "fall", "segments", "integral", "phase", "exp")
 fl = _OnUse("flow")
 rp = _OnUse("report")
 rt = _OnUse("retract")
@@ -67,6 +68,10 @@ from .i18n import I18N, T
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_+-]+")
 _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<time>
+# what _save adds to the meta of a measurement (left out when re-analysed)
+_RESULT_KEYS = ("id", "kind", "curves", "k_opt", "k_opt_source", "k_spread", "estimates",
+                "force_sign", "force_delta_g", "noise_g", "sample_rate_hz", "notes", "plans",
+                "k_measured", "exp_ci", "exp_n")
 # heater PWM below this while the nozzle is CUT_DROP under target: the head
 # stopped heating (not a lack of power), the flow sweep stops
 POWER_CUT = 0.02
@@ -75,6 +80,12 @@ CUT_DROP = 3.0
 # and the end of each level left out of its window (the flush stop)
 FLOW_LEAD = 0.6
 FLOW_END_TRIM = 0.1
+# K search: slow legs before the cycles of each K measured on its own
+SEARCH_LEAD = 2.0
+# live force for the web page: samples kept (s) and their rate (Hz)
+LIVE_WINDOW = 12.0
+LIVE_RATE = 40.0
+CALIB_FILE = "calibration.json"
 
 
 def _slug(s):
@@ -121,6 +132,9 @@ class IndxAutoPA:
         self.apply_default = config.getboolean("apply", True)
         self.fan_off = config.getboolean("fan_off", True)
         self.sensor_delay = config.getfloat("sensor_delay", 0.003, minval=0.0, maxval=0.05)
+        self.mode = config.get("mode", "secant").strip().lower()
+        if self.mode not in ("secant", "grid"):
+            raise config.error("indx_auto_pa: mode doit valoir secant ou grid")
         self.estimator = config.get("estimator", "median").strip().lower()
         if self.estimator not in ("median",) + ESTIMATORS:
             raise config.error("indx_auto_pa: estimator doit valoir median, "
@@ -193,6 +207,15 @@ class IndxAutoPA:
         self._last_retract = {}
         self._last_check = {}
         self._flow_info = {}
+        self._live = {"on": False, "kind": None, "seq": 0, "t": [], "f": [], "t0": None}
+        self._calib_on = None
+        self._calib_cache = (None, None, None)
+        self.gcode.register_command("INDX_AUTO_PA_CALIBRATE", self.cmd_INDX_AUTO_PA_CALIBRATE,
+                                    desc=T(self.cmd_INDX_AUTO_PA_CALIBRATE_help))
+        self.gcode.register_command("INDX_AUTO_PA_REANALYSE", self.cmd_INDX_AUTO_PA_REANALYSE,
+                                    desc=T(self.cmd_INDX_AUTO_PA_REANALYSE_help))
+        self.gcode.register_command("INDX_PA_MODEL", self.cmd_INDX_PA_MODEL,
+                                    desc=T(self.cmd_INDX_PA_MODEL_help))
 
     # -- load cell -----------------------------------------------------------
     def _handle_ready(self):
@@ -423,63 +446,88 @@ class IndxAutoPA:
     cmd_INDX_AUTO_PA_help = (
         T("Calibre le pressure advance avec la cellule de charge (extrusion dans "
         "l'air). TEMP= FILAMENT= KSTART= KEND= KSTEP= VFR= VFR_LOW= CYCLES= "
-        "APPLY=0|1 ESTIMATOR=median|bd|fall|segments|integral|phase"))
+        "MODE=SECANT|GRID APPLY=0|1 ESTIMATOR=median|bd|fall|segments|integral|phase|exp"))
 
     def cmd_INDX_AUTO_PA(self, gcmd):
         import numpy as np  # noqa: F401  (fail early if missing)
 
-        lc = self._get_load_cell(gcmd)
-        sensor_delay = self._sensor_delay()
-        toolhead = self.printer.lookup_object("toolhead")
-
         active = self._preflight(gcmd, "INDX_AUTO_PA")
-
         fil = self._resolve_filament(gcmd, "INDX_AUTO_PA")
-        filament, target_temp = fil["filament"], fil["temp"]
-        save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
-        vfr = gcmd.get_float("VFR", self.vfr, above=0.0)
-        vfr_low = gcmd.get_float("VFR_LOW", self.vfr_low, above=0.0)
-        tslow = gcmd.get_float("TSLOW", self.tslow, above=0.1, maxval=10.0)
-        tfast = gcmd.get_float("TFAST", self.tfast, above=0.05, maxval=10.0)
-        cycles = gcmd.get_int("CYCLES", self._setting("cycles", self.cycles), minval=4, maxval=40)
-        kstart = gcmd.get_float("KSTART", self.kstart, minval=0.0)
-        kend = gcmd.get_float("KEND", self._setting("kend", self.kend), minval=0.0)
-        kstep = gcmd.get_float("KSTEP", self._setting("kstep", self.kstep), above=0.0)
-        warmup = gcmd.get_float("WARMUP", self.warmup, minval=1.0, maxval=30.0)
-        maxmm = gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0)
-        apply_ = bool(gcmd.get_int("APPLY", int(self.apply_default), minval=0, maxval=1))
-        estimator = gcmd.get("ESTIMATOR", self.estimator).strip().lower()
-        if estimator not in ("median",) + ESTIMATORS:
-            raise gcmd.error(T("INDX_AUTO_PA : ESTIMATOR inconnu"))
-        if kend <= kstart:
-            raise gcmd.error(T("INDX_AUTO_PA : KEND doit être > KSTART"))
+        P = self._pa_params(gcmd, "INDX_AUTO_PA")
+        out = self._pa_run(gcmd, "INDX_AUTO_PA", fil, P, active)
+        self._report(gcmd, out["res"], out["meta"], P["apply"], out["orig_pa"], out["id"])
 
+    def _pa_params(self, gcmd, cmd, **over):
+        """The settings of one sweep, from the command (over: forced values)."""
+        P = {
+            "vfr": gcmd.get_float("VFR", self.vfr, above=0.0),
+            "vfr_low": gcmd.get_float("VFR_LOW", self.vfr_low, above=0.0),
+            "tslow": gcmd.get_float("TSLOW", self.tslow, above=0.1, maxval=10.0),
+            "tfast": gcmd.get_float("TFAST", self.tfast, above=0.05, maxval=10.0),
+            "cycles": gcmd.get_int("CYCLES", self._setting("cycles", self.cycles), minval=4, maxval=40),
+            "kstart": gcmd.get_float("KSTART", self.kstart, minval=0.0),
+            "kend": gcmd.get_float("KEND", self._setting("kend", self.kend), minval=0.0),
+            "kstep": gcmd.get_float("KSTEP", self._setting("kstep", self.kstep), above=0.0),
+            "warmup": gcmd.get_float("WARMUP", self.warmup, minval=1.0, maxval=30.0),
+            "maxmm": gcmd.get_float("MAXFILAMENT", self.maxfilament, above=0.0),
+            "apply": bool(gcmd.get_int("APPLY", int(self.apply_default), minval=0, maxval=1)),
+            "save_profile": bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1)),
+            "estimator": gcmd.get("ESTIMATOR", self.estimator).strip().lower(),
+            "mode": gcmd.get("MODE", self.mode).strip().lower(),
+        }
+        P.update(over)
+        if P["estimator"] not in ("median",) + ESTIMATORS:
+            raise gcmd.error(T("%s : ESTIMATOR inconnu") % cmd)
+        if P["mode"] not in ("grid", "secant"):
+            raise gcmd.error(T("%s : MODE doit valoir SECANT ou GRID") % cmd)
+        if P["kend"] <= P["kstart"]:
+            raise gcmd.error(T("%s : KEND doit être > KSTART") % cmd)
         ks = []
-        k = kstart
-        while k <= kend + 1e-9:
+        k = P["kstart"]
+        while k <= P["kend"] + 1e-9:
             kv = round(max(k, self.k_floor), 6)
             if not ks or kv > ks[-1] + 1e-9:
                 ks.append(kv)
-            k += kstep
+            k += P["kstep"]
         if len(ks) < 4:
-            raise gcmd.error(T("INDX_AUTO_PA : il faut au moins 4 valeurs de K "
-                             "(élargis KSTART/KEND ou réduis KSTEP)"))
+            raise gcmd.error(T("%s : il faut au moins 4 valeurs de K "
+                             "(élargis KSTART/KEND ou réduis KSTEP)") % cmd)
+        P["ks"] = ks
+        return P
+
+    def _pa_run(self, gcmd, cmd, fil, P, active):
+        """One pressure advance sweep: prepare, measure (every K of the grid,
+        or a search of the zero crossing), analyse, save. Returns {res, meta,
+        id, orig_pa}."""
+        lc = self._get_load_cell(gcmd)
+        sensor_delay = self._sensor_delay()
+        toolhead = self.printer.lookup_object("toolhead")
+        filament, target_temp = fil["filament"], fil["temp"]
+        ks = P["ks"]
+        tslow, tfast, cycles, warmup = P["tslow"], P["tfast"], P["cycles"], P["warmup"]
 
         extruder = toolhead.get_extruder()
         area = getattr(extruder, "filament_area", math.pi * 0.875 ** 2)
-        fast = vfr / area
-        slow = vfr_low / area
+        fast = P["vfr"] / area
+        slow = P["vfr_low"] / area
         if fast <= slow:
-            raise gcmd.error(T("INDX_AUTO_PA : VFR doit être > VFR_LOW"))
+            raise gcmd.error(T("%s : VFR doit être > VFR_LOW") % cmd)
         slow_mm = slow * tslow
         fast_mm = fast * tfast
-        total_mm = len(ks) * (slow_mm + cycles * (fast_mm + slow_mm)) + (warmup - 1.0) * slow_mm
-        if total_mm > maxmm:
+        search = P["mode"] == "secant"
+        # a search measures each K on its own, after a lead of SEARCH_LEAD slow legs
+        lead_n = SEARCH_LEAD if search else 1.0
+        per_k_mm = lead_n * slow_mm + cycles * (fast_mm + slow_mm)
+        per_k_s = lead_n * tslow + cycles * (tfast + tslow)
+        total_mm = len(ks) * per_k_mm + (warmup - lead_n) * slow_mm
+        if total_mm > P["maxmm"]:
             raise gcmd.error(
-                T("INDX_AUTO_PA : le balayage extruderait %.0f mm de filament "
+                T("%s : le balayage extruderait %.0f mm de filament "
                 "(> MAXFILAMENT %.0f). Réduis CYCLES, la plage de K ou VFR.")
-                % (total_mm, maxmm))
-        duration = len(ks) * (tslow + cycles * (tfast + tslow)) + (warmup - 1.0) * tslow
+                % (cmd, total_mm, P["maxmm"]))
+        expect = min(len(ks), 3 + int(math.ceil(math.log(max(2, len(ks)), 2)))) if search else len(ks)
+        duration = expect * per_k_s + (warmup - lead_n) * tslow
+        expect_mm = expect * per_k_mm + (warmup - lead_n) * slow_mm
 
         # Wobble: the smallest XY move per leg that max_extrude_cross_section
         # allows (Klipper applies pressure advance only to moves with XY).
@@ -493,16 +541,16 @@ class IndxAutoPA:
             wobble = math.ceil(wobble * 100.0) / 100.0
             if wobble > 3.0:
                 raise gcmd.error(
-                    T("INDX_AUTO_PA : max_extrude_cross_section trop bas pour ce "
+                    T("%s : max_extrude_cross_section trop bas pour ce "
                     "débit (il faudrait %.1f mm de déplacement XY par segment). "
-                    "Baisse VFR ou WARMUP.") % wobble)
+                    "Baisse VFR ou WARMUP.") % (cmd, wobble))
         elif max_ratio and max_leg_e / wobble > max_ratio:
             raise gcmd.error(
-                T("INDX_AUTO_PA : wobble %.3f mm trop petit pour "
+                T("%s : wobble %.3f mm trop petit pour "
                 "max_extrude_cross_section (il faut au moins %.3f mm), mets "
-                "wobble: auto") % (wobble, max_leg_e / max_ratio))
+                "wobble: auto") % (cmd, wobble, max_leg_e / max_ratio))
 
-        temp, amin, amax = self._prepare(gcmd, target_temp, "INDX_AUTO_PA")
+        temp, amin, amax = self._prepare(gcmd, target_temp, cmd)
 
         axis_idx = {"X": 0, "Y": 1}[self.wobble_axis]
         base = toolhead.get_position()[axis_idx]
@@ -511,12 +559,21 @@ class IndxAutoPA:
         if hi_pos > amax[axis_idx] - 1.0:
             hi_pos = base - wobble
 
-        gcmd.respond_info(
-            T("INDX_AUTO_PA : %d valeurs de K de %.4f à %.4f, %d cycles, "
-            "%.1f / %.1f mm3/s, environ %.0f s et %.0f mm de filament.\n"
-            "Le filament sort dans l'air au-dessus du plateau : ne touche pas "
-            "la tête pendant la mesure.") % (len(ks), ks[0], ks[-1], cycles,
-                                            vfr_low, vfr, duration, total_mm))
+        if search:
+            gcmd.respond_info(
+                T("%s : recherche du K entre %.4f et %.4f (pas %.4f), environ %d "
+                "valeurs sur %d, %d cycles, %.1f / %.1f mm3/s, environ %.0f s et "
+                "%.0f mm de filament.\nLe filament sort dans l'air au-dessus du "
+                "plateau : ne touche pas la tête pendant la mesure.")
+                % (cmd, ks[0], ks[-1], P["kstep"], expect, len(ks), cycles,
+                   P["vfr_low"], P["vfr"], duration, expect_mm))
+        else:
+            gcmd.respond_info(
+                T("%s : %d valeurs de K de %.4f à %.4f, %d cycles, "
+                "%.1f / %.1f mm3/s, environ %.0f s et %.0f mm de filament.\n"
+                "Le filament sort dans l'air au-dessus du plateau : ne touche pas "
+                "la tête pendant la mesure.") % (cmd, len(ks), ks[0], ks[-1], cycles,
+                                                P["vfr_low"], P["vfr"], duration, total_mm))
 
         orig_pa, smooth = self._get_pa()
         fan_speed = None
@@ -524,58 +581,102 @@ class IndxAutoPA:
             fan_speed = float(self._status("fan").get("speed", 0.0))
             self.gcode.run_script_from_command("M106 S0")
         old_accel = self._status("toolhead").get("max_accel")
-
-        plans = []
         wob = [False]
 
-        def _target():
-            wob[0] = not wob[0]
-            return hi_pos if wob[0] else lo_pos
-
         def _leg(e_amt, dur):
+            wob[0] = not wob[0]
             f = (wobble / dur) * 60.0
             self.gcode.run_script_from_command(
-                "G1 %s%.4f E%.5f F%.3f" % (self.wobble_axis, _target(), e_amt, f))
+                "G1 %s%.4f E%.5f F%.3f" % (self.wobble_axis, hi_pos if wob[0] else lo_pos,
+                                           e_amt, f))
+
+        def _run(kvals, first_lead, t_origin):
+            """Measure kvals in one go (one collector). Returns (plans with
+            times relative to t_origin or to their own start, samples, errs,
+            t_start)."""
+            toolhead.wait_moves()
+            # a K set with the queue empty and the extruder still: a 0 -> on
+            # change must never happen right after extruder motion
+            self._set_pa_direct(kvals[0], smooth)
+            toolhead.dwell(0.3)
+            t_start = toolhead.get_last_move_time()
+            collector = lc.get_collector()
+            collector.start_collecting(min_time=t_start)
+            plans = []
+            try:
+                for i, kv in enumerate(kvals):
+                    if i:
+                        self._set_pa_direct(kv, smooth)
+                    t_k0 = toolhead.get_last_move_time()
+                    rising, falling = [], []
+                    lead = tslow * (first_lead if i == 0 else 1.0)
+                    _leg(slow * lead, lead)
+                    for _ in range(cycles):
+                        toolhead.register_lookahead_callback(lambda pt, a=rising: a.append(pt))
+                        _leg(fast * tfast, tfast)
+                        toolhead.register_lookahead_callback(lambda pt, a=falling: a.append(pt))
+                        _leg(slow * tslow, tslow)
+                    t_k1 = toolhead.get_last_move_time()
+                    plans.append(an.KPlan(k=kv, t_start=t_k0, t_end=t_k1,
+                                          rising=rising, falling=falling))
+                samples, errs = collector.collect_until(toolhead.get_last_move_time())
+            finally:
+                try:
+                    if hasattr(collector, "stop_collecting") and collector.is_started:
+                        collector.stop_collecting()
+                    else:
+                        collector.is_started = False
+                except Exception:
+                    logging.exception("indx_auto_pa: collector release failed")
+            return plans, samples, errs
 
         self._set_busy("sweep", duration)
-        collector = lc.get_collector()
-        samples = []
-        errs = 0
+        self._live_start(lc, "pa")
+        plans, samples, errs = [], [], 0
+        search_info = None
+        t0 = None
         try:
             self.gcode.run_script_from_command("M83")
             self.gcode.run_script_from_command("SET_VELOCITY_LIMIT ACCEL=%.0f" % self.accel)
-            # First K set with the queue empty and the extruder still: a 0 ->
-            # on change must never happen right after extruder motion.
-            toolhead.wait_moves()
-            self._set_pa_direct(ks[0], smooth)
-            toolhead.dwell(0.5)
-            t0 = toolhead.get_last_move_time()
-            collector.start_collecting(min_time=t0)
-            for i, kv in enumerate(ks):
-                if i:
-                    self._set_pa_direct(kv, smooth)
-                t_k0 = toolhead.get_last_move_time()
-                rising, falling = [], []
-                lead = tslow * (warmup if i == 0 else 1.0)
-                _leg(slow * lead, lead)
-                for _ in range(cycles):
-                    toolhead.register_lookahead_callback(lambda pt, a=rising: a.append(pt))
-                    _leg(fast * tfast, tfast)
-                    toolhead.register_lookahead_callback(lambda pt, a=falling: a.append(pt))
-                    _leg(slow * tslow, tslow)
-                t_k1 = toolhead.get_last_move_time()
-                plans.append(an.KPlan(k=kv, t_start=t_k0 - t0, t_end=t_k1 - t0,
-                                      rising=rising, falling=falling))
-            t_end = toolhead.get_last_move_time()
-            samples, errs = collector.collect_until(t_end)
+            if not search:
+                plans, samples, errs = _run(ks, warmup, None)
+                t0 = plans[0].t_start if plans else toolhead.get_last_move_time()
+            else:
+                done = {}
+                why = "ends"
+                fallback = False
+                while True:
+                    kv, why = an.secant_next(ks, done)
+                    if kv is None:
+                        break
+                    if why == "grid":
+                        fallback = True
+                    pl, smp, e = _run([kv], warmup if not plans else SEARCH_LEAD, None)
+                    if t0 is None:
+                        t0 = pl[0].t_start
+                    plans.extend(pl)
+                    samples.extend(smp)
+                    errs = e
+                    p = pl[0]
+                    one = an.KPlan(k=p.k, t_start=p.t_start - t0, t_end=p.t_end - t0,
+                                   rising=[r - t0 for r in p.rising],
+                                   falling=[f - t0 for f in p.falling])
+                    tt, ff = self._samples_to_arrays(smp, t0)
+                    try:
+                        done[kv] = an.single_k_area(tt, ff, one, slow, fast, tslow, tfast,
+                                                    smooth_time=smooth, sensor_delay=sensor_delay)
+                    except Exception:
+                        logging.exception("indx_auto_pa: search step failed")
+                        done[kv] = float("nan")
+                    if len(done) > len(ks):
+                        break
+                search_info = {"measured": len(done), "grid": len(ks), "fallback": fallback}
+                if fallback:
+                    gcmd.respond_info(T("%s : pas de changement de signe entre les deux "
+                                        "bouts de la plage, toute la grille est mesurée")
+                                      % cmd)
         finally:
-            try:
-                if hasattr(collector, "stop_collecting") and collector.is_started:
-                    collector.stop_collecting()
-                else:
-                    collector.is_started = False
-            except Exception:
-                logging.exception("indx_auto_pa: collector release failed")
+            self._live_stop()
             try:
                 toolhead.wait_moves()
                 self._set_pa_direct(orig_pa, smooth)
@@ -591,37 +692,61 @@ class IndxAutoPA:
                 logging.exception("indx_auto_pa: failed to restore accel / fan")
             self._activity = {"state": "idle"}
 
-        # transition times were print times: make them sweep relative
+        # print times -> sweep relative; the K in increasing order
         for p in plans:
+            p.t_start -= t0
+            p.t_end -= t0
             p.rising = [r - t0 for r in p.rising]
             p.falling = [f - t0 for f in p.falling]
+        plans.sort(key=lambda p: p.k)
         t_rel, force = self._samples_to_arrays(samples, t0)
         if len(t_rel) < 100:
-            raise gcmd.error(T("INDX_AUTO_PA : presque aucun échantillon de la "
-                             "cellule de charge (%d, erreurs=%s)") % (len(t_rel), errs))
+            raise gcmd.error(T("%s : presque aucun échantillon de la "
+                             "cellule de charge (%d, erreurs=%s)") % (cmd, len(t_rel), errs))
 
-        gcmd.respond_info(T("INDX_AUTO_PA : mesure terminée, analyse en cours..."))
+        gcmd.respond_info(T("%s : mesure terminée, analyse en cours...") % cmd)
         self._set_busy("analysis")
+        used_mm = sum((SEARCH_LEAD if search else 1.0) * slow_mm + cycles * (fast_mm + slow_mm)
+                      for _ in plans) + (warmup - lead_n) * slow_mm
         meta = {
             "filament": filament, "temp": temp, "tool": active,
             "profile": fil["profile"], "material": fil["material"], "nozzle": fil["nozzle"],
-            "save_profile": save_profile,
-            "vfr": vfr, "vfr_low": vfr_low, "tslow": tslow, "tfast": tfast,
-            "cycles": cycles, "ks": ks, "kstep": kstep, "wobble": wobble,
+            "save_profile": P["save_profile"],
+            "vfr": P["vfr"], "vfr_low": P["vfr_low"], "tslow": tslow, "tfast": tfast,
+            "cycles": cycles, "ks": [p.k for p in plans], "kstep": P["kstep"],
+            "k_range": [ks[0], ks[-1]], "mode": P["mode"], "search": search_info,
+            "wobble": wobble, "accel": self.accel,
             "wobble_axis": self.wobble_axis, "smooth_time": smooth,
-            "sensor_delay": sensor_delay, "estimator": estimator,
-            "filament_mm": total_mm, "filament_area": area, "errors": str(errs),
+            "sensor_delay": sensor_delay, "estimator": P["estimator"],
+            "filament_mm": used_mm, "filament_area": area, "errors": str(errs),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        res, html, curves = self._analyse_pa(gcmd, cmd, t_rel, force, plans, meta)
+        result_id = None
+        try:
+            result_id = self._save(res, meta, t_rel, force, plans, html, curves)
+        except Exception:
+            logging.exception("indx_auto_pa: failed to save the results")
+        return {"res": res, "meta": meta, "id": result_id, "orig_pa": orig_pa}
+
+    def _analyse_pa(self, gcmd, cmd, t_rel, force, plans, meta):
+        """analysis.analyse_sweep in a thread (the reactor keeps running),
+        the estimator, the calibration on known K, the report. Returns (res,
+        html, curves)."""
         out = {}
+        area = meta.get("filament_area") or math.pi * 0.875 ** 2
+        slow, fast = meta["vfr_low"] / area, meta["vfr"] / area
+        model = self._calib_model()
 
         def _work():
             try:
                 res = an.analyse_sweep(t_rel, force, plans, slow_v=slow, fast_v=fast,
-                                       slow_half_s=tslow, fast_half_s=tfast,
-                                       smooth_time=smooth,
-                                       sensor_delay=sensor_delay)
-                an.recommend(res, [p.k for p in plans], method=estimator)
+                                       slow_half_s=meta["tslow"], fast_half_s=meta["tfast"],
+                                       smooth_time=meta["smooth_time"],
+                                       sensor_delay=meta["sensor_delay"])
+                an.recommend(res, [p.k for p in plans], method=meta["estimator"])
+                if meta["estimator"] == "median":
+                    cb.apply(res, model)
                 out["res"] = res
                 out["html"] = rp.build_html(res, meta, t_rel, force, plans)
                 out["curves"] = rp.pa_curves(res, meta, t_rel, force, plans)
@@ -629,8 +754,6 @@ class IndxAutoPA:
                 logging.exception("indx_auto_pa: analysis failed")
                 out["err"] = e
 
-        # The analysis runs in a thread so Klippy's reactor keeps running
-        # (heaters, MCU timers) while numpy works.
         th = threading.Thread(target=_work, name="indx_auto_pa")
         th.daemon = True
         th.start()
@@ -638,16 +761,8 @@ class IndxAutoPA:
             self.reactor.pause(self.reactor.monotonic() + 0.2)
         self._activity = {"state": "idle"}
         if "err" in out:
-            raise gcmd.error(T("INDX_AUTO_PA : l'analyse a échoué (%s)") % (out["err"],))
-        res = out["res"]
-
-        result_id = None
-        try:
-            result_id = self._save(res, meta, t_rel, force, plans, out["html"],
-                                   out.get("curves"))
-        except Exception:
-            logging.exception("indx_auto_pa: failed to save the results")
-        self._report(gcmd, res, meta, apply_, orig_pa, result_id)
+            raise gcmd.error(T("%s : l'analyse a échoué (%s)") % (cmd, out["err"]))
+        return out["res"], out["html"], out.get("curves")
 
     def _samples_to_arrays(self, samples, t0):
         import numpy as np
@@ -678,6 +793,12 @@ class IndxAutoPA:
             v = res.estimates.get(name)
             lines.append("  %-44s %s" % (T(an.ESTIMATOR_LABELS[name]) + T(" :"),
                                           ("%.4f" % v) if v is not None else "-"))
+        if res.exp_ci:
+            lines.append(T("  intervalle à 90 %% de la réponse exponentielle : %.4f - %.4f "
+                           "(%d fronts)") % (res.exp_ci[0], res.exp_ci[1], res.exp_n))
+        if meta.get("search"):
+            si = meta["search"]
+            lines.append(T("  recherche : %d valeurs de K mesurées sur %d") % (si["measured"], si["grid"]))
         k = res.k_opt
         if k is not None:
             spread = (T(" (écart entre estimateurs %.4f)") % res.k_spread
@@ -719,6 +840,7 @@ class IndxAutoPA:
         self._last = {
             "id": result_id, "k_opt": k, "k_opt_source": res.k_opt_source,
             "k_spread": res.k_spread, "estimates": res.estimates,
+            "k_measured": res.k_measured, "exp_ci": res.exp_ci,
             "filament": meta["filament"], "temp": meta["temp"], "tool": meta["tool"],
             "applied": applied, "orig_pa": orig_pa, "notes": list(res.notes),
             "created": meta["created"],
@@ -742,6 +864,161 @@ class IndxAutoPA:
             return T("  Profil %s non enregistré : %s") % (name, e)
         return T("  Profil %s : K %.4f enregistré (INDX_AUTO_PA_USE NAME=%s l'applique)") % (
             name, k, name) + self._nozzle_line(name, meta.get("nozzle"))
+
+    # -- calibration on known K, re-analysis, adaptive PA ----------------------
+    cmd_INDX_AUTO_PA_CALIBRATE_help = (
+        T("Recalage du K mesuré sur les K validés à l'impression (KNOWN_K= des "
+        "profils). ENABLE=1 l'applique aux prochaines mesures, ENABLE=0 l'arrête ; "
+        "sans paramètre : l'état"))
+
+    def cmd_INDX_AUTO_PA_CALIBRATE(self, gcmd):
+        en = gcmd.get_int("ENABLE", None, minval=0, maxval=1)
+        if en is not None:
+            self._calib_set(bool(en))
+        m = self._calib_model()
+        on = self._calib_enabled()
+        lines = [T("INDX_AUTO_PA : recalage %s") % (T("activé") if on else T("désactivé"))]
+        if not m:
+            lines.append(T("  Aucun K validé à l'impression : donne-le avec "
+                           "INDX_AUTO_PA_PROFILE NAME=<profil> KNOWN_K=<K>, après une mesure."))
+        else:
+            lines.append(T("  %d K validé(s) ; écart médian avec la mesure %.0f %%, "
+                           "après recalage %.0f %%") % (m["n"], 100 * m["err_before"],
+                                                         100 * (m["err_after"] or 0.0)))
+            if m["mode"] == "weighted":
+                lines.append(T("  par estimateur (facteur, erreur) : ") + ", ".join(
+                    "%s ×%.2f %.0f %%" % (e, m["scales"][e], 100 * m["errors"][e])
+                    for e in sorted(m["weights"], key=lambda e: -m["weights"][e])))
+            else:
+                lines.append(T("  facteur appliqué au K mesuré : ×%.2f") % m["scale"])
+            for r in m["pairs"]:
+                lines.append(T("  %s : validé %.4f, mesuré %.4f, recalé %.4f") % (
+                    r["name"], r["known"], r["measured"], r["calibrated"] or 0.0))
+        gcmd.respond_info("\n".join(lines))
+
+    cmd_INDX_AUTO_PA_REANALYSE_help = (
+        T("Refait l'analyse de mesures de pressure advance enregistrées, sans rien "
+        "extruder (estimateurs, recalage). ID=<mesure> ou ALL=1 ; PROFILES=1 met "
+        "aussi à jour le K des profils qui viennent de ces mesures"))
+
+    def cmd_INDX_AUTO_PA_REANALYSE(self, gcmd):
+        import numpy as np
+
+        cmd = "INDX_AUTO_PA_REANALYSE"
+        rid = gcmd.get("ID", "").strip()
+        all_ = gcmd.get_int("ALL", 0, minval=0, maxval=1)
+        upd = gcmd.get_int("PROFILES", 0, minval=0, maxval=1)
+        if rid and not _RESULT_ID_RE.search(rid):
+            raise gcmd.error(T("%s : ID=%s n'est pas une mesure") % (cmd, rid))
+        if rid:
+            ids = [rid]
+        elif all_:
+            try:
+                names = sorted(os.listdir(self.results_dir))
+            except OSError:
+                names = []
+            ids = [n[:-4] for n in names if n.endswith(".npz") and _RESULT_ID_RE.search(n[:-4])]
+        else:
+            raise gcmd.error(T("%s : donne ID=<mesure> ou ALL=1") % cmd)
+        lines = []
+        n = 0
+        for r in ids:
+            base = os.path.join(self.results_dir, r)
+            try:
+                with open(base + ".json", encoding="utf-8") as f:
+                    data = json.load(f)
+                if data.get("kind") != "pressure_advance":
+                    continue
+                cap = np.load(base + ".npz")
+                t_rel, force = cap["t"].astype(float), cap["force"].astype(float)
+            except (OSError, ValueError, KeyError) as e:
+                lines.append(T("  %s : illisible (%s)") % (r, e))
+                continue
+            plans = sorted((an.KPlan(k=p["k"], t_start=p["t_start"], t_end=p["t_end"],
+                                     rising=list(p["rising"]), falling=list(p["falling"]))
+                            for p in data.get("plans") or []), key=lambda p: p.k)
+            if not plans:
+                continue
+            meta = {k: v for k, v in data.items() if k not in _RESULT_KEYS}
+            meta.setdefault("filament_area", math.pi * 0.875 ** 2)
+            meta.setdefault("estimator", "median")
+            meta["ks"] = [p.k for p in plans]
+            meta["reanalysed"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            self._set_busy("analysis")
+            res, html, curves = self._analyse_pa(gcmd, cmd, t_rel, force, plans, meta)
+            self._save(res, meta, t_rel, force, plans, html, curves, rid=r)
+            n += 1
+            old = data.get("k_opt")
+            lines.append(T("  %s : K %s -> %s") % (
+                r, "%.4f" % old if old is not None else "-",
+                "%.4f" % res.k_opt if res.k_opt is not None else "-"))
+            name = meta.get("profile")
+            p = self.profiles.get(name) if name else None
+            pa = (p or {}).get("pa") or {}
+            if (upd and p and res.k_opt is not None and pa.get("result") == r
+                    and pa.get("source", "mesure") == "mesure"):
+                self.profiles.record_pa(name, res.k_opt, temp=pa.get("temp"),
+                                        nozzle=pa.get("nozzle"), vfr=pa.get("vfr"),
+                                        result=r, spread=res.k_spread)
+                lines.append(T("    profil %s : K %.4f") % (name, res.k_opt))
+        self._activity = {"state": "idle"}
+        gcmd.respond_info(T("%s : %d mesure(s)\n") % (cmd, n) + "\n".join(lines))
+
+    cmd_INDX_PA_MODEL_help = (
+        T("Mesure le K à plusieurs débits rapides, pour le pressure advance adaptatif "
+        "d'Orca. FILAMENT= TEMP= FLOWS=5,10,15,20 (mm3/s) et les réglages "
+        "d'INDX_AUTO_PA (MODE= KSTART= KEND= KSTEP= CYCLES=)"))
+
+    def cmd_INDX_PA_MODEL(self, gcmd):
+        import numpy as np  # noqa: F401
+
+        cmd = "INDX_PA_MODEL"
+        active = self._preflight(gcmd, cmd)
+        fil = self._resolve_filament(gcmd, cmd)
+        prof = self.profiles.get(fil["profile"]) if fil["profile"] else None
+        maxf = ((prof or {}).get("flow") or {}).get("max_flow")
+        raw = gcmd.get("FLOWS", "").strip()
+        try:
+            flows = [float(x) for x in raw.replace(";", ",").split(",") if x.strip()] if raw else None
+        except ValueError:
+            raise gcmd.error(T("%s : FLOWS=%s : des débits en mm3/s séparés par des virgules")
+                             % (cmd, raw))
+        if flows is None:
+            top = maxf if maxf else 20.0
+            flows = [round(top * x, 1) for x in (0.25, 0.5, 0.75, 1.0)]
+        flows = sorted(set(flows))
+        if not 2 <= len(flows) <= 6 or flows[0] < 1.0 or flows[-1] > 60.0:
+            raise gcmd.error(T("%s : de 2 à 6 débits entre 1 et 60 mm3/s") % cmd)
+        if maxf and flows[-1] > maxf * 1.05:
+            gcmd.respond_info(T("%s : attention, %.1f mm3/s dépasse le débit max du profil "
+                                "(%.1f)") % (cmd, flows[-1], maxf))
+        save = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
+        points = []
+        for i, q in enumerate(flows):
+            gcmd.respond_info(T("%s : débit %d sur %d, %.1f mm3/s") % (cmd, i + 1, len(flows), q))
+            P = self._pa_params(gcmd, cmd, vfr=q, vfr_low=min(self.vfr_low, 0.25 * q),
+                                apply=False, save_profile=False)
+            out = self._pa_run(gcmd, cmd, fil, P, active)
+            res = out["res"]
+            points.append({"flow": q, "k": res.k_opt, "result": out["id"],
+                           "spread": res.k_spread})
+            gcmd.respond_info(T("%s : %.1f mm3/s : K %s") % (
+                cmd, q, "%.4f" % res.k_opt if res.k_opt is not None else "-"))
+        good = [p for p in points if p["k"] is not None]
+        lines = [T("%s %s : K selon le débit") % (cmd, fil["filament"] or "")]
+        for p in points:
+            lines.append("  %5.1f mm3/s : %s" % (p["flow"], "%.4f" % p["k"] if p["k"] is not None else "-"))
+        if len(good) >= 2 and good[-1]["k"] > good[0]["k"] * 1.1:
+            lines.append(T("  Attention : le K monte avec le débit, l'inverse de ce qu'Orca "
+                           "attend. Vérifie l'extrudeur et relance."))
+        if save and fil["profile"] and len(good) >= 2:
+            self.profiles.record_pa_model(fil["profile"], good, self.accel,
+                                          temp=out["meta"]["temp"], nozzle=fil["nozzle"])
+            lines.append(T("  Profil %s : %d points, exportés dans le profil Orca "
+                           "(pressure advance adaptatif)") % (fil["profile"], len(good)))
+        elif len(good) < 2:
+            lines.append(T("  Moins de deux K fiables : rien d'enregistré."))
+        gcmd.respond_info("\n".join(lines))
 
     cmd_INDX_AUTO_PA_APPLY_help = (T("Applique le K du dernier INDX_AUTO_PA (ou K=) "
                                    "avec SET_PRESSURE_ADVANCE"))
@@ -781,6 +1058,7 @@ class IndxAutoPA:
             "cycles": self._setting("cycles", self.cycles),
             "vfr": self.vfr, "vfr_low": self.vfr_low, "tslow": self.tslow,
             "tfast": self.tfast, "warmup": self.warmup, "estimator": self.estimator,
+            "mode": self.mode,
             "apply": self.apply_default, "maxfilament": self.maxfilament,
             "flow_min": self.flow_min, "flow_max": self._setting("flow_max", self.flow_max),
             "flow_step": self._setting("flow_step", self.flow_step),
@@ -808,7 +1086,93 @@ class IndxAutoPA:
                         if isinstance(v, dict)},
             "results_path": self._results_path,
             "language": I18N.language(),
+            "live": self._live_status(),
+            "calibration": self._calib_status(),
         }
+
+    # -- live force ----------------------------------------------------------
+    def _live_start(self, lc, kind):
+        """Keep the last LIVE_WINDOW seconds of the load cell, at LIVE_RATE,
+        for the web page's live chart."""
+        live = {"on": True, "kind": kind, "seq": self._live.get("seq", 0) + 1,
+                "t": [], "f": [], "t0": None, "next": 0.0}
+        self._live = live
+        if not hasattr(lc, "add_client"):
+            return
+
+        def _client(msg, live=live):
+            if not live["on"]:
+                return False
+            for s in msg.get("data") or []:
+                try:
+                    t = float(s[0])
+                    f = s[1] if len(s) > 1 and s[1] is not None else (
+                        float(s[2]) - float(sum(s[3]) if isinstance(s[3], (list, tuple)) else s[3] or 0))
+                    f = float(f)
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if live["t0"] is None:
+                    live["t0"] = t
+                if t < live["next"]:
+                    continue
+                live["next"] = t + 1.0 / LIVE_RATE
+                live["t"].append(round(t - live["t0"], 3))
+                live["f"].append(round(f, 1))
+            n = int(LIVE_WINDOW * LIVE_RATE)
+            if len(live["t"]) > n:
+                del live["t"][:-n]
+                del live["f"][:-n]
+            live["seq"] += 1
+            return True
+
+        try:
+            lc.add_client(_client)
+        except Exception:
+            logging.exception("indx_auto_pa: live force not available")
+
+    def _live_stop(self):
+        self._live["on"] = False
+
+    def _live_status(self):
+        lv = self._live
+        return {"on": lv["on"], "kind": lv["kind"], "seq": lv["seq"],
+                "t": list(lv["t"]), "f": list(lv["f"])}
+
+    # -- calibration on known K ------------------------------------------------
+    def _calib_enabled(self):
+        if self._calib_on is None:
+            try:
+                with open(os.path.join(self.results_dir, CALIB_FILE), encoding="utf-8") as f:
+                    self._calib_on = bool(json.load(f).get("enabled", False))
+            except (OSError, ValueError):
+                self._calib_on = False
+        return self._calib_on
+
+    def _calib_set(self, on):
+        os.makedirs(self.results_dir, exist_ok=True)
+        _atomic_write(os.path.join(self.results_dir, CALIB_FILE),
+                      json.dumps({"enabled": bool(on)}))
+        self._calib_on = bool(on)
+        self._calib_cache = (None, None, None)
+
+    def _calib_model(self):
+        model = cb.fit(cb.pairs(self.profiles.profiles))
+        if model is not None:
+            model["enabled"] = self._calib_enabled()
+        return model
+
+    def _calib_status(self):
+        snap = self.profiles.status()
+        key = (id(snap), self._calib_enabled())
+        if self._calib_cache[0] != key:
+            try:
+                m = self._calib_model()
+            except Exception:
+                logging.exception("indx_auto_pa: calibration model")
+                m = None
+            # snap kept in the cache: its id cannot be reused while cached
+            self._calib_cache = (key, m or {"n": 0, "enabled": self._calib_enabled()}, snap)
+        return self._calib_cache[1]
 
     # -- INDX_MAX_FLOW -------------------------------------------------------
     cmd_INDX_MAX_FLOW_help = (
@@ -983,6 +1347,7 @@ class IndxAutoPA:
         aborted = None
         timer = None
         self._set_busy("flow", duration)
+        self._live_start(lc, "flow")
         collector = lc.get_collector()
         samples = []
         errs = 0
@@ -1019,6 +1384,7 @@ class IndxAutoPA:
                             else t_end - t0)
             samples, errs = collector.collect_until(t_end)
         finally:
+            self._live_stop()
             try:
                 if collector.is_started:
                     collector.stop_collecting()
@@ -1122,6 +1488,10 @@ class IndxAutoPA:
                                          res.recommended_max_flow, 100 * res.derate))
             lines.append(T("  Mets %.1f mm³/s en débit volumique max dans le profil "
                          "filament du slicer.") % res.recommended_max_flow)
+            if res.recommended_external is not None and res.recommended_external < res.recommended_max_flow:
+                lines.append(T("  Parois extérieures : premiers signes à %.1f mm³/s, %.1f mm³/s "
+                               "conseillés (Max external volumetric speed d'Orca)")
+                             % (res.early_flow, res.recommended_external))
         for note in res.notes:
             lines.append(T("  note : %s") % note)
         name = meta.get("profile")
@@ -1133,7 +1503,8 @@ class IndxAutoPA:
                     self.profiles.record_flow(
                         name, res.recommended_max_flow, temp=meta.get("temp"),
                         material=meta.get("material"), nozzle=meta.get("nozzle"),
-                        limit=res.limit_flow, fan=meta.get("fan_pct"), result=rid)
+                        limit=res.limit_flow, fan=meta.get("fan_pct"), result=rid,
+                        external=res.recommended_external)
                     lines.append(T("  Profil %s : débit max %.1f mm³/s enregistré")
                                  % (name, res.recommended_max_flow) + self._nozzle_line(name, meta.get("nozzle")))
                 except (ValueError, OSError) as e:
@@ -1145,6 +1516,7 @@ class IndxAutoPA:
         self._last_flow = {
             "id": rid, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
             "limit_source": res.limit_source, "above_range": res.above_range,
+            "external": res.recommended_external, "early_flow": res.early_flow,
             "markers": res.markers(), "filament": meta["filament"], "temp": meta["temp"],
             "tool": meta["tool"], "notes": list(res.notes), "created": meta["created"],
         }
@@ -1159,6 +1531,7 @@ class IndxAutoPA:
         summary = dict(meta)
         summary.update({
             "id": rid, "curves": curves, "max_flow": res.recommended_max_flow, "limit_flow": res.limit_flow,
+            "external": res.recommended_external, "early_flow": res.early_flow,
             "limit_source": res.limit_source, "above_range": res.above_range,
             "markers": res.markers(), "force_sign": res.force_sign, "tare": res.tare,
             "sample_rate_hz": res.sample_rate_hz, "notes": res.notes,
@@ -1239,6 +1612,7 @@ class IndxAutoPA:
             try:
                 res, meta, rid = self.cmd_INDX_MAX_FLOW(_Params(gcmd, over))
                 row.update({"max_flow": res.recommended_max_flow, "limit": res.limit_flow,
+                            "external": res.recommended_external,
                             "source": res.limit_source, "above_range": bool(res.above_range),
                             "result": rid, "notes": list(res.notes)})
             except Exception as e:
@@ -1280,7 +1654,8 @@ class IndxAutoPA:
                 if apply_ and chosen.get("max_flow") is not None and not chosen["above_range"]:
                     self.profiles.record_flow(name, chosen["max_flow"], temp=chosen["temp"],
                                               material=fil["material"], nozzle=fil["nozzle"],
-                                              limit=chosen.get("limit"), result=chosen.get("result"))
+                                              limit=chosen.get("limit"), result=chosen.get("result"),
+                                              external=chosen.get("external"))
                 lines.append(T("  Profil %s : %s") % (
                     name, (T("température %.0f °C et débit max enregistrés") % chosen["temp"])
                     if apply_ else T("mesures enregistrées, température inchangée (APPLY=0)"))
@@ -1352,6 +1727,7 @@ class IndxAutoPA:
 
         cycles = []
         self._set_busy("retract", duration)
+        self._live_start(lc, "retract")
         collector = lc.get_collector()
         samples, errs = [], 0
         try:
@@ -1383,6 +1759,7 @@ class IndxAutoPA:
             t_end = toolhead.get_last_move_time()
             samples, errs = collector.collect_until(t_end)
         finally:
+            self._live_stop()
             try:
                 if collector.is_started:
                     collector.stop_collecting()
@@ -1480,7 +1857,8 @@ class IndxAutoPA:
         T("Profils de filament d'Auto PA. Sans paramètre : la liste. NAME= [K=] "
         "[MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] crée ou modifie ; marque : "
         "[BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] "
-        "[OFD=] [ORCA=] ; NAME= DELETE=1 supprime, NAME= CLEAR=PA|FLOW|FLOW_RATIO|RETRACT|BRAND efface"))
+        "[OFD=] [ORCA=] ; [KNOWN_K=] le K validé à l'impression ; NAME= DELETE=1 supprime, "
+        "NAME= CLEAR=PA|FLOW|FLOW_RATIO|RETRACT|BRAND|KNOWN_K|PA_MODEL efface"))
 
     def cmd_INDX_AUTO_PA_PROFILE(self, gcmd):
         raw = gcmd.get("NAME", "").strip()
@@ -1497,8 +1875,11 @@ class IndxAutoPA:
             gcmd.respond_info(T("INDX_AUTO_PA : profil %s supprimé") % name)
             return
         clear = gcmd.get("CLEAR", "").strip().upper()
-        if clear not in ("", "PA", "FLOW", "FLOW_RATIO", "RETRACT", "BRAND", "ALL"):
-            raise gcmd.error(T("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, FLOW_RATIO, RETRACT, BRAND ou ALL"))
+        if clear not in ("", "PA", "FLOW", "FLOW_RATIO", "RETRACT", "BRAND", "KNOWN_K",
+                         "PA_MODEL", "ALL"):
+            raise gcmd.error(T("INDX_AUTO_PA_PROFILE : CLEAR=PA, FLOW, FLOW_RATIO, RETRACT, "
+                               "BRAND, KNOWN_K, PA_MODEL ou ALL"))
+        known = gcmd.get_float("KNOWN_K", None, minval=0.001, maxval=2.0)
         note = gcmd.get("NOTE", None)
         brand = self._brand_params(gcmd)
         try:
@@ -1515,16 +1896,50 @@ class IndxAutoPA:
                 clear_flow_ratio=clear in ("FLOW_RATIO", "ALL"),
                 retract=gcmd.get_float("RETRACT", None, minval=0.0, maxval=10.0),
                 retract_speed=gcmd.get_float("RETRACT_SPEED", None, minval=5.0, maxval=150.0),
-                clear_retract=clear in ("RETRACT", "ALL"))
+                clear_retract=clear in ("RETRACT", "ALL"),
+                clear_pa_model=clear in ("PA_MODEL", "ALL"))
             if brand:
                 p = self.profiles.set_brand(name, **brand)
+            if clear in ("KNOWN_K", "ALL"):
+                p = self.profiles.clear_known_k(name)
         except ValueError as e:
             raise gcmd.error(T("INDX_AUTO_PA_PROFILE : %s") % e)
-        lines = [T("INDX_AUTO_PA : profil ") + self._profile_line(p)]
+        extra = []
+        if known is not None:
+            p, line = self._record_known(name, known)
+            extra.append(line)
+        lines = [T("INDX_AUTO_PA : profil ") + self._profile_line(p)] + extra
         warn = pf.range_warning(p, p.get("temp"))
         if warn:
             lines.append(T("  Attention : %s.") % warn)
         gcmd.respond_info("\n".join(lines))
+
+    def _record_known(self, name, known):
+        """KNOWN_K: the K validated on a print, paired with the profile's last
+        measurement (its estimates) for the calibration."""
+        p = self.profiles.get(name) or {}
+        pa = p.get("pa") or {}
+        prev = p.get("known_k") or {}
+        if pa.get("source") == "impression" and prev:
+            rid, measured, est = prev.get("result"), prev.get("measured"), prev.get("estimates")
+        else:
+            rid = pa.get("result") if pa.get("source", "mesure") == "mesure" else None
+            measured, est = None, None
+            if rid and _RESULT_ID_RE.search(rid):
+                try:
+                    with open(os.path.join(self.results_dir, rid + ".json"), encoding="utf-8") as f:
+                        data = json.load(f)
+                    measured = data.get("k_measured") or data.get("k_opt")
+                    est = data.get("estimates")
+                except (OSError, ValueError):
+                    rid = None
+        p = self.profiles.record_known_k(name, known, measured=measured, estimates=est,
+                                         result=rid, temp=pa.get("temp"))
+        if measured:
+            return p, (T("  K validé %.4f, mesuré %.4f (%+.0f %%) : il sert au recalage "
+                         "(INDX_AUTO_PA_CALIBRATE)") % (known, measured,
+                                                         100.0 * (measured - known) / known))
+        return p, T("  K validé %.4f : pas de mesure à comparer, il ne sert pas au recalage") % known
 
     def _brand_params(self, gcmd):
         """BRAND= PRODUCT= TEMP_MIN= TEMP_MAX= BED_MIN= BED_MAX= DENSITY= OFD=
@@ -1988,18 +2403,19 @@ class IndxAutoPA:
         return "\n".join(lines)
 
     # -- files ---------------------------------------------------------------
-    def _save(self, res, meta, t_rel, force, plans, html, curves=None):
+    def _save(self, res, meta, t_rel, force, plans, html, curves=None, rid=None):
         import numpy as np
 
         os.makedirs(self.results_dir, exist_ok=True)
-        rid = "%s_%dC_%s" % (_slug(meta["filament"]), round(meta["temp"] or 0),
-                             time.strftime("%Y%m%d-%H%M%S"))
+        rid = rid or "%s_%dC_%s" % (_slug(meta["filament"]), round(meta["temp"] or 0),
+                                    time.strftime("%Y%m%d-%H%M%S"))
         base = os.path.join(self.results_dir, rid)
 
         summary = dict(meta)
         summary.update({
             "id": rid, "kind": "pressure_advance", "curves": curves, "k_opt": res.k_opt, "k_opt_source": res.k_opt_source,
             "k_spread": res.k_spread, "estimates": res.estimates,
+            "k_measured": res.k_measured, "exp_ci": res.exp_ci, "exp_n": res.exp_n,
             "force_sign": res.force_sign, "force_delta_g": res.force_delta,
             "noise_g": res.noise_std, "sample_rate_hz": res.sample_rate_hz,
             "notes": res.notes,

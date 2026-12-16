@@ -172,11 +172,49 @@ class ProfileStore:
         self.save()
         return p
 
+    def record_known_k(self, name, value, measured=None, estimates=None, result=None,
+                       temp=None):
+        """A K validated on a print (Orca's PA test, a part...): the profile's K,
+        and, with the measurement it is compared with, a pair for the
+        calibration of the measured K (calib.py)."""
+        p = self._entry(name)
+        old = p.get("pa") or {}
+        p["known_k"] = {"value": round(float(value), 5), "measured": measured,
+                        "estimates": dict(estimates or {}), "result": result,
+                        "temp": temp, "date": _now()}
+        p["pa"] = {"k": round(float(value), 5), "temp": temp or old.get("temp"),
+                   "vfr": old.get("vfr"), "result": old.get("result"),
+                   "spread": None, "source": "impression", "nozzle": old.get("nozzle"),
+                   "measured": measured, "date": _now()}
+        p["updated"] = _now()
+        self.save()
+        return p
+
+    def clear_known_k(self, name):
+        p = self._entry(name)
+        p.pop("known_k", None)
+        p["updated"] = _now()
+        self.save()
+        return p
+
+    def record_pa_model(self, name, points, accel, temp=None, nozzle=None):
+        """K measured at several fast flows: Orca's adaptive pressure advance.
+        points: [{"flow": mm3/s, "k": K, "result": id}]."""
+        p = self._entry(name)
+        p["pa_model"] = {"points": sorted(points, key=lambda x: x["flow"]),
+                         "accel": accel, "temp": temp, "nozzle": nozzle, "date": _now()}
+        _set_nozzle(p, nozzle)
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def record_flow(self, name, max_flow, temp=None, material=None, nozzle=None,
-                    limit=None, fan=None, result=None, source="mesure"):
+                    limit=None, fan=None, result=None, source="mesure", external=None):
         p = self._entry(name, material)
         p["flow"] = {"max_flow": round(float(max_flow), 2), "limit": limit, "temp": temp,
                      "fan": fan, "result": result, "source": source, "nozzle": nozzle, "date": _now()}
+        if external is not None:
+            p["flow"]["external"] = round(float(external), 1)
         _set_nozzle(p, nozzle)
         if temp and not p.get("temp"):
             p["temp"] = temp
@@ -240,7 +278,7 @@ class ProfileStore:
     def edit(self, name, material=None, temp=None, nozzle=None, note=None,
              k=None, max_flow=None, clear_pa=False, clear_flow=False, clear_brand=False,
              flow_ratio=None, clear_flow_ratio=False, retract=None, retract_speed=None,
-             clear_retract=False):
+             clear_retract=False, clear_pa_model=False):
         p = self._entry(name, material)
         if temp is not None:
             p["temp"] = temp
@@ -258,6 +296,8 @@ class ProfileStore:
             p.pop("flow_ratio", None)
         if clear_retract:
             p.pop("retract", None)
+        if clear_pa_model:
+            p.pop("pa_model", None)
         if flow_ratio is not None:
             # measured by hand (Orca's flow rate test): Auto PA cannot measure it
             p["flow_ratio"] = {"value": round(float(flow_ratio), 4), "source": "manuel",
