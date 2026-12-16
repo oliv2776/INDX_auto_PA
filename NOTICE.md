@@ -17,7 +17,21 @@ It is derived from, and adapts to the Bondtech INDX and Kalico:
 * **KAPAT** (Klipper Automatic Pressure Advance Tuner), AGPL-3.0,
   https://github.com/vzagranichnyy/KAPAT. The in-Klippy acquisition pattern
   (load cell collector, toolhead lookahead callbacks for exact transition
-  times, small XY wobble so pressure advance applies) comes from it.
+  times, small XY wobble so pressure advance applies) comes from it, and so
+  does the idea of searching K (its Bisection and Secant modes, bracketing
+  the zero crossing of the integral area) instead of sweeping every value;
+  the search here is written anew (secant on the KSTEP grid, the bracket
+  shrinking by a quarter at least, neighbours measured at the end).
+* The **exponential step response** estimator (force fitted to
+  A + B·exp(−t/τ) + D·t, K = τ) follows the method described on the Klipper
+  Discourse ("Automatic PA calibration using hotend loadcells",
+  https://klipper.discourse.group/t/automatic-pa-calibration-using-hotend-loadcells/26212);
+  no code was taken from it: the fit here is a log-grid search on τ with a
+  linear least squares for A, B, D, in NumPy.
+* The **calibration on a known K** follows the idea of PrusaPATuner
+  (annotate a known-good K, fit the weights to it); it is done here on the
+  estimators' results (per-estimator scale and leave-one-out weight), not
+  on the cost terms.
 
 The web interface is served by Moonraker the way the INDX Suite serves its
 own (BondtechAB/INDX, moonraker_extras/indx.py: a route on Moonraker's
@@ -40,5 +54,8 @@ advance gate handling; K floor during the sweep; automatic wobble sizing
 from max_extrude_cross_section; INDX tool and part fan handling; signed
 areas measured against the smoothing-aware ideal response; sensor filter
 delay compensation; a heater marker (nozzle temperature drop or saturated
-heater power) for the max flow test; HTML/CSV/JSON/NPZ result files; offline replay script;
-simulator and tests.
+heater power) for the max flow test; an outer wall limit from the first
+signs with gentler thresholds; K measured at several flows exported as
+OrcaSlicer's adaptive pressure advance model; re-analysis of saved captures
+on the printer; live load cell force for the web page; HTML/CSV/JSON/NPZ
+result files; offline replay script; simulator and tests.
