@@ -58,7 +58,7 @@
   }
 
   // ---------------------------------------------------------------- dialog
-  function ask(title, body, okLabel, danger) {
+  function ask(title, body, okLabel, danger, cancelLabel) {
     var dlg = $('dlg');
     $('dlg-title').textContent = title;
     var b = $('dlg-body');
@@ -69,6 +69,8 @@
     var ok = $('dlg-ok');
     ok.textContent = okLabel || 'OK';
     ok.className = danger ? 'danger' : 'primary';
+    var cancel = dlg.querySelector('button[value=cancel]');
+    if (cancel) cancel.textContent = cancelLabel || tx('Annuler');
     return new Promise(function (resolve) {
       dlg.returnValue = '';
       dlg.onclose = function () { resolve(dlg.returnValue === 'ok'); };
@@ -310,7 +312,7 @@
       fields: [['TEMP', tx('Température centrale (°C)'), num_({ min: 150, max: 350, step: 1 })],
         ['TEMPS', tx('Températures (°C)'), { placeholder: '240,245,250', pattern: '^\\s*\\d{3}(\\s*,\\s*\\d{3})*\\s*$', title: tx('ex. 240,245,250') }],
         ['TARGET', tx('Débit voulu (mm³/s)'), num_({ min: 1, max: 80, step: 0.5 })]],
-      checks: [['APPLY', tx('Garder la température retenue dans le profil'), true], ['PA', tx('Mesurer ensuite le K à cette température'), false]] },
+      checks: [['PA', tx('Mesurer ensuite le K à la température choisie'), false]] },
     flow: { cmd: 'INDX_MAX_FLOW', want: 'max_flow', title: tx('Débit max'),
       fields: [TEMP_F, ['MIN', tx('Débit mini (mm³/s)'), num_({ min: 0.5, max: 100, step: 0.5 })],
         ['MAX', tx('Débit maxi (mm³/s)'), num_({ min: 5, max: 100, step: 0.5 })],
@@ -465,8 +467,9 @@
       var v = val(box, f[0]);
       if (v != null) parts.push(f[0] + '=' + v.replace(/\s+/g, ''));
     });
-    if (kind === 'pa' || kind === 'temps') parts.push('APPLY=' + (fe(box, 'APPLY').checked ? 1 : 0));
-    if (kind === 'temps' && fe(box, 'PA').checked) parts.push('PA=1');
+    if (kind === 'pa') parts.push('APPLY=' + (fe(box, 'APPLY').checked ? 1 : 0));
+    // the temperature is chosen in the page at the end (chooseTemp), then the K
+    if (kind === 'temps') parts.push('APPLY=0');
     var sp = fe(box, 'SAVE_PROFILE');
     if (sp && !sp.checked) parts.push('SAVE_PROFILE=0');
     if (kind === 'flow') {
@@ -502,6 +505,7 @@
     var e = estimate(kind, box);
     var script = buildScript(box, opts);
     var name = opts.name || null;
+    var wantPa = kind === 'temps' && !!(fe(box, 'PA') && fe(box, 'PA').checked);
     ask(ASK_TITLE[kind] + (name ? ' · ' + name : ''), [
       tx("La tête prend l'origine si besoin, monte à Z 50 au centre du plateau, chauffe, puis extrude dans le vide") +
         (e ? ' (' + estText(e) + ').' : '.')
@@ -511,27 +515,81 @@
       h('p', {}, [tx('Commande : '), h('code', { text: script })])
     ]), tx('Lancer')).then(function (ok) {
       if (!ok) return;
-      running = { kind: kind === 'temps' ? 'flow' : kind, title: K.title + (name ? ' · ' + name : ''), started: Date.now() };
-      $('run-log').innerHTML = '';
-      logLine('> ' + script);
-      updateStatus();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      mr.gcode(script).then(function () {
-        logLine(tx('Terminé.'));
-        running = null;
-        updateStatus();
-        return loadResults().then(function () {
-          var newest = results.filter(function (r) { return kindOf(r) === K.want; })[0];
-          if (!newest) return;
+      runMeasure(script, kind === 'temps' ? 'flow' : kind, K.title + (name ? ' · ' + name : '')).then(function (done) {
+        if (!done) return;
+        var newest = results.filter(function (r) { return kindOf(r) === K.want; })[0];
+        if (!newest) return;
+        if (kind === 'temps') {
           if (!name) showResult(newest.id);
-          else toast(K.title + ' · ' + name + tx(' : terminé'), false, { label: tx('Voir la mesure'), fn: function () { showResult(newest.id); } });
-        });
-      }).catch(function (err) {
-        logLine('!! ' + err.message, true);
-        running = null;
-        updateStatus();
-        toast(err.message, true);
+          chooseTemp(newest, wantPa);
+          return;
+        }
+        if (!name) showResult(newest.id);
+        else toast(K.title + ' · ' + name + tx(' : terminé'), false, { label: tx('Voir la mesure'), fn: function () { showResult(newest.id); } });
       });
+    });
+  }
+
+  // run one measurement command with the run card; true once it ended well
+  // and the results are reloaded
+  function runMeasure(script, runKind, title) {
+    running = { kind: runKind, title: title, started: Date.now() };
+    $('run-log').innerHTML = '';
+    logLine('> ' + script);
+    updateStatus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return mr.gcode(script).then(function () {
+      logLine(tx('Terminé.'));
+      running = null;
+      updateStatus();
+      return loadResults().then(function () { return true; });
+    }).catch(function (err) {
+      logLine('!! ' + err.message, true);
+      running = null;
+      updateStatus();
+      toast(err.message, true);
+      return false;
+    });
+  }
+
+  // the end of a temperature series: the user picks one of its proposals,
+  // which goes into the profile (INDX_FLOW_TEMPS_USE); then the K, if asked
+  function chooseTemp(r, wantPa) {
+    var groups = groupProposals(r.proposals).filter(function (g) { return g.temp != null; });
+    if (!groups.length) { toast(tx('Aucune température mesurée dans cette série.'), true); return; }
+    var name = cleanName(r.profile);
+    var pick = groups.filter(function (g) { return g.keys.indexOf('balance') >= 0; })[0] || groups[0];
+    var list = h('div', { 'class': 'choose-temp' });
+    groups.forEach(function (g) {
+      var radio = h('input', { type: 'radio', name: 'choose-temp', value: String(g.temp), checked: g === pick ? 'checked' : null });
+      list.appendChild(h('label', { 'class': 'choose-row' }, [radio, h('div', {}, [
+        h('div', {}, [h('b', { text: Math.round(g.temp) + ' °C' }), ' · ' + g.keys.map(function (k) { return PROPOSALS[k] || k; }).join(' · ')]),
+        h('div', { 'class': 'small', text: (g.above_range ? '> ' : '') + num(g.max_flow, 1) + tx(' mm³/s, parois extérieures ') +
+          (g.external != null ? num(g.external, 1) : '–') + ' mm³/s' }),
+        h('div', { 'class': 'muted small', text: g.whys.map(function (w) { return tx(w); }).join(' ; ') })])]));
+    });
+    var body = [tx('Le test ne voit que la fusion. Plus froid : détails plus nets, moins de coulures et de fils. Plus chaud : meilleure adhésion entre couches (important pour l\'ABS et l\'ASA), que ce test ne mesure pas.'), list];
+    if (!name) body.push(h('p', { 'class': 'muted small', text: tx('Sans profil de filament : la température sert seulement à la mesure du K.') }));
+    ask(tx('Choisir la température') + (r.filament ? ' · ' + r.filament : ''), body,
+      wantPa ? tx('Utiliser et mesurer le K') : tx('Utiliser cette température'), false, tx('Plus tard')).then(function (ok) {
+      if (!ok) {
+        toast(tx('Température à choisir plus tard, depuis la série.'), false, { label: tx('Voir la série'), fn: function () { showResult(r.id); } });
+        return;
+      }
+      var sel = list.querySelector('input:checked');
+      var t = sel ? Math.round(parseFloat(sel.value)) : Math.round(pick.temp);
+      var step = name ? mr.gcode('INDX_FLOW_TEMPS_USE ID=' + r.id + ' TEMP=' + t) : Promise.resolve();
+      step.then(function () {
+        delete cache[r._file];
+        if (name) toast(tx('Profil ') + name + ' : ' + t + ' °C');
+        if (!wantPa) return loadResults();
+        var script = 'INDX_AUTO_PA' + (r.filament ? ' FILAMENT=' + r.filament : '') + ' TEMP=' + t;
+        return runMeasure(script, 'pa', tx('Mesure du pressure advance') + (r.filament ? ' · ' + r.filament : '')).then(function (done) {
+          if (!done) return;
+          var pa = results.filter(function (x) { return kindOf(x) === 'pressure_advance'; })[0];
+          if (pa) toast(tx('K mesuré à ') + t + ' °C', false, { label: tx('Voir la mesure'), fn: function () { showResult(pa.id); } });
+        });
+      }).catch(function (e) { toast(e.message, true); });
     });
   }
 
@@ -1559,10 +1617,12 @@
         : l.material ? tx('l\'INDX indique ') + l.material + tx(' dans T') + l.tool : tx('l\'INDX ne sait pas ce qui est chargé') });
 
     var tt = p.temps || {};
+    var toChoose = tt.chosen && tt.applied === false;
     add({ id: 'temps', title: tx('Choisir la température'), optional: true,
-      why: tx('INDX_FLOW_TEMPS mesure le débit max à plusieurs températures autour de celle du profil (dans la plage du fabricant) et garde la plus basse qui fond assez vite. Environ 1 min par température plus la chauffe. Il enregistre aussi le débit max.'),
-      state: tt.chosen ? (nzOk(tt) ? 'ok' : 'redo') : 'opt',
-      summary: tt.chosen ? Math.round(tt.chosen) + tx(' °C retenus (testé ') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)'
+      why: tx('INDX_FLOW_TEMPS mesure le débit max à plusieurs températures autour de celle du profil (dans la plage du fabricant). À la fin, la page propose trois températures (débit max, compromis, qualité) et tu choisis celle qui va dans le profil, avec son débit max. Environ 1 min par température plus la chauffe.'),
+      state: toChoose ? 'todo' : tt.chosen ? (nzOk(tt) ? 'ok' : 'redo') : 'opt',
+      summary: toChoose ? tx('série mesurée (') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + tx(' °C) : température à choisir')
+        : tt.chosen ? Math.round(tt.chosen) + tx(' °C retenus (testé ') + (tt.rows || []).map(function (r) { return Math.round(r.temp); }).join(', ') + ' °C)'
         : tx('température du profil : ') + (pt ? Math.round(pt) + ' °C' : '–'),
       cmd: 'INDX_FLOW_TEMPS FILAMENT=' + name + tp });
 
@@ -2086,7 +2146,9 @@
       body.appendChild(measureForm(x.id, { name: name, temp: p.temp || (t ? t[0] : null) }));
       if (x.id === 'pa') { body.appendChild(knownKBox(name, p)); body.appendChild(paModelBox(name, p)); }
       var ts = x.id === 'temps' && p.temps && p.temps.result;
-      if (ts && results.some(function (r) { return r.id === ts; })) {
+      var tser = ts ? results.filter(function (r) { return r.id === ts; })[0] : null;
+      if (tser) {
+        if (p.temps.applied === false) btn(tx('Choisir la température'), function () { chooseTemp(tser, false); }, true);
         btn(tx('Voir la série et ses propositions'), function () { showResult(ts); });
       }
       if (x.id === 'flow' && p.flow && p.flow.external != null) {
@@ -3366,5 +3428,6 @@
   window.IAP = { go: go, state: st, reload: loadResults, buildCalib: buildCalib, buildOrca: buildOrca, ofdSearch: ofdSearch,
                   orcaParentFor: orcaParentFor, brandFromOfd: brandFromOfd, rangeWarn: rangeWarn,
                   wizardSteps: wizardSteps, wizardCurrent: wizardCurrent, orcaSig: orcaSig,
-                  flowTestPick: flowTestPick };   // for debugging from the console
+                  flowTestPick: flowTestPick, chooseTemp: chooseTemp,
+                  results: function () { return results; } };   // for debugging from the console
 })();

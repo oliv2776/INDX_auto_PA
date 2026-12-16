@@ -485,3 +485,8 @@ dialog.wide { max-width: min(900px, 94vw); }
 .proposal .p-title { font-weight: 600; }
 .proposal .p-temp { font-size: 26px; font-weight: 600; line-height: 1.1; }
 .proposal .actions { margin-top: auto; padding-top: 6px; }
+.choose-temp { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.choose-row { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; color: var(--text); font-size: 13px; }
+.choose-row > div { flex: 1; min-width: 0; }
+.choose-row:has(input:checked) { border-color: var(--primary); }
+.choose-row input { margin-top: 3px; }

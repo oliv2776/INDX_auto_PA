@@ -72,6 +72,8 @@ _RESULT_ID_RE = re.compile(r"_\d{8}-\d{6}$")    # <filament>_<temp>C_<date>-<tim
 _RESULT_KEYS = ("id", "kind", "curves", "k_opt", "k_opt_source", "k_spread", "estimates",
                 "force_sign", "force_delta_g", "noise_g", "sample_rate_hz", "notes", "plans",
                 "k_measured", "exp_ci", "exp_n")
+# distance kept from the axis limits when the park position is moved (mm)
+PARK_MARGIN = 20.0
 # heater PWM below this while the nozzle is CUT_DROP under target: the head
 # stopped heating (not a lack of power), the flow sweep stops
 POWER_CUT = 0.02
@@ -129,6 +131,10 @@ class IndxAutoPA:
         self.park_x = config.getfloat("park_x", None)
         self.park_y = config.getfloat("park_y", None)
         self.park_z = config.getfloat("park_z", 50.0, above=5.0)
+        # INDX_FLOW_TEMPS: each temperature this far from the others (and from
+        # the park position), so its blob does not touch the next one; 0: off
+        self.temps_spacing = config.getfloat("temps_spacing", 40.0, minval=0.0, maxval=150.0)
+        self._park_offset = None
         self.apply_default = config.getboolean("apply", True)
         self.fan_off = config.getboolean("fan_off", True)
         self.sensor_delay = config.getfloat("sensor_delay", 0.003, minval=0.0, maxval=0.05)
@@ -404,6 +410,9 @@ class IndxAutoPA:
         amax = kin.get("axis_maximum")
         px = self.park_x if self.park_x is not None else 0.5 * (amin[0] + amax[0])
         py = self.park_y if self.park_y is not None else 0.5 * (amin[1] + amax[1])
+        if self._park_offset:
+            px = min(max(px + self._park_offset[0], amin[0] + PARK_MARGIN), amax[0] - PARK_MARGIN)
+            py = min(max(py + self._park_offset[1], amin[1] + PARK_MARGIN), amax[1] - PARK_MARGIN)
         pz = min(self.park_z, amax[2] - 5.0)
         self._set_busy("moving")
         self.gcode.run_script_from_command("G90")
@@ -1567,7 +1576,8 @@ class IndxAutoPA:
     cmd_INDX_FLOW_TEMPS_help = (
         T("Mesure le débit max à plusieurs températures et propose la plus basse qui "
         "donne le débit voulu. TEMPS=240,245,250 FILAMENT= TARGET=<mm³/s> APPLY=0|1 "
-        "PA=0|1, plus les paramètres d'INDX_MAX_FLOW (MIN= MAX= STEP= ...)"))
+        "PA=0|1 CHOICE=flow|balance|quality, plus les paramètres d'INDX_MAX_FLOW "
+        "(MIN= MAX= STEP= ...)"))
 
     def cmd_INDX_FLOW_TEMPS(self, gcmd):
         self._preflight(gcmd, "INDX_FLOW_TEMPS")
@@ -1597,6 +1607,10 @@ class IndxAutoPA:
         target = gcmd.get_float("TARGET", None, above=0.0)
         apply_ = bool(gcmd.get_int("APPLY", 1, minval=0, maxval=1))
         run_pa = bool(gcmd.get_int("PA", 0, minval=0, maxval=1))
+        spacing = gcmd.get_float("SPACING", self.temps_spacing, minval=0.0, maxval=150.0)
+        choice = gcmd.get("CHOICE", "").strip().lower() or None
+        if choice is not None and choice not in PROPOSAL_LABELS:
+            raise gcmd.error(T("INDX_FLOW_TEMPS : CHOICE=flow, balance ou quality"))
         save_profile = bool(gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1))
         gcmd.respond_info(
             T("INDX_FLOW_TEMPS : débit max à %s °C, %d mesures d'environ 1 min (plus la "
@@ -1608,9 +1622,24 @@ class IndxAutoPA:
         if fil["profile"]:
             over["PROFILE"] = fil["profile"]
         rows = []
-        for temp in temps:
+        spots = [None] * len(temps)
+        if spacing > 0:
+            kin = self._status("toolhead")
+            amin, amax = kin.get("axis_minimum"), kin.get("axis_maximum")
+            if amin and amax:
+                cx = self.park_x if self.park_x is not None else 0.5 * (amin[0] + amax[0])
+                cy = self.park_y if self.park_y is not None else 0.5 * (amin[1] + amax[1])
+                spots = spread_spots(len(temps), spacing, (cx, cy),
+                                     (amin[0] + PARK_MARGIN, amax[0] - PARK_MARGIN),
+                                     (amin[1] + PARK_MARGIN, amax[1] - PARK_MARGIN))
+        for temp, spot in zip(temps, spots):
             over["TEMP"] = temp
             row = {"temp": temp, "tool": None}
+            if spot is not None:
+                row["park_offset"] = [round(spot[0], 1), round(spot[1], 1)]
+                gcmd.respond_info(T("INDX_FLOW_TEMPS : %.0f °C à %+.0f, %+.0f mm du point de mesure")
+                                  % (temp, spot[0], spot[1]))
+            self._park_offset = spot
             try:
                 res, meta, rid = self.cmd_INDX_MAX_FLOW(_Params(gcmd, over))
                 row.update({"max_flow": res.recommended_max_flow, "limit": res.limit_flow,
@@ -1636,7 +1665,14 @@ class IndxAutoPA:
                 row["error"] = str(e)
                 gcmd.respond_info(T("INDX_FLOW_TEMPS : %.0f °C non mesuré (%s)") % (temp, e))
             rows.append(row)
+        self._park_offset = None
         chosen, why = choose_temp(rows, target)
+        proposals = propose_temps(rows, target)
+        if choice:
+            pr = next((x for x in proposals if x["key"] == choice and x.get("temp") is not None), None)
+            if pr is not None:
+                chosen = next(r for r in rows if r["temp"] == pr["temp"] and not r.get("error"))
+                why = "%s : %s" % (T(PROPOSAL_LABELS[choice]), pr["why"])
         lines = [T("INDX_FLOW_TEMPS %s : débit max par température") % (fil["filament"] or "")]
         for r in rows:
             if r.get("error"):
@@ -1657,7 +1693,6 @@ class IndxAutoPA:
             lines.append(T("  Ce choix ne regarde que la fusion : à vérifier sur une pièce (tenue "
                          "entre couches, surplombs, brillance). Le K se mesure à la température "
                          "retenue."))
-        proposals = propose_temps(rows, target)
         if proposals:
             lines.append(T("  Propositions :"))
             for pr in proposals:
@@ -2636,6 +2671,31 @@ def propose_temps(rows, target=None):
         out.append(item("quality", low, T("la plus basse à moins de %.0f %% du meilleur débit")
                         % (100 * (1 - QUALITY_FRAC))))
     return out
+
+
+def spread_spots(n, spacing, centre, xr, yr):
+    """n offsets (dx, dy) from the park position for INDX_FLOW_TEMPS, on a
+    grid of step spacing, nearest first, along X before Y, never the park
+    position itself (the next measurement goes there) and inside xr, yr
+    (absolute limits). Fewer points fit: the last ones are None (park)."""
+    cx, cy = centre
+    k = 1
+    out = []
+    while k <= 20 and len(out) < n:
+        pts = []
+        for i in range(-k, k + 1):
+            for j in range(-k, k + 1):
+                if (i, j) == (0, 0):
+                    continue
+                x, y = cx + i * spacing, cy + j * spacing
+                if xr[0] <= x <= xr[1] and yr[0] <= y <= yr[1]:
+                    pts.append((i, j))
+        pts.sort(key=lambda p: (p[0] ** 2 + p[1] ** 2, abs(p[1]), abs(p[0]), -p[0], -p[1]))
+        out = [(i * spacing, j * spacing) for i, j in pts]
+        if len(pts) >= n or k * spacing > max(xr[1] - xr[0], yr[1] - yr[0]):
+            break
+        k += 1
+    return (out + [None] * n)[:n]
 
 
 def _mark_stop(row):

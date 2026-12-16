@@ -741,11 +741,31 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # puis le K à la température
 | `TARGET=` | – | débit voulu (mm³/s) |
 | `APPLY=` | 1 | 1 : la température retenue devient celle du profil, avec son débit max ; 0 : seulement noter les mesures |
 | `PA=` | 0 | 1 : mesure ensuite le K à la température retenue (`INDX_AUTO_PA`) |
+| `CHOICE=` | – | `flow`, `balance` ou `quality` : la température retenue est cette proposition (sinon la règle ci-dessus) |
+| `SPACING=` | `temps_spacing` (40) | écart en mm entre les endroits où la tête se place pour chaque température ; 0 : toutes au même endroit |
 | `SAVE_PROFILE=` | 1 | 0 : rien dans le profil |
 
 Les autres paramètres d'`INDX_MAX_FLOW` (`MIN=`, `MAX=`, `STEP=`...) passent
 à chaque mesure. Compte environ une minute par température, plus la chauffe,
 et autant de filament qu'`INDX_MAX_FLOW` à chaque fois.
+
+**Une place par température** : le filament extrudé dans le vide tombe en
+tas sur le plateau. Pour que le tas d'une température ne gêne pas la
+suivante, la tête se place à chaque fois à `SPACING=` mm de la précédente,
+sur une grille autour du point de mesure (à droite, à gauche, devant,
+derrière, puis en diagonale), toujours à 20 mm au moins des bords. Le point
+de mesure lui-même reste libre pour la mesure du K qui suit. La console dit
+où va chaque température.
+
+**Dans l'interface**, le test ne choisit rien tout seul : la page lance
+`INDX_FLOW_TEMPS ... APPLY=0`, puis, à la fin, ouvre **Choisir la
+température** avec les propositions. **Utiliser cette température** la met
+dans le profil avec son débit max (`INDX_FLOW_TEMPS_USE`). Si la case
+**Mesurer ensuite le K à la température choisie** était cochée, le bouton
+devient **Utiliser et mesurer le K** et lance `INDX_AUTO_PA` à cette
+température. **Plus tard** laisse le profil tel quel ; l'étape **Choisir la
+température** du filament passe alors à faire, avec un bouton pour rouvrir
+le choix.
 
 **Un rapport pour toute la série** : `temps_<filament>_<date>` (`.html`,
 `.csv`, `.json`), en plus du rapport de chaque température. Il donne les
@@ -1920,6 +1940,7 @@ défaut.
 |---|---|---|
 | `park_x` / `park_y` | centre du plateau | position de la mesure |
 | `park_z` | 50 | hauteur de la mesure (mm) |
+| `temps_spacing` | 40 | `INDX_FLOW_TEMPS` : écart (mm) entre les places de chaque température ; 0 : même place |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
 | `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
 | `flow_test_start` / `flow_test_end` | – | G-code de démarrage et de fin du test de flow ratio, avec les variables d'Orca. Vides : ceux collés dans la page, sinon ceux du dernier G-code d'Orca ([détails](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) |

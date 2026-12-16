@@ -907,31 +907,44 @@ def window_k(pg):
 
 
 def test_temperature_series_and_its_proposals(server, browser):
-    """INDX_FLOW_TEMPS from Mesure libre: one series in Mesures, its
-    proposals, one of them put into the profile."""
+    """INDX_FLOW_TEMPS from Mesure libre: one series in Mesures; at its end
+    the page asks for the temperature, puts it into the profile, then
+    measures the K at it."""
     errors = []
     pg = _page(browser, server, errors)
     before = pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temp")
     _free(pg, "temps")
     pg.fill("#dlg input[name=FILAMENT]", "PETG")
     pg.fill("#dlg input[name=TEMPS]", "225,235")
-    pg.uncheck("#dlg input[name=APPLY]")
+    pg.check("#dlg input[name=PA]")
     pg.click("#dlg-ok")
     pg.wait_for_selector("#dlg[open] #dlg-body code")
-    assert "INDX_FLOW_TEMPS FILAMENT=PETG TEMPS=225,235" in pg.inner_text("#dlg-body")
+    code = pg.inner_text("#dlg-body code")
+    assert "INDX_FLOW_TEMPS FILAMENT=PETG TEMPS=225,235" in code and "APPLY=0" in code and "PA=1" not in code
     pg.click("#dlg-ok")
-    pg.wait_for_function("document.querySelector('#res-detail').innerText.includes('Températures · PETG')", timeout=120000)
-    detail = pg.inner_text("#res-detail")
-    assert "Force de poussée selon le débit" in detail and "225" in detail and "235" in detail
-    assert pg.query_selector_all("#res-detail .proposal")
-    assert "°C" in pg.inner_text(".res-item[aria-current=true] .badge")
+    # the choice, before anything else
+    pg.wait_for_function("document.querySelector('#dlg[open] #dlg-title') && "
+                         "document.querySelector('#dlg-title').innerText.startsWith('Choisir la température')",
+                         timeout=120000)
+    assert pg.query_selector_all("#dlg .choose-row input:checked")
+    assert pg.text_content("#dlg-ok") == "Utiliser et mesurer le K"
+    assert pg.text_content("#dlg button[value=cancel]") == "Plus tard"
     assert pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temp") == before
-    # the list's filter has the series
+    detail = pg.inner_text("#res-detail")
+    assert "Températures · PETG" in detail and "Force de poussée selon le débit" in detail
+    t = int(float(pg.get_attribute("#dlg .choose-row input:checked", "value")))
+    pg.click("#dlg-ok")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.PETG.temp === %d" % t, timeout=8000)
+    assert pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temps.applied") is True
+    # then the K at that temperature
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.PETG.pa || {}).temp === %d" % t, timeout=120000)
     pg.click(".res-filter .seg-btn[data-kind=flow_temps]")
     assert all("°C" in it.inner_text() for it in pg.query_selector_all(".res-item"))
-    pg.click("#res-detail .proposal button:has-text('Mettre dans le profil')")
-    pg.click("#dlg-ok")
-    pg.wait_for_function("[225, 235].indexOf(window.IAP.state.indx_auto_pa.profiles.PETG.temp) >= 0", timeout=8000)
     pg.wait_for_selector("#res-detail .proposal.on")
     pg.click(".res-filter .seg-btn[data-kind=all]")
+    # "later": the button of the series detail and of the filament step
+    pg.evaluate("window.IAP.chooseTemp(window.IAP.results().filter(r => r.kind === 'flow_temps')[0], false)")
+    pg.wait_for_selector("#dlg[open] .choose-row")
+    pg.click("#dlg button[value=cancel]")
+    pg.wait_for_selector(".toast:has-text('Température à choisir plus tard')")
     assert not errors, errors

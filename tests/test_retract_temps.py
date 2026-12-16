@@ -87,7 +87,11 @@ def test_flow_temps_runs_one_sweep_per_temperature(tmp_path):
     prof = mod.profiles.get("ABS")
     assert prof["temp"] == 245 and prof["temps"]["chosen"] == 245
     assert prof["flow"]["max_flow"] == 25.0 and prof["flow"]["temp"] == 245
-    assert len(prof["temps"]["rows"]) == 3
+    assert len(prof["temps"]["rows"]) == 3 and prof["temps"]["applied"] is True
+    # each temperature at its own place, none at the park position
+    parks = [l for l in printer.gcode.log if l.startswith("G1 X") and "F6000" in l]
+    assert len(set(parks)) == 3 and not any(l.startswith("G1 X175.000 Y175.000") for l in parks), parks
+    assert "à +40, +0 mm du point de mesure" in out and mod._park_offset is None
     # one report for the series
     sid = prof["temps"]["result"]
     assert sid.startswith("temps_ABS_") and "Rapport de la série" in out
@@ -113,6 +117,43 @@ def test_flow_temps_runs_one_sweep_per_temperature(tmp_path):
         mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": sid, "TEMP": 260}))
     with pytest.raises(Exception):
         mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": "../x_20260101-000000", "TEMP": 250}))
+
+
+def test_flow_temps_choice_and_no_move(tmp_path):
+    printer, mod = _setup(tmp_path, {"flow": True})
+    real = mod.cmd_INDX_MAX_FLOW
+
+    def spy(gcmd):
+        res, meta, rid = real(gcmd)
+        res.recommended_max_flow = 10.0 + (meta["temp"] - 230.0)
+        res.above_range = False
+        return res, meta, rid
+    mod.cmd_INDX_MAX_FLOW = spy
+    mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {
+        "FILAMENT": "ABS", "TEMPS": "240,245,250", "CHOICE": "flow", "SPACING": 0,
+        "MIN": 5, "MAX": 25, "STEP": 2}))
+    prof = mod.profiles.get("ABS")
+    assert prof["temp"] == 250 and prof["temps"]["chosen"] == 250      # 20 < 0.9 * 30: balance is 250 too
+    parks = {l for l in printer.gcode.log if l.startswith("G1 X") and "F6000" in l}
+    assert len(parks) == 1
+    # APPLY=0: measured, nothing applied, the page asks
+    mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {
+        "FILAMENT": "PETG", "TEMPS": "240,245", "APPLY": 0, "MIN": 5, "MAX": 25, "STEP": 2}))
+    prof = mod.profiles.get("PETG")
+    assert prof["temps"]["applied"] is False and prof.get("temp") != 245
+    mod.cmd_INDX_FLOW_TEMPS_USE(FakeGcmd(printer, {"ID": prof["temps"]["result"], "TEMP": 240}))
+    prof = mod.profiles.get("PETG")
+    assert prof["temps"]["applied"] is True and prof["temp"] == 240
+    with pytest.raises(Exception):
+        mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMPS": "240,245", "CHOICE": "x"}))
+
+
+def test_spread_spots():
+    sp = indx_auto_pa.spread_spots
+    assert sp(5, 40, (175, 175), (20, 330), (20, 330)) == [(40, 0), (-40, 0), (0, 40), (0, -40), (40, 40)]
+    assert len(set(sp(8, 40, (175, 175), (20, 330), (20, 330)))) == 8
+    assert sp(3, 40, (20, 20), (20, 60), (20, 60)) == [(40, 0), (0, 40), (40, 40)]   # in a corner
+    assert sp(2, 400, (175, 175), (20, 330), (20, 330)) == [None, None]               # nothing fits
 
 
 def test_propose_temps():

@@ -239,7 +239,8 @@ class ProfileStore:
         p["temps"] = {"rows": [{k: r.get(k) for k in ("temp", "max_flow", "limit", "source",
                                                        "above_range", "result", "error")}
                                for r in rows],
-                      "chosen": chosen, "target": target, "nozzle": nozzle, "date": _now()}
+                      "chosen": chosen, "target": target, "nozzle": nozzle, "date": _now(),
+                      "applied": bool(apply and chosen)}
         _set_nozzle(p, nozzle)
         if apply and chosen:
             p["temp"] = chosen
@@ -263,6 +264,7 @@ class ProfileStore:
         tt = p.get("temps")
         if tt is not None and (result is None or tt.get("result") in (None, result)):
             tt["chosen"] = temp
+            tt["applied"] = True
             if result:
                 tt["result"] = result
         p["temp"] = temp

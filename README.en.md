@@ -729,11 +729,30 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # then K at the chosen tempera
 | `TARGET=` | – | wanted flow (mm³/s) |
 | `APPLY=` | 1 | 1: the chosen temperature becomes the profile's, with its max flow; 0: only record the measurements |
 | `PA=` | 0 | 1: then measures K at the chosen temperature (`INDX_AUTO_PA`) |
+| `CHOICE=` | – | `flow`, `balance` or `quality`: the chosen temperature is that proposal (otherwise the rule above) |
+| `SPACING=` | `temps_spacing` (40) | distance in mm between the spots the head goes to for each temperature; 0: all at the same spot |
 | `SAVE_PROFILE=` | 1 | 0: nothing in the profile |
 
 The other `INDX_MAX_FLOW` parameters (`MIN=`, `MAX=`, `STEP=`...) are passed
 to each measurement. Count about one minute per temperature, plus heating,
 and as much filament as `INDX_MAX_FLOW` each time.
+
+**One spot per temperature**: the filament extruded in the air piles up on
+the bed. So that one temperature's pile does not get in the way of the
+next, the head moves `SPACING=` mm from the previous spot each time, on a
+grid around the measuring spot (right, left, front, back, then diagonals),
+always at least 20 mm from the edges. The measuring spot itself stays free
+for the K measurement that follows. The console says where each
+temperature goes.
+
+**In the interface**, the test chooses nothing by itself: the page runs
+`INDX_FLOW_TEMPS ... APPLY=0`, then, at the end, opens **Choose the
+temperature** with the proposals. **Use this temperature** puts it into the
+profile with its max flow (`INDX_FLOW_TEMPS_USE`). If **Then measure K at
+the chosen temperature** was ticked, the button becomes **Use it and measure
+K** and runs `INDX_AUTO_PA` at that temperature. **Later** leaves the
+profile as it is; the filament's **Choose the temperature** step then shows
+as to do, with a button to reopen the choice.
 
 **One report for the whole series**: `temps_<filament>_<date>` (`.html`,
 `.csv`, `.json`), on top of each temperature's own report. It gives the
@@ -1894,6 +1913,7 @@ All options are optional. The values shown are the defaults.
 |---|---|---|
 | `park_x` / `park_y` | bed centre | position of the measurement |
 | `park_z` | 50 | height of the measurement (mm) |
+| `temps_spacing` | 40 | `INDX_FLOW_TEMPS`: distance (mm) between the spots of each temperature; 0: same spot |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | results folder. The interface only sees it inside the config folder |
 | `keep_results` | 10 | number of results kept, PA and max flow together |
 | `flow_test_start` / `flow_test_end` | – | start and end G-code of the flow ratio test, with Orca's variables. Empty: those pasted in the page, else those of the newest Orca G-code ([details](#printed-flow-ratio-test-indx_flow_ratio_test)) |
