@@ -726,7 +726,7 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # then K at the chosen tempera
 
 | Parameter | Default | Role |
 |---|---|---|
-| `TEMPS=` | the filament temperature −10, −5, 0, +5, +10 °C, kept inside the manufacturer's range when the profile has a brand | 2 to 8 temperatures |
+| `TEMPS=` | the filament temperature −10, −5, 0, +5, +10 °C, kept inside the manufacturer's range when the profile has a brand: the window slides inside the range (a temperature at its edge, like the one picked last time, keeps its five tries) and only gets shorter when the range is under 20 °C | 2 to 8 temperatures |
 | `TARGET=` | – | wanted flow (mm³/s) |
 | `APPLY=` | 1 | 1: the chosen temperature becomes the profile's, with its max flow; 0: only record the measurements |
 | `PA=` | 0 | 1: then measures K at the chosen temperature (`INDX_AUTO_PA`) |
@@ -748,7 +748,7 @@ temperature goes.
 
 **In the interface**, the test chooses nothing by itself: the page runs
 `INDX_FLOW_TEMPS ... APPLY=0`, then, at the end, opens **Choose the
-temperature** with the proposals. **Use this temperature** puts it into the
+temperature** with every temperature measured, the proposals marked on theirs; the series table also has **use** on each row. **Use this temperature** puts it into the
 profile with its max flow (`INDX_FLOW_TEMPS_USE`). If **Then measure K at
 the chosen temperature** was ticked, the button becomes **Use it and measure
 K** and runs `INDX_AUTO_PA` at that temperature. **Later** leaves the

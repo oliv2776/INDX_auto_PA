@@ -739,7 +739,7 @@ INDX_FLOW_TEMPS FILAMENT=ABS PA=1                 # puis le K à la température
 
 | Paramètre | Par défaut | Rôle |
 |---|---|---|
-| `TEMPS=` | la température du filament −10, −5, 0, +5, +10 °C, gardées dans la plage du fabricant si le profil a une marque | de 2 à 8 températures |
+| `TEMPS=` | la température du filament −10, −5, 0, +5, +10 °C, gardées dans la plage du fabricant si le profil a une marque : la fenêtre glisse dans la plage (une température au bord de la plage, comme celle choisie la fois d'avant, garde ses cinq essais), et ne raccourcit que si la plage fait moins de 20 °C | de 2 à 8 températures |
 | `TARGET=` | – | débit voulu (mm³/s) |
 | `APPLY=` | 1 | 1 : la température retenue devient celle du profil, avec son débit max ; 0 : seulement noter les mesures |
 | `PA=` | 0 | 1 : mesure ensuite le K à la température retenue (`INDX_AUTO_PA`) |
@@ -761,7 +761,9 @@ où va chaque température.
 
 **Dans l'interface**, le test ne choisit rien tout seul : la page lance
 `INDX_FLOW_TEMPS ... APPLY=0`, puis, à la fin, ouvre **Choisir la
-température** avec les propositions. **Utiliser cette température** la met
+température** avec toutes les températures mesurées, les propositions
+marquées sur les leurs ; le tableau de la série a aussi **prendre** sur
+chaque ligne. **Utiliser cette température** la met
 dans le profil avec son débit max (`INDX_FLOW_TEMPS_USE`). Si la case
 **Mesurer ensuite le K à la température choisie** était cochée, le bouton
 devient **Utiliser et mesurer le K** et lance `INDX_AUTO_PA` à cette

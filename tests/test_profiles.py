@@ -168,7 +168,10 @@ def test_brand_fields_range_warning_and_temps(tmp_path):
     p = st.edit("SUNLU_PLA+", clear_brand=True)
     assert "brand" not in p
     # INDX_FLOW_TEMPS defaults kept inside the range
-    assert pf_.range_temps(230.0, 205.0, 235.0) == [220.0, 225.0, 230.0, 235.0]
+    assert pf_.range_temps(230.0, 205.0, 235.0) == [215.0, 220.0, 225.0, 230.0, 235.0]
+    # the temperature picked last time at the bottom of the range: still five
+    assert pf_.range_temps(240.0, 240.0, 260.0) == [240.0, 245.0, 250.0, 255.0, 260.0]
+    assert pf_.range_temps(240.0, 240.0, 250.0) == [240.0, 245.0, 250.0]
     assert pf_.range_temps(None, 205.0, 235.0) == [210.0, 215.0, 220.0, 225.0, 230.0]
     assert pf_.range_temps(245.0, None, None) == [235.0, 240.0, 245.0, 250.0, 255.0]
     assert pf_.range_temps(None, None, None) == []

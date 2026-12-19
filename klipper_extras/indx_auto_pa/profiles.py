@@ -53,13 +53,19 @@ def range_warning(p, temp):
 
 def range_temps(base, lo, hi, step=5.0, span=10.0):
     """INDX_FLOW_TEMPS' default temperatures: base-span..base+span by step,
-    kept inside the manufacturer's range [lo, hi] when there is one; base
-    defaults to the middle of the range (rounded to 5)."""
+    kept inside the manufacturer's range [lo, hi] when there is one (the
+    window slides inside it, so five stay when the range is wide enough);
+    base defaults to the middle of the range (rounded to 5)."""
     if base is None and lo is not None and hi is not None:
         base = 5.0 * round((lo + hi) / 10.0)
     if base is None:
         return []
     temps = [base + d for d in (-span, -span / 2, 0.0, span / 2, span)]
+    # a window that would leave the range slides back into it (a base at the
+    # end of the range, e.g. the temperature picked last time), keeping five
+    if lo is not None and hi is not None and hi - lo >= 2 * span - 0.5:
+        start = min(max(base - span, lo), hi - 2 * span)
+        temps = [start + i * step for i in range(int(round(2 * span / step)) + 1)]
     if lo is not None:
         temps = [t for t in temps if t >= lo - 0.5]
     if hi is not None:

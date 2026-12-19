@@ -613,7 +613,13 @@
   // the end of a temperature series: the user picks one of its proposals,
   // which goes into the profile (INDX_FLOW_TEMPS_USE); then the K, if asked
   function chooseTemp(r, wantPa) {
-    var groups = groupProposals(r.proposals).filter(function (g) { return g.temp != null; });
+    // every temperature measured is a choice; the proposals mark theirs
+    var props = groupProposals(r.proposals).filter(function (g) { return g.temp != null; });
+    var groups = (r.rows || []).filter(function (x) { return !x.error && x.max_flow != null; }).map(function (x) {
+      var g = props.filter(function (p) { return Math.abs(p.temp - x.temp) < 0.5; })[0];
+      return { temp: x.temp, max_flow: x.max_flow, external: x.external, above_range: x.above_range,
+        keys: g ? g.keys : [], whys: g ? g.whys : [tx('limite : ') + tx(x.source || '–')] };
+    }).sort(function (a, b) { return a.temp - b.temp; });
     if (!groups.length) { toast(tx('Aucune température mesurée dans cette série.'), true); return; }
     askedTemps[r.id] = true;
     var name = cleanName(r.profile);
@@ -622,7 +628,7 @@
     groups.forEach(function (g) {
       var radio = h('input', { type: 'radio', name: 'choose-temp', value: String(g.temp), checked: g === pick ? 'checked' : null });
       list.appendChild(h('label', { 'class': 'choose-row' }, [radio, h('div', {}, [
-        h('div', {}, [h('b', { text: Math.round(g.temp) + ' °C' }), ' · ' + g.keys.map(function (k) { return PROPOSALS[k] || k; }).join(' · ')]),
+        h('div', {}, [h('b', { text: Math.round(g.temp) + ' °C' }), g.keys.length ? ' · ' + g.keys.map(function (k) { return PROPOSALS[k] || k; }).join(' · ') : '']),
         h('div', { 'class': 'small', text: (g.above_range ? '> ' : '') + num(g.max_flow, 1) + tx(' mm³/s, parois extérieures ') +
           (g.external != null ? num(g.external, 1) : '–') + ' mm³/s' }),
         h('div', { 'class': 'muted small', text: g.whys.map(function (w) { return tx(w); }).join(' ; ') })])]));
@@ -1385,7 +1391,9 @@
         h('td', { text: tx(x.source || '') }),
         h('td', { text: x.external != null ? num(x.external, 1) : '–' }),
         h('td', {}, [x.cut_flow != null ? h('span', { 'class': 'warn', text: tx('coupure à ') + num(x.cut_flow, 1) }) : null]),
-        h('td', {}, [have ? h('button', { type: 'button', 'class': 'small text', text: tx('voir'), onclick: function () { showResult(x.result); } }) : null])]));
+        h('td', {}, [have ? h('button', { type: 'button', 'class': 'small text', text: tx('voir'), onclick: function () { showResult(x.result); } }) : null,
+          name && x.max_flow != null && !(inProfile != null && Math.abs(x.temp - inProfile) < 0.5)
+            ? h('button', { type: 'button', 'class': 'small text', 'data-needs-idle': '1', text: tx('prendre'), title: tx('Mettre dans le profil'), onclick: function () { useTemp(r, x.temp); } }) : null])]));
     });
     body.appendChild(h('div', { 'class': 'table-wrap', style: 'margin-top:8px' }, [t]));
 

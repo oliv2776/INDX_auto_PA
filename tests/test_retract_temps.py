@@ -202,7 +202,7 @@ def test_flow_temps_stays_in_the_manufacturer_range(tmp_path):
     mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {"FILAMENT": "SUNLU_ABS"}))
     out = "\n".join(printer.gcode.responses)
     assert "plage du fabricant (230-250 °C)" in out
-    assert "débit max à 235, 240, 245, 250 °C" in out          # 255 dropped
+    assert "débit max à 230, 235, 240, 245, 250 °C" in out     # slid back inside, still five
     # measuring outside the range says so
     printer.gcode.responses.clear()
     mod._resolve_filament(FakeGcmd(printer, {"FILAMENT": "SUNLU_ABS", "TEMP": 262}), "X")

@@ -941,6 +941,7 @@ def test_temperature_series_and_its_proposals(server, browser):
                          "document.querySelector('#dlg-title').innerText.startsWith('Choisir la température')",
                          timeout=120000)
     assert pg.query_selector_all("#dlg .choose-row input:checked")
+    assert len(pg.query_selector_all("#dlg .choose-row")) == 2          # every temperature measured
     assert pg.text_content("#dlg-ok") == "Utiliser et mesurer le K"
     assert pg.text_content("#dlg button[value=cancel]") == "Plus tard"
     assert pg.evaluate("window.IAP.state.indx_auto_pa.profiles.PETG.temp") == before
