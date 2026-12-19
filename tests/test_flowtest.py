@@ -106,7 +106,7 @@ def test_generated_test_follows_orca_rule():
     assert all(i < i_start for i, ln in enumerate(lines) if ln.startswith("EXCLUDE_OBJECT_DEFINE"))
     assert not any("INDX_AUTO_PA_CHECK" in ln for ln in lines)
     assert "SET_PRESSURE_ADVANCE ADVANCE=0.0300" in lines and "M83 ; relative extrusion" in lines
-    assert lines[-1] == "INDX_PRINT_END" and "M140 S105" in lines
+    assert lines[-2:] == ["INDX_PRINT_END", "TURN_OFF_HEATERS"] and "M140 S105" in lines
     assert sum(1 for ln in lines if ln == ";LAYER_CHANGE") == ft.LAYERS
     assert sum(1 for ln in lines if ln == ";TYPE:Top surface") == 11
     assert 300 < out["time_s"] < 3600
@@ -174,7 +174,7 @@ def test_command_start_option_and_errors(tmp_path):
                                            "flow_test_end": "PRINT_END"})
     mod.cmd_INDX_FLOW_RATIO_TEST(FakeGcmd(printer, {"FILAMENT": "ABS", "BED": "100", "CENTER": "1.0"}))
     text = (gdir / "indx_flow_ratio_ABS.gcode").read_text()
-    assert "PRINT_START EXTRUDER=250 BED=100" in text and text.rstrip().endswith("PRINT_END")
+    assert "PRINT_START EXTRUDER=250 BED=100" in text and text.rstrip().endswith("PRINT_END\nTURN_OFF_HEATERS")
     # an expression the renderer does not know
     mod.flow_test_start = "PRINT_START T={nozzle_temperature[0] + 5}"
     with pytest.raises(CmdError) as e:
@@ -207,7 +207,7 @@ def test_pasted_start_and_end_come_before_the_old_gcode(tmp_path):
     assert info["start_source"] == "pasted" and info["end_source"] == "pasted" and info["pasted"]
     mod.cmd_INDX_FLOW_RATIO_TEST(FakeGcmd(printer, {"FILAMENT": "ABS"}))
     text = (gdir / "indx_flow_ratio_ABS.gcode").read_text()
-    assert "PRINT_START BED=110\nEXTRUDER=250" in text and text.rstrip().endswith("PRINT_END")
+    assert "PRINT_START BED=110\nEXTRUDER=250" in text and text.rstrip().endswith("PRINT_END\nTURN_OFF_HEATERS")
     assert "INDX_PRINT_START" not in text
     assert mod.get_status(0)["profiles"]["ABS"]["flow_test"]["start_source"] == "pasted"
     # emptied in the page: back to the old G-code

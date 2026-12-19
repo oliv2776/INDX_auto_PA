@@ -1928,6 +1928,7 @@ All options are optional. The values shown are the defaults.
 | `park_x` / `park_y` | bed centre | position of the measurement |
 | `park_z` | 50 | height of the measurement (mm) |
 | `temps_spacing` | 40 | `INDX_FLOW_TEMPS`: distance (mm) between the spots of each temperature; 0: same spot |
+| `cool_down` | all | heating switched off at the end of each measurement (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`), an error included: `all` nozzle and bed, `nozzle` nozzle only, `none` nothing. `COOL=` on the command (`COOL=0` keeps everything hot). An `INDX_FLOW_TEMPS` series only switches off at its end; the printed flow ratio test ends with `TURN_OFF_HEATERS` |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | results folder. The interface only sees it inside the config folder |
 | `keep_results` | 10 | number of results kept, PA and max flow together |
 | `flow_test_start` / `flow_test_end` | – | start and end G-code of the flow ratio test, with Orca's variables. Empty: those pasted in the page, else those of the newest Orca G-code ([details](#printed-flow-ratio-test-indx_flow_ratio_test)) |

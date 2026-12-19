@@ -153,7 +153,8 @@ def test_pa_model_for_orca(tmp_path):
     assert len([r for r in _results(tmp_path) if r["kind"] == "pressure_advance"]) == 3
     # the profile's K itself is left alone
     assert "pa" not in mod.profiles.get("PLA")
-    assert "pressure advance adaptatif" in printer.gcode.responses[-1]
+    assert "pressure advance adaptatif" in printer.gcode.responses[-2]
+    assert "chauffe coupée (buse)" in printer.gcode.responses[-1]
 
 
 def test_outer_wall_flow(tmp_path):

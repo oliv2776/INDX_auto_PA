@@ -280,6 +280,10 @@ class FakeGcode:
         elif cmd == "M109":
             th.extruder.target = float(params["S"])
             th.extruder.temp = th.extruder.target
+        elif cmd == "M104":
+            th.extruder.target = float(params.get("S", 0.0))
+            if th.extruder.target <= 0:
+                th.extruder.temp = 25.0
         elif cmd == "M106":
             self.printer.fan.status["speed"] = float(params.get("S", 255)) / 255.0
         elif cmd == "SET_VELOCITY_LIMIT":

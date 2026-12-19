@@ -207,3 +207,33 @@ def test_flow_temps_stays_in_the_manufacturer_range(tmp_path):
     printer.gcode.responses.clear()
     mod._resolve_filament(FakeGcmd(printer, {"FILAMENT": "SUNLU_ABS", "TEMP": 262}), "X")
     assert "262 °C est au-dessus de la plage de SUNLU ABS (230-250 °C)" in printer.gcode.responses[-1]
+
+
+def test_heaters_off_at_the_end(tmp_path):
+    """Each measurement switches the nozzle (and bed, when there is one) off
+    when it ends, an error included; COOL=0 keeps them; the series only once."""
+    printer, mod = _setup(tmp_path, {"flow": True})
+    printer.objects["heater_bed"] = object()
+    mod.cmd_INDX_RETRACT_TEST(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMP": 250}))
+    log = printer.gcode.log
+    assert log[-2:] == ["M104 S0", "M140 S0"] and printer.toolhead.extruder.target == 0
+    assert "chauffe coupée (buse, plateau)" in printer.gcode.responses[-1]
+    printer.gcode.log.clear()
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMP": 245, "MIN": 5, "MAX": 15, "STEP": 2,
+                                            "COOL": "nozzle"}))
+    assert printer.gcode.log[-1] == "M104 S0" and "M140 S0" not in printer.gcode.log
+    printer.gcode.log.clear()
+    mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMP": 245, "MIN": 5, "MAX": 15, "STEP": 2,
+                                            "COOL": 0}))
+    assert "M104 S0" not in printer.gcode.log and printer.toolhead.extruder.target == 245
+    printer.gcode.log.clear()
+    mod.cmd_INDX_FLOW_TEMPS(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMPS": "240,245", "MIN": 5, "MAX": 15,
+                                              "STEP": 2, "SPACING": 0}))
+    assert printer.gcode.log.count("M104 S0") == 1 and printer.gcode.log[-2:] == ["M104 S0", "M140 S0"]
+    # an error switches them off too
+    printer.gcode.log.clear()
+    with pytest.raises(Exception):
+        mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMP": 245, "MIN": 20, "MAX": 5}))
+    assert "M104 S0" in printer.gcode.log
+    with pytest.raises(Exception):
+        mod.cmd_INDX_MAX_FLOW(FakeGcmd(printer, {"FILAMENT": "ABS", "COOL": "maybe"}))

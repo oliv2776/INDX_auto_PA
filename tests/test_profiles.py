@@ -41,7 +41,7 @@ def test_measurement_fills_in_from_indx_and_saves_the_profile(tmp_path):
     printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245, "nozzle": 0.4})
     # no FILAMENT, no TEMP: the loaded material and its load temperature
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"APPLY": 0}))
-    assert printer.toolhead.extruder.target == 245
+    assert "M109 S245.0" in printer.gcode.log                # heated to it (then switched off)
     p = mod.profiles.get("ABS")
     assert p and abs(p["pa"]["k"] - 0.04) < 0.007 and p["pa"]["temp"] == 245
     assert p["nozzle"] == 0.4 and p["material"] == "ABS"
@@ -57,7 +57,7 @@ def test_measurement_fills_in_from_indx_and_saves_the_profile(tmp_path):
 def test_preset_temperature_when_nothing_is_loaded(tmp_path):
     printer, mod = _setup(tmp_path)
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "petg", "APPLY": 0, "SAVE_PROFILE": 0}))
-    assert printer.toolhead.extruder.target == 240
+    assert "M109 S240.0" in printer.gcode.log                # heated to it (then switched off)
     assert "préréglage INDX PETG" in "\n".join(printer.gcode.responses)
     assert mod.profiles.get("PETG") is None          # SAVE_PROFILE=0
 
@@ -67,7 +67,7 @@ def test_profile_temperature_wins_over_the_preset(tmp_path):
     mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA_SILK", "MATERIAL": "PLA",
                                                     "TEMP": 225}))
     mod.cmd_INDX_AUTO_PA(FakeGcmd(printer, {"FILAMENT": "PLA_SILK", "APPLY": 0}))
-    assert printer.toolhead.extruder.target == 225
+    assert "M109 S225.0" in printer.gcode.log                # heated to it (then switched off)
     assert mod.profiles.get("PLA_SILK")["pa"]["k"] > 0
 
 

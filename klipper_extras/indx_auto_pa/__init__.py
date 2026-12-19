@@ -79,6 +79,28 @@ _RESULT_KEYS = ("id", "kind", "curves", "k_opt", "k_opt_source", "k_spread", "es
 # max_model_error - MODEL_AHEAD at the present rise per level.
 MODEL_STOP = 15.0
 MODEL_AHEAD = 12.0
+# what INDX_AUTO_PA, INDX_MAX_FLOW, INDX_FLOW_TEMPS, INDX_RETRACT_TEST and
+# INDX_PA_MODEL switch off when they end (cool_down, COOL=)
+COOL_MODES = ("all", "nozzle", "none")
+
+
+def _cools(cmd):
+    """The measurement switches the heaters off when it ends, an error
+    included (COOL= or cool_down: all, nozzle, none). Steps of a bigger
+    command pass COOL=0: the outer command switches them off once."""
+    def deco(fn):
+        def wrapper(self, gcmd):
+            mode = self._cool_mode(gcmd, cmd)
+            try:
+                return fn(self, gcmd)
+            finally:
+                self._cool(gcmd, cmd, mode)
+        wrapper.__name__ = fn.__name__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+    return deco
+
+
 # distance kept from the axis limits when the park position is moved (mm)
 PARK_MARGIN = 20.0
 # heater PWM below this while the nozzle is CUT_DROP under target: the head
@@ -138,6 +160,11 @@ class IndxAutoPA:
         self.park_x = config.getfloat("park_x", None)
         self.park_y = config.getfloat("park_y", None)
         self.park_z = config.getfloat("park_z", 50.0, above=5.0)
+        # heaters switched off at the end of each measurement (also on an
+        # error): all (nozzle and bed), nozzle, none; COOL= on the command
+        self.cool_down = str(config.get("cool_down", "all")).strip().lower()
+        if self.cool_down not in COOL_MODES:
+            raise config.error(T("[indx_auto_pa] cool_down : all, nozzle ou none"))
         # INDX_FLOW_TEMPS: each temperature this far from the others (and from
         # the park position), so its blob does not touch the next one; 0: off
         self.temps_spacing = config.getfloat("temps_spacing", 40.0, minval=0.0, maxval=150.0)
@@ -402,6 +429,30 @@ class IndxAutoPA:
                              "puis relance.") % cmd)
         return active
 
+    def _cool_mode(self, gcmd, cmd):
+        raw = gcmd.get("COOL", "").strip().lower()
+        if not raw:
+            return self.cool_down
+        mode = {"0": "none", "1": "all"}.get(raw, raw)
+        if mode not in COOL_MODES:
+            raise gcmd.error(T("%s : COOL=all, nozzle ou none (1 ou 0)") % cmd)
+        return mode
+
+    def _cool(self, gcmd, cmd, mode):
+        """Nozzle (the active extruder) and, with all, bed heaters to 0."""
+        if mode == "none":
+            return
+        try:
+            off = []
+            self.gcode.run_script_from_command("M104 S0")
+            off.append(T("buse"))
+            if mode == "all" and self.printer.lookup_object("heater_bed", None) is not None:
+                self.gcode.run_script_from_command("M140 S0")
+                off.append(T("plateau"))
+            gcmd.respond_info(T("%s : chauffe coupée (%s) ; COOL=0 pour la garder") % (cmd, ", ".join(off)))
+        except Exception:
+            logging.exception("indx_auto_pa: %s: failed to switch the heaters off", cmd)
+
     def _prepare(self, gcmd, target_temp, cmd):
         """Home if needed, park above the bed centre (Z first when going
         up), heat. Returns (nozzle temperature, axis_minimum, axis_maximum)."""
@@ -466,6 +517,7 @@ class IndxAutoPA:
         "l'air). TEMP= FILAMENT= KSTART= KEND= KSTEP= VFR= VFR_LOW= CYCLES= "
         "MODE=SECANT|GRID APPLY=0|1 ESTIMATOR=median|bd|fall|segments|integral|phase|exp"))
 
+    @_cools("INDX_AUTO_PA")
     def cmd_INDX_AUTO_PA(self, gcmd):
         import numpy as np  # noqa: F401  (fail early if missing)
 
@@ -987,6 +1039,7 @@ class IndxAutoPA:
         "d'Orca. FILAMENT= TEMP= FLOWS=5,10,15,20 (mm3/s) et les réglages "
         "d'INDX_AUTO_PA (MODE= KSTART= KEND= KSTEP= CYCLES=)"))
 
+    @_cools("INDX_PA_MODEL")
     def cmd_INDX_PA_MODEL(self, gcmd):
         import numpy as np  # noqa: F401
 
@@ -1312,6 +1365,7 @@ class IndxAutoPA:
                             "arrêt avant %.1f mm³/s") % (gap, rise, lim - 10.0, lim, q))
         return None
 
+    @_cools("INDX_MAX_FLOW")
     def cmd_INDX_MAX_FLOW(self, gcmd):
         import numpy as np
 
@@ -1649,6 +1703,7 @@ class IndxAutoPA:
         "PA=0|1 CHOICE=flow|balance|quality, plus les paramètres d'INDX_MAX_FLOW "
         "(MIN= MAX= STEP= ...)"))
 
+    @_cools("INDX_FLOW_TEMPS")
     def cmd_INDX_FLOW_TEMPS(self, gcmd):
         self._preflight(gcmd, "INDX_FLOW_TEMPS")
         fil = self._resolve_filament(gcmd, "INDX_FLOW_TEMPS")
@@ -1686,7 +1741,7 @@ class IndxAutoPA:
             T("INDX_FLOW_TEMPS : débit max à %s °C, %d mesures d'environ 1 min (plus la "
             "chauffe), autant de fois le filament d'INDX_MAX_FLOW.")
             % (", ".join("%.0f" % t for t in temps), len(temps)))
-        over = {"SAVE_PROFILE": 0}
+        over = {"SAVE_PROFILE": 0, "COOL": "0"}
         if fil["filament"]:
             over["FILAMENT"] = fil["filament"]
         if fil["profile"]:
@@ -1899,6 +1954,7 @@ class IndxAutoPA:
         "dans la buse. TEMP= FILAMENT= FLOW=<mm³/s> LENGTHS=0,0.2,0.4,... SPEED=<mm/s> "
         "HOLD=<s> THRESHOLD=<%>"))
 
+    @_cools("INDX_RETRACT_TEST")
     def cmd_INDX_RETRACT_TEST(self, gcmd):
         import numpy as np
 

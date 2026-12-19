@@ -1959,6 +1959,7 @@ défaut.
 | `park_x` / `park_y` | centre du plateau | position de la mesure |
 | `park_z` | 50 | hauteur de la mesure (mm) |
 | `temps_spacing` | 40 | `INDX_FLOW_TEMPS` : écart (mm) entre les places de chaque température ; 0 : même place |
+| `cool_down` | all | chauffe coupée à la fin de chaque mesure (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`), erreur comprise : `all` buse et plateau, `nozzle` buse seule, `none` rien. `COOL=` sur la commande (`COOL=0` garde tout chaud). Une série `INDX_FLOW_TEMPS` ne coupe qu'à la fin ; le test de flow ratio imprimé finit par `TURN_OFF_HEATERS` |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
 | `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
 | `flow_test_start` / `flow_test_end` | – | G-code de démarrage et de fin du test de flow ratio, avec les variables d'Orca. Vides : ceux collés dans la page, sinon ceux du dernier G-code d'Orca ([détails](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) |
