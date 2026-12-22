@@ -228,6 +228,16 @@ class ProfileStore:
         self.save()
         return p
 
+    def record_heat(self, name, dhc, temp=None, material=None, preset=None):
+        """INDX_FILAMENT_HEAT: density x heat capacity (J/cm3/K) measured for
+        this filament, kept to put it back after a load (which sets INDX's
+        preset); preset: the preset's product, to compare."""
+        p = self._entry(name, material)
+        p["heat"] = {"dhc": round(float(dhc), 4), "temp": temp, "preset": preset, "date": _now()}
+        p["updated"] = _now()
+        self.save()
+        return p
+
     def record_retract(self, name, length, speed=None, temp=None, material=None,
                        nozzle=None, result=None, source="mesure"):
         p = self._entry(name, material)

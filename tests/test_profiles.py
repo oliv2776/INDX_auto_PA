@@ -123,7 +123,8 @@ def test_status_for_macros_and_the_page(tmp_path):
     mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "ABS", "K": 0.05}))
     st = mod.get_status(0.0)
     assert st["profiles"]["ABS"]["pa"]["k"] == 0.05
-    assert st["loaded"] == {"tool": 0, "material": "ABS", "temp": 245.0, "name": "Noir"}
+    assert st["loaded"] == {"tool": 0, "material": "ABS", "temp": 245.0, "name": "Noir",
+                            "heat": "none"}
     assert st["presets"] == {"PLA": 210, "PETG": 240, "ABS": 245}
 
 
@@ -227,3 +228,61 @@ def test_retraction_typed_in(tmp_path):
     assert r["length"] == 0.6 and r["speed"] == 40 and r["source"] == "manuel"
     mod.cmd_INDX_AUTO_PA_PROFILE(FakeGcmd(printer, {"NAME": "PLA", "CLEAR": "RETRACT"}))
     assert "retract" not in mod.profiles.get("PLA")
+
+
+HC = {"PLA": {"temp": 210, "density": 1.24, "hc": 2.4}, "ABS": {"temp": 245, "density": 1.04, "hc": 1.4}}
+
+
+def _with_hc(printer):
+    printer.objects["gcode_macro LOAD_FILAMENT"].status["filament_presets"] = HC
+
+
+def test_filament_heat_state_as_indx_reads_it(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245})
+    _with_hc(printer)
+    svv = printer.objects["save_variables"].status["variables"]
+    assert mod._loaded()["heat"] == "none"
+    svv.update(t0_fil_density=1.04, t0_fil_hc=1.4)
+    assert mod._loaded()["heat"] == "preset" and mod._loaded()["dhc"] == 1.456
+    svv.update(t0_fil_density=1.0, t0_fil_hc=2.05)
+    assert mod._loaded()["heat"] == "measured"
+    # no INDX Suite: nothing said
+    del printer.objects["gcode_macro LOAD_FILAMENT"]
+    assert "heat" not in mod._loaded()
+
+
+def test_filament_heat_measured_kept_and_restored(tmp_path):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245, "color": "a03020",
+                                            "fil_density": 1.04, "fil_hc": 1.4})
+    _with_hc(printer)
+    mod.cmd_INDX_FILAMENT_HEAT(FakeGcmd(printer, {"FILAMENT": "ESUN_ABS", "TEMP": 250}))
+    # LOAD_FILAMENT needs TYPE= or TEMP=; the material and colour INDX has stay
+    assert "LOAD_FILAMENT TOOL=0 TYPE=ABS TEMP=250 MEASURE=1 COLOR=a03020" in printer.gcode.log
+    heat = mod.profiles.get("ESUN_ABS")["heat"]
+    assert heat["dhc"] == 2.1234 and heat["preset"] == 1.456 and heat["temp"] == 250
+    assert printer.gcode.log[-1] == "M104 S0"
+    # another load put the preset back: the kept value returns, cold
+    svv = printer.objects["save_variables"].status["variables"]
+    svv.update(t0_fil_density=1.04, t0_fil_hc=1.4)
+    printer.gcode.log.clear()
+    mod.cmd_INDX_FILAMENT_HEAT(FakeGcmd(printer, {"RESTORE": 1, "FILAMENT": "ESUN_ABS"}))
+    assert printer.gcode.log == ["SET_TOOL_FILAMENT TOOL=0 DENSITY=1.0 HEAT_CAPACITY=2.1234"]
+    assert mod._loaded()["heat"] == "measured"
+    with pytest.raises(CmdError):
+        mod.cmd_INDX_FILAMENT_HEAT(FakeGcmd(printer, {"RESTORE": 1, "FILAMENT": "NOPE"}))
+
+
+@pytest.mark.parametrize("state", ["printing", "paused"])
+def test_a_command_during_a_print_never_cuts_its_heaters(tmp_path, state):
+    printer, mod = _setup(tmp_path, loaded={"material": "ABS", "temp": 245})
+    _with_hc(printer)
+    printer.objects["heater_bed"] = object()
+    printer.objects["print_stats"] = FakeStatusObj({"state": state})
+    cmds = [mod.cmd_INDX_FILAMENT_HEAT]
+    if state == "printing":
+        cmds += [mod.cmd_INDX_AUTO_PA, mod.cmd_INDX_MAX_FLOW, mod.cmd_INDX_FLOW_TEMPS,
+                 mod.cmd_INDX_RETRACT_TEST, mod.cmd_INDX_PA_MODEL]
+    for fn in cmds:
+        with pytest.raises(CmdError):
+            fn(FakeGcmd(printer, {"FILAMENT": "ABS", "TEMP": 245}))
+    assert not [x for x in printer.gcode.log if x.startswith(("M104", "M109", "M140", "LOAD_FILAMENT"))]

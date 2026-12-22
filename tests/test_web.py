@@ -1069,3 +1069,29 @@ def test_printer_page_drivers_speed_and_vibrations(server, browser):
     r = {x["label"]: x for x in rows(tmc + ["gcode_macro TEST_SPEED"])}
     assert r["Vitesse et accélération max"]["cmd"] == "TEST_SPEED"
     assert not errors, errors
+
+
+def test_filament_heat_from_the_filament_page(server, browser):
+    """The heat capacity INDX keeps for the tool is a preset's: said in the
+    load and max flow steps, measured from the page, then kept."""
+    errors = []
+    pg = _page(browser, server, errors)
+    pg.evaluate("window.IAP.gcode('INDX_AUTO_PA_PROFILE NAME=ABS TEMP=245 NOZZLE=0.4')")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.profiles.ABS")
+    pg.evaluate("location.hash='#filaments/ABS'")
+    load = "#fil-detail .step[data-step=load]"
+    pg.wait_for_selector(load)
+    assert "chaleur du filament pas mesurée" in pg.inner_text(load)
+    flow = "#fil-detail .step[data-step=flow]"
+    if not pg.query_selector(flow + ".open"):
+        pg.click(flow + " .step-head")
+    pg.wait_for_selector(flow + " .heat-box .warn-box")
+    pg.click(flow + " .heat-box button[data-heat=measure]")
+    pg.wait_for_selector("#dlg[open] #dlg-body code")
+    assert pg.inner_text("#dlg-body code").startswith("INDX_FILAMENT_HEAT FILAMENT=ABS TEMP=")
+    pg.click("#dlg-ok")
+    pg.wait_for_function("window.IAP.state.indx_auto_pa.loaded.heat === 'measured'", timeout=20000)
+    pg.wait_for_function("(window.IAP.state.indx_auto_pa.profiles.ABS.heat || {}).dhc === 2.1234", timeout=5000)
+    pg.wait_for_function("!document.querySelector('%s .heat-box')" % flow, timeout=5000)
+    assert "chaleur du filament pas mesurée" not in pg.inner_text(load)
+    assert not errors, errors

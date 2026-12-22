@@ -37,9 +37,10 @@ from fake_klippy import CmdError, FakeConfig, FakeGcmd, FakePrinter, FakeStatusO
 
 # what the fake INDX Suite reports: ABS loaded in T0, and its presets
 LOADED = {"active_tool": 0, "t0_material": "ABS", "t0_temp": 245, "t0_nozzle": 0.4,
-          "t0_name": "Noir"}
-PRESETS = {"PLA": {"temp": 210}, "PETG": {"temp": 240}, "ABS": {"temp": 245},
-           "ASA": {"temp": 250}, "TPU": {"temp": 230}}
+          "t0_name": "Noir", "t0_fil_density": 1.04, "t0_fil_hc": 1.4}
+PRESETS = {"PLA": {"temp": 210, "density": 1.24, "hc": 2.4}, "PETG": {"temp": 240, "density": 1.27, "hc": 1.3},
+           "ABS": {"temp": 245, "density": 1.04, "hc": 1.4}, "ASA": {"temp": 250, "density": 1.07, "hc": 1.4},
+           "TPU": {"temp": 230, "density": 1.21, "hc": 1.8}}
 import indx_auto_pa  # noqa: E402
 
 
@@ -112,6 +113,7 @@ class Sim:
         self.target = 0.0
         self.last = {}
         self.last_flow = {}
+        self.loaded = dict(LOADED)
         self._build(dict(k_true=0.042, seed=3))
 
     def _build(self, sim_kw):
@@ -119,7 +121,7 @@ class Sim:
         self.printer.objects["virtual_sdcard"] = FakeVsd(gcodes_dir(self.config_dir))
         self.printer.toolhead.extruder.temp = self.temp
         self.printer.toolhead.extruder.target = self.target
-        self.printer.objects["save_variables"] = FakeStatusObj({"variables": dict(LOADED)})
+        self.printer.objects["save_variables"] = FakeStatusObj({"variables": self.loaded})
         self.printer.objects["gcode_macro LOAD_FILAMENT"] = FakeStatusObj({"filament_presets": PRESETS})
         self.mod = indx_auto_pa.load_config(FakeConfig(self.printer))
         self.printer.handlers["klippy:ready"]()
@@ -158,6 +160,7 @@ class Sim:
               "INDX_RETRACT_TEST": self.mod.cmd_INDX_RETRACT_TEST,
               "INDX_FLOW_TEMPS": self.mod.cmd_INDX_FLOW_TEMPS,
               "INDX_FLOW_TEMPS_USE": self.mod.cmd_INDX_FLOW_TEMPS_USE,
+              "INDX_FILAMENT_HEAT": self.mod.cmd_INDX_FILAMENT_HEAT,
               "INDX_PA_MODEL": self.mod.cmd_INDX_PA_MODEL,
               "INDX_AUTO_PA_CALIBRATE": self.mod.cmd_INDX_AUTO_PA_CALIBRATE,
               "INDX_AUTO_PA_REANALYSE": self.mod.cmd_INDX_AUTO_PA_REANALYSE}.get(cmd)

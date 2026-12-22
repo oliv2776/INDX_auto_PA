@@ -25,6 +25,7 @@
   ];
   var STATES = {
     homing: tx("Prise d'origine"), moving: tx('Déplacement au-dessus du plateau'), heating: tx('Chauffe'),
+    filament_heat: tx('Chaleur du filament (LOAD_FILAMENT)'),
     sweep: tx('Balayage du pressure advance'), flow: tx('Paliers de débit'), analysis: tx('Analyse des mesures')
   };
   var COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
@@ -495,6 +496,58 @@
     return out;
   }
 
+  // The filament's heat capacity, for Kalico's INDX heater model: a load
+  // sets INDX's preset; not measured, the model can expect the nozzle much
+  // hotter than it is at high flow, and INDX's heat watch stops the print
+  // (or the max flow test). l.heat is missing without the INDX Suite.
+  function heatState(name) {
+    var l = loaded(), p = profiles()[name] || {};
+    if (!l.heat || !l.material || (l.material !== name && l.material !== p.material)) return null;
+    return { measured: l.heat === 'measured', dhc: l.dhc, kept: p.heat && p.heat.dhc ? p.heat : null,
+      other: !!(l.heat === 'measured' && p.heat && p.heat.dhc && l.dhc && Math.abs(p.heat.dhc - l.dhc) > 0.02), tool: l.tool };
+  }
+  function heatWarning(name) {
+    var s = heatState(name);
+    if (!s || s.measured) return null;
+    return s.kept
+      ? tx('La chaleur prise par ce filament a été mesurée, mais un chargement a remis le préréglage de l\'INDX dans T') + s.tool + tx('. Remets la valeur mesurée, sinon le débit trouvé peut être celui du modèle de chauffe, pas celui de la fusion.')
+      : tx('La chaleur prise par ce filament n\'est pas mesurée pour T') + s.tool + tx(' (préréglage de l\'INDX). Le débit trouvé peut être la limite du modèle de chauffe de Kalico, pas celle de la fusion, et une impression rapide peut se mettre en pause.');
+  }
+  function heatBox(name, always) {
+    var s = heatState(name);
+    if (!s || (s.measured && !always)) return null;
+    var w = heatWarning(name);
+    var acts = [];
+    if (s.kept && (!s.measured || s.other)) {
+      acts.push(h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', 'data-heat': 'restore', text: tx('Remettre la valeur mesurée') + ' (' + num(s.kept.dhc, 2) + ')',
+        onclick: function () {
+          mr.gcode('INDX_FILAMENT_HEAT RESTORE=1 FILAMENT=' + name)
+            .then(function () { toast(tx('Valeur mesurée remise dans T') + s.tool); })
+            .catch(function (e) { toast(e.message, true); });
+        } }));
+    }
+    acts.push(h('button', { type: 'button', 'class': 'small', 'data-needs-idle': '1', 'data-heat': 'measure',
+      text: s.measured ? tx('Mesurer à nouveau') : tx('Mesurer la chaleur du filament'), onclick: function () { measureHeat(name); } }));
+    return h('div', { 'class': 'sub-block heat-box' }, [
+      h('div', { 'class': 'sub-title', text: tx('Chaleur prise par le filament') }),
+      w ? h('div', { 'class': 'warn-box', text: w })
+        : h('p', { 'class': 'small', text: num(s.dhc, 2) + ' J/cm³/K' + tx(' mesurés pour T') + s.tool + (s.kept && s.kept.preset ? tx(' (préréglage de l\'INDX : ') + num(s.kept.preset, 2) + ')' : '') }),
+      h('div', { 'class': 'actions' }, acts)]);
+  }
+  function measureHeat(name) {
+    var p = profiles()[name] || {}, t = p.temp || (autoTemp(name) || [])[0];
+    var script = 'INDX_FILAMENT_HEAT FILAMENT=' + name + (t ? ' TEMP=' + Math.round(t) : '');
+    ask(tx('Mesurer la chaleur du filament') + ' · ' + name, [
+      tx('L\'INDX déplace la tête à son endroit de chargement, chauffe, extrude 5 à 17 cm de filament et mesure la chaleur qu\'il emporte. La valeur sert au modèle de chauffe de Kalico pour cet outil et reste dans le profil.'),
+      tx('Le filament peut rester chargé. Vérifie que rien n\'est sous la buse. La chauffe est coupée à la fin.'),
+      h('p', {}, [tx('Commande : '), h('code', { text: script })])], tx('Lancer')).then(function (ok) {
+      if (!ok) return;
+      runMeasure(script, 'heat', tx('Chaleur du filament') + ' · ' + name).then(function (done) {
+        if (done) toast(tx('Chaleur du filament mesurée. Refais le débit max s\'il a été mesuré avant.'));
+      });
+    });
+  }
+
   function launch(box, opts) {
     opts = opts || {};
     var bad = Array.prototype.filter.call(box.querySelectorAll('input, select'), function (i) { return !i.checkValidity(); })[0];
@@ -511,7 +564,7 @@
     ask(ASK_TITLE[kind] + (name ? ' · ' + name : ''), [
       tx("La tête prend l'origine si besoin, monte à Z 50 au centre du plateau, chauffe, puis extrude dans le vide") +
         (e ? ' (' + estText(e) + ').' : '.')
-    ].concat((name ? headWarnings(name) : []).map(function (w) { return h('p', { 'class': 'warn', text: w }); })).concat([
+    ].concat((name ? headWarnings(name).concat((kind === 'flow' || kind === 'temps') && heatWarning(name) ? [heatWarning(name)] : []) : []).map(function (w) { return h('p', { 'class': 'warn', text: w }); })).concat([
       tx('Vérifie : un outil sur la tête, rien sous la buse, le filament chargé.') +
         (kind === 'flow' || kind === 'temps' ? tx(" Les derniers paliers peuvent faire sauter l'extrudeur : c'est voulu.") : ''),
       kind === 'temps' ? h('p', { text: tx('Chaque température fait une mesure de débit max complète, de la plus froide à la plus chaude. La page te demande quelle température garder une fois la dernière mesurée.') }) : null,
@@ -1691,7 +1744,8 @@
       why: tx('Les mesures extrudent ce qui est dans l\'outil sur la tête : charge ce filament avec la macro de chargement de l\'INDX, sur un outil qui a la buse du profil, rien sous la buse.'),
       state: (isLoaded && !otherNozzle) || skip.load ? 'ok' : 'todo',
       summary: otherNozzle && !skip.load ? tx('l\'outil T') + l.tool + tx(' a une buse de ') + num(l.nozzle, 2) + tx(' mm, le profil est pour ') + num(p.nozzle, 2) + ' mm'
-        : isLoaded ? tx('chargé dans T') + l.tool + (l.nozzle ? tx(', buse ') + num(l.nozzle, 2) + ' mm' : '')
+        : isLoaded ? tx('chargé dans T') + l.tool + (l.nozzle ? tx(', buse ') + num(l.nozzle, 2) + ' mm' : '') +
+          (heatState(name) && !heatState(name).measured ? tx(' · chaleur du filament pas mesurée') : '')
         : skip.load ? tx('confirmé dans cette page')
         : l.material ? tx('l\'INDX indique ') + l.material + tx(' dans T') + l.tool : tx('l\'INDX ne sait pas ce qui est chargé') });
 
@@ -2258,10 +2312,13 @@
     if (x.id === 'load') {
       if (x.state !== 'ok') btn(tx('C\'est chargé'), function () { wizardSkip(name, 'load', true); }, true);
       else if (wizMem(name).skip.load) btn(tx('Annuler'), function () { wizardSkip(name, 'load', false); });
+      var hl = heatBox(name, true);
+      if (hl) body.appendChild(hl);
     } else if (KINDS[x.id]) {
       headWarnings(name).forEach(function (w) { body.appendChild(h('div', { 'class': 'warn-box', text: w })); });
       var t = autoTemp(name);
       body.appendChild(measureForm(x.id, { name: name, temp: p.temp || (t ? t[0] : null) }));
+      if (x.id === 'flow' || x.id === 'temps') { var hb = heatBox(name, false); if (hb) body.insertBefore(hb, body.lastChild); }
       if (x.id === 'pa') { body.appendChild(knownKBox(name, p)); body.appendChild(paModelBox(name, p)); }
       var ts = x.id === 'temps' && p.temps && p.temps.result;
       var tser = ts ? results.filter(function (r) { return r.id === ts; })[0] : null;

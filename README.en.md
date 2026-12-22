@@ -41,6 +41,7 @@
    - [Running a max flow measurement](#running-a-max-flow-measurement)
    - [INDX_MAX_FLOW parameters](#indx_max_flow-parameters)
    - [Good to know about max flow](#good-to-know-about-max-flow)
+   - [Filament heat (INDX_FILAMENT_HEAT)](#filament-heat-indx_filament_heat)
 6. [Temperature and retraction](#temperature-and-retraction)
    - [Testing temperatures (INDX_FLOW_TEMPS)](#testing-temperatures-indx_flow_temps)
    - [Measuring retraction (INDX_RETRACT_TEST)](#measuring-retraction-indx_retract_test)
@@ -686,6 +687,31 @@ Examples:
   with the matching outer wall speed at 0.2 × nozzle width.
 
 ---
+
+### Filament heat (INDX_FILAMENT_HEAT)
+
+Kalico works out the temperature the INDX nozzle should have from the power
+it gives and the heat the filament carries away. A load by INDX sets the
+value of the material's preset. If your filament takes more, the calculation
+runs away at high flow: `INDX heat watch ... the heater model expects it
+40 C hotter`, a paused print, and a max flow test that finds the
+calculation's limit instead of melting's.
+
+```
+INDX_FILAMENT_HEAT FILAMENT=ESUN_ABS TEMP=250
+```
+
+measures that heat on the tool on the head, with the filament loaded or not:
+it runs the INDX Suite's `LOAD_FILAMENT TOOL=<n> TYPE=<material> TEMP=<°C>
+MEASURE=1` (which refuses without `TYPE=` or `TEMP=`), keeps the recorded
+material and colour, switches the heaters off at the end (`COOL=`), and
+saves the value in the profile. Do it before the max flow test.
+
+Every new load puts the preset back. `INDX_FILAMENT_HEAT RESTORE=1
+FILAMENT=<name>` puts the profile's value back, without heating or moving.
+In the interface, the **Load the filament**, **Choose the temperature** and
+**Max flow** steps say so, with the **Measure the filament heat** and **Put
+the measured value back** buttons. Refused during a print, paused included.
 
 ## Temperature and retraction
 
@@ -1868,6 +1894,7 @@ a file (`config/indx_auto_pa/chamber_skip`) that the wait watches.
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | lists, creates, edits or deletes a profile ([details](#managing-profiles), [brand](#filament-brand-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compares Orca's settings of a G-code or an Orca profile with the measurements ([details](#checking-orcas-settings)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | max flow at several temperatures, one report for the series and three proposals ([details](#testing-temperatures-indx_flow_temps)) |
+| `INDX_FILAMENT_HEAT [FILAMENT=] [TEMP=] [RESTORE=1]` | measures the heat the loaded filament takes, for Kalico's heater model, or puts the profile's back ([details](#filament-heat-indx_filament_heat)) |
 | `INDX_FLOW_TEMPS_USE ID= TEMP=` | puts a temperature from a series into the profile, with its max flow |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | the retraction that relieves the pressure in the nozzle ([details](#measuring-retraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | says why the scanner calibration fails; with `SAVE=1`, does it, reading spoiled steps again ([details](#checking-the-scanner-indx_eddy_check)), with `[indx_eddy_check]` |
@@ -1928,7 +1955,7 @@ All options are optional. The values shown are the defaults.
 | `park_x` / `park_y` | bed centre | position of the measurement |
 | `park_z` | 50 | height of the measurement (mm) |
 | `temps_spacing` | 40 | `INDX_FLOW_TEMPS`: distance (mm) between the spots of each temperature; 0: same spot |
-| `cool_down` | all | heating switched off at the end of each measurement (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`), an error included: `all` nozzle and bed, `nozzle` nozzle only, `none` nothing. `COOL=` on the command (`COOL=0` keeps everything hot). An `INDX_FLOW_TEMPS` series only switches off at its end; the printed flow ratio test ends with `TURN_OFF_HEATERS` |
+| `cool_down` | all | heating switched off at the end of each measurement (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`, `INDX_FILAMENT_HEAT`), an error included, never during a print (paused included): `all` nozzle and bed, `nozzle` nozzle only, `none` nothing. `COOL=` on the command (`COOL=0` keeps everything hot). An `INDX_FLOW_TEMPS` series only switches off at its end; the printed flow ratio test ends with `TURN_OFF_HEATERS` |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | results folder. The interface only sees it inside the config folder |
 | `keep_results` | 10 | number of results kept, PA and max flow together |
 | `flow_test_start` / `flow_test_end` | – | start and end G-code of the flow ratio test, with Orca's variables. Empty: those pasted in the page, else those of the newest Orca G-code ([details](#printed-flow-ratio-test-indx_flow_ratio_test)) |
@@ -2078,7 +2105,7 @@ profiles start from scratch.
   could reach 38 °C at the rate the gap is rising. The last measured step
   becomes the limit (sign **gap to the heater model**): it holds for prints
   too, where the heat watch would pause the print. To push it back, measure
-  the filament: `LOAD_FILAMENT TOOL=<n> MEASURE=1` (its heat capacity, saved
+  the filament: `INDX_FILAMENT_HEAT FILAMENT=<name> TEMP=<°C>` (its heat capacity, saved
   for the tool), then measure again. Each step's gap is in the report, the
   per-step table and the `.csv` (`model_gap_c`). Without the INDX heater
   model (another head, model not measured yet), nothing changes.

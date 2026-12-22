@@ -245,7 +245,7 @@ def test_flow_stops_before_the_heat_watch_on_the_heater_model(tmp_path):
     assert res.model_flow == max(meta["flows"])
     out = "\n".join(printer.gcode.responses)
     assert "écart au modèle de chauffe (Kalico)" in out
-    assert "LOAD_FILAMENT TOOL=" in out and "MEASURE=1" in out
+    assert "INDX_FILAMENT_HEAT" in out
     data = json.load(open(os.path.join(mod.results_dir, rid + ".json")))
     assert data["markers"]["model"] == res.model_flow
 

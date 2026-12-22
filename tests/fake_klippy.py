@@ -286,6 +286,20 @@ class FakeGcode:
                 th.extruder.temp = 25.0
         elif cmd == "M106":
             self.printer.fan.status["speed"] = float(params.get("S", 255)) / 255.0
+        elif cmd in ("LOAD_FILAMENT", "SET_TOOL_FILAMENT"):
+            # INDX Suite: a load measures (MEASURE=1), or sets, the filament's
+            # density and heat capacity of the tool
+            svv = self.printer.objects["save_variables"].status["variables"]
+            t = "t%s_" % params["TOOL"]
+            if cmd == "SET_TOOL_FILAMENT":
+                svv[t + "fil_density"], svv[t + "fil_hc"] = float(params["DENSITY"]), float(params["HEAT_CAPACITY"])
+            else:
+                if "TYPE" not in params and "TEMP" not in params:
+                    raise CmdError("Provide TYPE=<material> or TEMP=<c>.")
+                th.extruder.target = th.extruder.temp = float(params["TEMP"])
+                svv[t + "material"], svv[t + "temp"] = params["TYPE"], float(params["TEMP"])
+                if params.get("MEASURE") == "1":
+                    svv[t + "fil_density"], svv[t + "fil_hc"] = 1.0, 2.1234
         elif cmd == "SET_VELOCITY_LIMIT":
             th.max_accel = float(params["ACCEL"])
         elif cmd == "SET_PRESSURE_ADVANCE":

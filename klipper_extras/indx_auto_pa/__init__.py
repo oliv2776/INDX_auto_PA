@@ -91,6 +91,10 @@ def _cools(cmd):
     def deco(fn):
         def wrapper(self, gcmd):
             mode = self._cool_mode(gcmd, cmd)
+            if self._status("print_stats").get("state") in ("printing", "paused"):
+                # the print's heaters: a measurement refused during a print
+                # (or run in a pause) must never switch them off
+                mode = "none"
             try:
                 return fn(self, gcmd)
             finally:
@@ -231,6 +235,8 @@ class IndxAutoPA:
                                     desc=T(self.cmd_INDX_AUTO_PA_PROFILE_help))
         self.gcode.register_command("INDX_AUTO_PA_USE", self.cmd_INDX_AUTO_PA_USE,
                                     desc=T(self.cmd_INDX_AUTO_PA_USE_help))
+        self.gcode.register_command("INDX_FILAMENT_HEAT", self.cmd_INDX_FILAMENT_HEAT,
+                                    desc=T(self.cmd_INDX_FILAMENT_HEAT_help))
         self.gcode.register_command("INDX_FLOW_TEMPS", self.cmd_INDX_FLOW_TEMPS,
                                     desc=T(self.cmd_INDX_FLOW_TEMPS_help))
         self.gcode.register_command("INDX_FLOW_TEMPS_USE", self.cmd_INDX_FLOW_TEMPS_USE,
@@ -371,7 +377,32 @@ class IndxAutoPA:
             v = svv.get("t%d_%s" % (act, key))
             if v:
                 out[key] = str(v)
+        heat = self._filament_heat(svv, act)
+        if heat:
+            out.update(heat)
         return out
+
+    def _filament_heat(self, svv, tool):
+        """The filament's heat capacity INDX keeps for the tool, for Kalico's
+        heater model: {"heat": measured | preset | none, "dhc": density x heat
+        capacity, the only thing the model uses}. As INDX's heat watch: a
+        saved value equal to a LOAD_FILAMENT preset's was not measured. {}
+        without the INDX Suite's presets."""
+        presets = self._indx_presets()
+        if not presets:
+            return {}
+
+        def num(v):
+            try:
+                return float(v or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+        hc = num(svv.get("t%d_fil_hc" % tool))
+        dens = num(svv.get("t%d_fil_density" % tool))
+        if hc <= 0.0:
+            return {"heat": "none"}
+        same = any(isinstance(p, dict) and abs(num(p.get("hc")) - hc) < 1e-6 for p in presets.values())
+        return {"heat": "preset" if same else "measured", "dhc": round(dens * hc, 4)}
 
     def _resolve_filament(self, gcmd, cmd):
         """The filament, profile and temperature of a measurement, completed
@@ -1555,6 +1586,8 @@ class IndxAutoPA:
         self._set_busy("analysis")
         out = {}
 
+        heat_state = self._loaded().get("heat")
+
         def _work():
             try:
                 res = fl.analyse_flow(
@@ -1569,12 +1602,18 @@ class IndxAutoPA:
                     heater_gap=mg[:, 1] if len(mg) else None,
                     gap_limit=gap_limit, model_stop=bool(mstate["stopped"]))
                 if res.model_flow is not None:
-                    res.notes.append(
-                        T("pour aller plus loin, mesure ce filament : LOAD_FILAMENT TOOL=%d "
-                          "MEASURE=1 (sa capacité thermique, pour le modèle de chauffe), puis "
-                          "refais la mesure. Sinon cette limite vaut aussi à l'impression : la "
-                          "surveillance de chauffe y mettrait l'impression en pause")
-                        % (active if active is not None and active >= 0 else 0))
+                    if heat_state == "measured":
+                        res.notes.append(
+                            T("ce filament est déjà mesuré (INDX_FILAMENT_HEAT) : la limite vaut aussi "
+                              "à l'impression, la surveillance de chauffe y mettrait l'impression en "
+                              "pause. Si elle te paraît basse, refais la mesure, ou celle du "
+                              "ventilateur de pièce (INDX_CAL_FAN)"))
+                    else:
+                        res.notes.append(
+                            T("pour aller plus loin, mesure ce filament : INDX_FILAMENT_HEAT (sa "
+                              "capacité thermique, pour le modèle de chauffe), puis refais la mesure. "
+                              "Sinon cette limite vaut aussi à l'impression : la surveillance de "
+                              "chauffe y mettrait l'impression en pause"))
                 if aborted:
                     res.notes.insert(0, aborted)
                 if ov_note:
@@ -2269,6 +2308,78 @@ class IndxAutoPA:
         self.gcode.run_script_from_command("SET_PRESSURE_ADVANCE ADVANCE=%.4f" % k)
         gcmd.respond_info(T("INDX_AUTO_PA : profil %s, SET_PRESSURE_ADVANCE ADVANCE=%.4f")
                           % (p["name"], k))
+
+    # -- INDX_FILAMENT_HEAT --------------------------------------------------
+    cmd_INDX_FILAMENT_HEAT_help = (
+        T("Mesure la capacité thermique du filament chargé, pour le modèle de chauffe de "
+        "Kalico (LOAD_FILAMENT MEASURE=1 de l'INDX), et la garde dans le profil. FILAMENT= "
+        "TEMP=<°C>. RESTORE=1 : remet la valeur gardée, sans rien chauffer"))
+
+    def cmd_INDX_FILAMENT_HEAT(self, gcmd):
+        if gcmd.get_int("RESTORE", 0, minval=0, maxval=1):
+            return self._heat_restore(gcmd)
+        return self._heat_measure(gcmd)
+
+    def _heat_restore(self, gcmd):
+        """The profile's measured value back on the tool: every load sets the
+        preset's again. Nothing moves, nothing heats."""
+        cmd = "INDX_FILAMENT_HEAT"
+        loaded = self._loaded()
+        if not loaded:
+            raise gcmd.error(T("%s : aucun outil sur la tête") % cmd)
+        raw = gcmd.get("FILAMENT", "").strip()
+        name = pf.clean_name(raw) if raw else None
+        prof = self.profiles.find(name=name, material=None if raw else loaded.get("material"))
+        dhc = ((prof or {}).get("heat") or {}).get("dhc")
+        if not dhc:
+            raise gcmd.error(T("%s : pas de valeur mesurée dans le profil %s") % (cmd, name or "-"))
+        self.gcode.run_script_from_command(
+            "SET_TOOL_FILAMENT TOOL=%d DENSITY=1.0 HEAT_CAPACITY=%.4f" % (loaded["tool"], float(dhc)))
+        gcmd.respond_info(T("%s : valeur du profil %s remise pour T%d (%.3f J/cm³/K)")
+                          % (cmd, prof["name"], loaded["tool"], float(dhc)))
+
+    @_cools("INDX_FILAMENT_HEAT")
+    def _heat_measure(self, gcmd):
+        cmd = "INDX_FILAMENT_HEAT"
+        if self._status("print_stats").get("state") == "paused":
+            raise gcmd.error(T("%s : impossible pendant une impression en pause") % cmd)
+        active = self._preflight(gcmd, cmd)
+        if self.printer.lookup_object("gcode_macro LOAD_FILAMENT", None) is None or active is None:
+            raise gcmd.error(T("%s : la macro LOAD_FILAMENT de l'INDX Suite est nécessaire") % cmd)
+        fil = self._resolve_filament(gcmd, cmd)
+        before = self._loaded()
+        # the material INDX records stays the one it has: LOAD_FILAMENT
+        # writes TYPE= (and COLOR=) again
+        kind = before.get("material") or fil["material"]
+        temp = fil["temp"]
+        if temp is None:
+            ext = self.printer.lookup_object("toolhead").get_extruder()
+            temp = ext.get_status(self.reactor.monotonic()).get("target") or None
+        if not kind or temp is None:
+            raise gcmd.error(T("%s : donne FILAMENT= et TEMP=<température du filament>") % cmd)
+        color = re.sub(r"[^0-9A-Fa-f]", "", before.get("color") or "")
+        script = "LOAD_FILAMENT TOOL=%d TYPE=%s TEMP=%.0f MEASURE=1" % (active, kind, temp)
+        if len(color) == 6:
+            script += " COLOR=" + color
+        gcmd.respond_info("%s : %s" % (cmd, script))
+        self._set_busy("filament_heat")
+        try:
+            self.gcode.run_script_from_command(script)
+        finally:
+            self._activity = {"state": "idle"}
+        after = self._loaded()
+        if after.get("heat") != "measured":
+            raise gcmd.error(T("%s : l'INDX n'a pas enregistré de valeur mesurée (voir la console)") % cmd)
+        gcmd.respond_info(T("%s : %.3f J/cm³/K mesurés pour T%d (avant : %s)") % (
+            cmd, after["dhc"], active, "%.3f" % before["dhc"] if before.get("dhc") else "-"))
+        name = fil["profile"]
+        if name and gcmd.get_int("SAVE_PROFILE", 1, minval=0, maxval=1):
+            try:
+                self.profiles.record_heat(name, after["dhc"], temp=temp, material=fil["material"],
+                                          preset=before.get("dhc") if before.get("heat") == "preset" else None)
+                gcmd.respond_info(T("Profil %s enregistré") % name)
+            except (ValueError, OSError) as e:
+                gcmd.respond_info(T("  Profil %s non enregistré : %s") % (name, e))
 
     # -- INDX_AUTO_PA_LANGUAGE -----------------------------------------------
     def cmd_INDX_AUTO_PA_LANGUAGE(self, gcmd):

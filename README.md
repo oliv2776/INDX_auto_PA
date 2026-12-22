@@ -41,6 +41,7 @@
    - [Lancer une mesure de débit max](#lancer-une-mesure-de-débit-max)
    - [Paramètres de INDX_MAX_FLOW](#paramètres-de-indx_max_flow)
    - [À savoir sur le débit max](#à-savoir-sur-le-débit-max)
+   - [Chaleur du filament (INDX_FILAMENT_HEAT)](#chaleur-du-filament-indx_filament_heat)
 6. [Température et rétraction](#température-et-rétraction)
    - [Tester les températures (INDX_FLOW_TEMPS)](#tester-les-températures-indx_flow_temps)
    - [Mesurer la rétraction (INDX_RETRACT_TEST)](#mesurer-la-rétraction-indx_retract_test)
@@ -698,6 +699,32 @@ Exemples :
   paroi extérieure correspondante en 0,2 × largeur de buse.
 
 ---
+
+### Chaleur du filament (INDX_FILAMENT_HEAT)
+
+Kalico calcule la température que la buse INDX devrait avoir, à partir de la
+puissance envoyée et de la chaleur que le filament emporte. Un chargement
+par l'INDX met la valeur du préréglage du matériau. Si ton filament en
+emporte plus, le calcul s'emballe à haut débit : `INDX heat watch ... the
+heater model expects it 40 C hotter`, impression en pause, et un test de
+débit max qui trouve la limite du calcul au lieu de celle de la fusion.
+
+```
+INDX_FILAMENT_HEAT FILAMENT=ESUN_ABS TEMP=250
+```
+
+mesure cette chaleur sur l'outil de la tête, filament déjà chargé ou non :
+elle lance `LOAD_FILAMENT TOOL=<n> TYPE=<matériau> TEMP=<°C> MEASURE=1` de
+l'INDX Suite (qui refuse sans `TYPE=` ni `TEMP=`), garde le matériau et la
+couleur enregistrés, coupe la chauffe à la fin (`COOL=`), et enregistre la
+valeur dans le profil. À faire avant le test de débit max.
+
+Chaque nouveau chargement remet le préréglage. `INDX_FILAMENT_HEAT
+RESTORE=1 FILAMENT=<nom>` remet la valeur du profil, sans chauffer ni
+bouger. Dans l'interface, les étapes **Charger le filament**, **Choisir la
+température** et **Débit max** le signalent, avec les boutons **Mesurer la
+chaleur du filament** et **Remettre la valeur mesurée**. Refusé pendant une
+impression, même en pause.
 
 ## Température et rétraction
 
@@ -1902,6 +1929,7 @@ l'attente surveille.
 | `INDX_AUTO_PA_PROFILE [NAME=] [K=] [KNOWN_K=] [MAX_FLOW=] [FLOW_RATIO=] [RETRACT=] [RETRACT_SPEED=] [TEMP=] [MATERIAL=] [NOZZLE=] [NOTE=] [BRAND=] [PRODUCT=] [TEMP_MIN=] [TEMP_MAX=] [BED_MIN=] [BED_MAX=] [DENSITY=] [OFD=] [ORCA=] [CLEAR=] [DELETE=1]` | liste, crée, modifie ou supprime un profil ([détails](#gérer-les-profils), [marque](#marque-du-filament-open-filament-database)) |
 | `INDX_AUTO_PA_CHECK [FILE=] [FILAMENT=] [QUIET=1] [STOP=1]` | compare les réglages d'Orca d'un G-code ou d'un profil Orca aux mesures ([détails](#vérifier-les-réglages-dorca)) |
 | `INDX_FLOW_TEMPS [TEMPS=] [TARGET=] [APPLY=] [PA=1] ...` | débit max à plusieurs températures, un rapport pour la série et trois propositions ([détails](#tester-les-températures-indx_flow_temps)) |
+| `INDX_FILAMENT_HEAT [FILAMENT=] [TEMP=] [RESTORE=1]` | mesure la chaleur prise par le filament chargé, pour le modèle de chauffe de Kalico, ou remet celle du profil ([détails](#chaleur-du-filament-indx_filament_heat)) |
 | `INDX_FLOW_TEMPS_USE ID= TEMP=` | met dans le profil une température d'une série, avec son débit max |
 | `INDX_RETRACT_TEST [LENGTHS=] [SPEED=] [FLOW=] [THRESHOLD=] ...` | rétraction qui fait tomber la pression dans la buse ([détails](#mesurer-la-rétraction-indx_retract_test)) |
 | `INDX_EDDY_CHECK [CHIP=] [X=] [Y=] [START=] [SPEED=] [SAVE=1] [RETRIES=]` | dit pourquoi la calibration du scanner refuse ; avec `SAVE=1`, la fait en relisant les pas faussés ([détails](#vérifier-le-scanner-indx_eddy_check)), avec `[indx_eddy_check]` |
@@ -1959,7 +1987,7 @@ défaut.
 | `park_x` / `park_y` | centre du plateau | position de la mesure |
 | `park_z` | 50 | hauteur de la mesure (mm) |
 | `temps_spacing` | 40 | `INDX_FLOW_TEMPS` : écart (mm) entre les places de chaque température ; 0 : même place |
-| `cool_down` | all | chauffe coupée à la fin de chaque mesure (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`), erreur comprise : `all` buse et plateau, `nozzle` buse seule, `none` rien. `COOL=` sur la commande (`COOL=0` garde tout chaud). Une série `INDX_FLOW_TEMPS` ne coupe qu'à la fin ; le test de flow ratio imprimé finit par `TURN_OFF_HEATERS` |
+| `cool_down` | all | chauffe coupée à la fin de chaque mesure (`INDX_AUTO_PA`, `INDX_MAX_FLOW`, `INDX_FLOW_TEMPS`, `INDX_RETRACT_TEST`, `INDX_PA_MODEL`, `INDX_FILAMENT_HEAT`), erreur comprise, jamais pendant une impression (même en pause) : `all` buse et plateau, `nozzle` buse seule, `none` rien. `COOL=` sur la commande (`COOL=0` garde tout chaud). Une série `INDX_FLOW_TEMPS` ne coupe qu'à la fin ; le test de flow ratio imprimé finit par `TURN_OFF_HEATERS` |
 | `results_dir` | `~/printer_data/config/indx_auto_pa` | dossier des résultats. L'interface ne le voit que s'il est dans le dossier de config |
 | `keep_results` | 10 | nombre de résultats gardés, PA et débit max confondus |
 | `flow_test_start` / `flow_test_end` | – | G-code de démarrage et de fin du test de flow ratio, avec les variables d'Orca. Vides : ceux collés dans la page, sinon ceux du dernier G-code d'Orca ([détails](#test-de-flow-ratio-imprimé-indx_flow_ratio_test)) |
@@ -2112,7 +2140,7 @@ et les profils repartent de zéro.
   d'atteindre 38 °C au rythme où l'écart monte. Le dernier palier mesuré
   devient la limite (signe **écart au modèle de chauffe**) : elle vaut aussi
   à l'impression, où la surveillance mettrait l'impression en pause. Pour
-  la repousser, mesure le filament : `LOAD_FILAMENT TOOL=<n> MEASURE=1`
+  la repousser, mesure le filament : `INDX_FILAMENT_HEAT FILAMENT=<nom> TEMP=<°C>`
   (sa capacité thermique, enregistrée pour l'outil), puis refais la mesure.
   L'écart de chaque palier est dans le rapport, le tableau par palier et le
   `.csv` (`model_gap_c`). Sans le modèle de chauffe INDX (autre tête, modèle
